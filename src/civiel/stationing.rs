@@ -1,7 +1,7 @@
-use super::as_profiel::{Alignment, Seg};
+use super::as_profiel::{self, Alignment, Seg};
 use super::{api, station, XY};
 use crate::lang::{tr, tr_format, DecimalMark};
-use ocs_plugin_api::host::codec::{EntityType, LwPolyline};
+use ocs_plugin_api::host::codec::{CadDocument, EntityType, LwPolyline};
 use serde_json::Value;
 
 pub const EQUATIONS: &str = "oi.stations.v1.equations";
@@ -85,6 +85,12 @@ impl Typed {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum Spot {
+    Typed(Typed),
+    FromStart(f64),
+}
+
 impl From<f64> for Typed {
     fn from(number: f64) -> Typed {
         Typed { number, region: None }
@@ -92,12 +98,21 @@ impl From<f64> for Typed {
 }
 
 impl Stationing {
-    pub fn without_equations(start: f64, length: f64) -> Stationing {
-        Stationing { name: String::new(), start, drawn_length: length, unit: 1.0, equations: Vec::new() }
+    pub fn without_equations(start: f64) -> Stationing {
+        Stationing { name: String::new(), start, drawn_length: 0.0, unit: 1.0, equations: Vec::new() }
     }
 
-    pub fn with_start(self, start: f64) -> Stationing {
-        Stationing { start, ..self }
+    pub fn of_file(name: &str, start: f64, length: f64, equations: &[Equation]) -> Stationing {
+        Stationing { name: name.to_owned(), start, drawn_length: length, unit: 1.0, equations: equations.to_vec() }
+    }
+
+    pub fn of_section(doc: &CadDocument, frame: &EntityType, unit: f64, start: f64) -> Stationing {
+        as_profiel::recorded_line(doc, frame)
+            .or_else(|| as_profiel::line_by_name(doc, frame))
+            .and_then(|axis| Alignment::from_entity(&axis))
+            .map(|axis| axis.stationing(unit))
+            .filter(Stationing::has_equations)
+            .unwrap_or_else(|| Stationing::without_equations(start))
     }
 
     pub fn has_equations(&self) -> bool {
@@ -177,6 +192,10 @@ impl Stationing {
         format!("{}{}", millimetres(number), region.map(|region| format!("R{region}")).unwrap_or_default())
     }
 
+    pub fn typed_at(&self, raw: f64, decimals: usize) -> String {
+        if self.equations.is_empty() { format!("{raw:.decimals$}") } else { self.typed(raw - self.start) }
+    }
+
     pub fn distance(&self, typed: Typed) -> Result<f64, String> {
         if self.equations.is_empty() && typed.region.is_none_or(|region| region == 1) {
             return Ok(typed.number - self.start);
@@ -213,6 +232,13 @@ impl Stationing {
         }
     }
 
+    pub fn distance_to(&self, spot: Spot) -> Result<f64, String> {
+        match spot {
+            Spot::Typed(typed) => self.distance(typed),
+            Spot::FromStart(s) => Ok(s),
+        }
+    }
+
     fn nowhere(&self, regions: &[Region], number: f64, of_it: &str) -> String {
         let said = station(number);
         let between = |ends: &[f64; 2]| ends[0].min(ends[1]) < number && number < ends[0].max(ends[1]);
@@ -227,6 +253,34 @@ impl Stationing {
         }
         let (low, high) = regions.iter().flat_map(Region::ends).fold((f64::MAX, f64::MIN), |(low, high), end| (low.min(end), high.max(end)));
         tr_format!("station {said} ligt niet op {of_it}, die loopt van {} tot {}", "station {said} is not on {of_it}, which runs from {} to {}", station(low), station(high))
+    }
+
+    pub fn raw(&self, s: f64) -> f64 {
+        self.start + s
+    }
+
+    pub fn number(&self, s: f64) -> f64 {
+        if self.equations.is_empty() {
+            return self.start + s;
+        }
+        let regions = self.regions();
+        regions[Self::region_of(&regions, s)].at(s)
+    }
+
+    pub fn nearest_round(&self, s: f64, step: f64) -> f64 {
+        if self.equations.is_empty() {
+            let start = self.start * self.unit;
+            return ((start + s) / step).round() * step - start;
+        }
+        self.rounds(step).into_iter().map(|(at, _)| at).min_by(|a, b| (a - s).abs().total_cmp(&(b - s).abs())).unwrap_or(s)
+    }
+
+    pub fn round_before(&self, s: f64, step: f64) -> f64 {
+        if self.equations.is_empty() {
+            let start = self.start * self.unit;
+            return ((start + s) / step).floor() * step - start;
+        }
+        self.rounds(step).into_iter().map(|(at, _)| at).rfind(|at| *at <= s + 1e-6 * self.unit).unwrap_or(s)
     }
 
     pub fn first_equation(&self) -> Option<f64> {
@@ -376,6 +430,16 @@ fn same_up_to(before: &Alignment, after: &Alignment, s: f64) -> bool {
     at.into_iter().chain(between).all(|s| apart(before.at(s).0, after.at(s).0) < SAME_LENGTH)
 }
 
+pub fn said_all(al: &Alignment, unit: f64) -> String {
+    let stations = al.stationing(unit);
+    al.equations.list.iter().map(|equation| stations.said(equation)).collect::<Vec<_>>().join(", ")
+}
+
+pub fn same_equations(a: &Alignment, b: &Alignment) -> bool {
+    let (a, b) = (&a.equations.list, &b.equations.list);
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a.s - b.s).abs() < SAME_LENGTH && (a.ahead - b.ahead).abs() < SAME_LENGTH && a.down == b.down)
+}
+
 pub fn dropped_said(before: &Alignment, after: &Alignment, unit: f64) -> String {
     let dropped: Vec<&Equation> = before.equations.list.iter().filter(|one| !after.equations.list.contains(one)).collect();
     if dropped.is_empty() {
@@ -387,4 +451,40 @@ pub fn dropped_said(before: &Alignment, after: &Alignment, unit: f64) -> String 
         " Vervallen stationssprongen: {named}. De stations tellen daar nu gewoon door, dus opschriften kunnen iets anders zeggen dan eerst. Ongedaan maken zet ze terug.",
         " Dropped station equations: {named}. The stations now simply count on there, so labels can say something else than before. Undo brings them back."
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lang::tr;
+
+    fn on(start: f64, length: f64, equations: &[(f64, f64, bool)]) -> Stationing {
+        let equations: Vec<Equation> = equations.iter().map(|(s, ahead, down)| Equation { s: *s, ahead: *ahead, down: *down }).collect();
+        Stationing::of_file("A", start, length, &equations)
+    }
+
+    fn typed(stations: &Stationing, text: &str) -> Result<f64, String> {
+        stations.distance(Typed::parse(text)?)
+    }
+
+    #[test]
+    fn every_station_shown_leads_back_to_its_own_place_and_a_doubtful_one_is_refused() {
+        let gap_and_overlap = on(0.0, 300.0, &[(100.0, 150.0, false), (200.0, 220.0, false)]);
+        for (s, shown) in [(50.0, "0+050"), (100.0, "0+150"), (120.0, "0+170"), (180.0, "0+230 R2"), (210.0, "0+230 R3"), (300.0, "0+320")] {
+            assert_eq!(gap_and_overlap.shown(s), shown);
+            assert_eq!(typed(&gap_and_overlap, &gap_and_overlap.typed(s)), Ok(s));
+            assert_eq!(typed(&gap_and_overlap, &shown.replace(' ', "")), Ok(s));
+        }
+        for (text, named) in [("120", ["0+100", "0+150"]), ("230", ["0+230 R2", "0+230 R3"]), ("330", ["0+000", "0+320"]), ("230R1", ["0+230 R2", "0+230 R3"])] {
+            let why = typed(&gap_and_overlap, text).unwrap_err();
+            assert!(named.iter().all(|station| why.contains(station)), "{text}: {why}");
+        }
+        assert_eq!(typed(&gap_and_overlap, "50r1"), Ok(50.0));
+        let down = on(0.0, 200.0, &[(100.0, 500.0, true)]);
+        assert_eq!((down.shown(150.0).as_str(), typed(&down, "0+450")), ("0+450", Ok(150.0)));
+        let round: Vec<f64> = down.rounds(40.0).into_iter().map(|(s, _)| s).collect();
+        assert_eq!(round, [0.0, 40.0, 80.0, 120.0, 160.0, 200.0]);
+        let without = on(100.0, 50.0, &[]);
+        assert!(typed(&without, "120R2").unwrap_err().contains(tr("geen stationssprongen", "no station equations")));
+    }
 }

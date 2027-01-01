@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::as_profiel::{design_z, Alignment, Pvi, Seg};
 use super::bladen::aligned;
+use super::stationing::Stationing;
 use super::{api, data_value, record, station, CivielOptions, Ctx};
 use crate::bridge;
 use crate::gis::crs::XY;
@@ -190,6 +191,17 @@ pub fn num(v: f64, decimals: usize) -> String {
 
 pub fn height(v: f64, decimals: usize) -> String {
     format!("{v:+.decimals$}").with_decimal_mark()
+}
+
+fn station_label(stations: &Stationing, s: f64, without_equations: f64, style: &StationStyle, decimals: usize) -> String {
+    let finest = if style.formaat.eq_ignore_ascii_case("hectometer") {
+        100.0
+    } else if decimals == 0 {
+        1.0
+    } else {
+        0.01
+    };
+    stations.numbered(s, without_equations, finest, |number| station_text(number, style, decimals))
 }
 
 pub fn station_text(m: f64, s: &StationStyle, decimals: usize) -> String {
@@ -408,22 +420,18 @@ impl Painter<'_> {
         let t = layer(self.ctx, &st.laag, Element::T)?;
         let small = st.klein_m.max(1.0) * f;
         let big = st.groot_m.max(st.klein_m.max(1.0)) * f;
-        let start = al.start * f;
-        let len = al.length();
+        let stations = al.stationing(f);
         let mut out = Vec::new();
-        let mut s = (start / small).ceil() * small - start;
-        while s <= len + 1e-9 {
-            let abs = start + s;
-            let is_big = ((abs / big).round() * big - abs).abs() < 1e-6 * f.max(1.0);
+        for (s, number) in stations.rounds(small) {
+            let is_big = ((number * f / big).round() * big - number * f).abs() < 1e-6 * f.max(1.0);
             let (p, dir) = al.at(s);
             let nrm = [-dir.sin(), dir.cos()];
             let half = if is_big { 2.5 } else { 1.2 } * k;
             out.push((g.clone(), self.line([p[0] - nrm[0] * half, p[1] - nrm[1] * half], [p[0] + nrm[0] * half, p[1] + nrm[1] * half], &g, d)));
             if is_big {
                 let at = [p[0] + nrm[0] * (half + 1.0 * k), p[1] + nrm[1] * (half + 1.0 * k)];
-                out.push((t.clone(), self.outward(at, &station_text(abs / f, st, 0), dir + FRAC_PI_2, &t, d)));
+                out.push((t.clone(), self.outward(at, &station_label(&stations, s / f, number, st, 0), dir + FRAC_PI_2, &t, d)));
             }
-            s += small;
         }
         Ok(out)
     }
@@ -435,6 +443,7 @@ impl Painter<'_> {
         let pg = layer(self.ctx, &cs.laag_punten, Element::G)?;
         let pt = layer(self.ctx, &cs.laag_punten, Element::T)?;
         let tt = layer(self.ctx, &cs.laag, Element::T)?;
+        let stations = al.stationing(f);
         let mut out = Vec::new();
         for m in al.marks() {
             if !matches!(m.code, "BB" | "EB" | "OB" | "HP") {
@@ -445,7 +454,7 @@ impl Painter<'_> {
             let half = 4.0 * k;
             out.push((pg.clone(), self.line([p[0] - nrm[0] * half, p[1] - nrm[1] * half], [p[0] + nrm[0] * half, p[1] + nrm[1] * half], &pg, d)));
             let at = [p[0] - nrm[0] * (half + 1.0 * k), p[1] - nrm[1] * (half + 1.0 * k)];
-            let label = format!("{} {}", m.code, station_text(al.start + m.s / f, &self.style.stationering, dec.station));
+            let label = format!("{} {}", m.code, station_label(&stations, m.s / f, al.start + m.s / f, &self.style.stationering, dec.station));
             out.push((pt.clone(), self.outward(at, &label, dir - FRAC_PI_2, &pt, d)));
         }
         let mut run = 0.0;
@@ -494,7 +503,7 @@ impl Painter<'_> {
             out.extend(crate::emit::markers(&[tip], &g.name, 0.8 * k, Some(d)).into_iter().map(|e| (g.clone(), e)));
             let top = [tip[0], tip[1].max(on[1]) + 4.0 * k];
             out.push((g.clone(), self.line([on[0], on[1].min(tip[1])], top, &g, d)));
-            let label = format!("{}{} {}", ps.voorvoegsel, station_text(map.start + q.s, &self.style.stationering, dec.station), height(q.z, dec.hoogte));
+            let label = format!("{}{} {}", ps.voorvoegsel, station_label(&map.stations, q.s, map.start + q.s, &self.style.stationering, dec.station), height(q.z, dec.hoogte));
             out.push((t.clone(), self.text([top[0] - 1.2 * k, top[1] + 1.0 * k], &label, FRAC_PI_2, &t, d, TextHorizontalAlignment::Left)));
             if q.l > 0.0 && j > 0 && j + 1 < p.len() {
                 let (g1, g2) = (grade(&p[j - 1], q), grade(q, &p[j + 1]));
@@ -598,6 +607,7 @@ struct ProfileMap {
     v: f64,
     f: f64,
     start: f64,
+    stations: Stationing,
     shift: XY,
 }
 
@@ -620,7 +630,9 @@ fn profile_map(doc: &CadDocument, design: &EntityType) -> Result<ProfileMap, Str
         .last()
         .ok_or_else(|| crate::lang::tr_format!("geen lengteprofiel van {axis} gevonden: maak er eerst een (CIV_LONG_PROFILE)", "no long profile of {axis} found: make one first (CIV_LONG_PROFILE)"))?;
     let get = |k: &str| data_value(frame, k).and_then(|v| v.parse::<f64>().ok()).ok_or_else(|| crate::lang::tr_format!("het lengteprofiel mist '{k}'", "the long profile lacks '{k}'"));
-    let mut map = ProfileMap { x_nul: get("x_nul")?, y_basis: get("y_basis")?, basis: get("basis")?, v: get("overhoging")?, f: get("eenheid")?, start: get("beginstation")?, pvis, shift: [0.0, 0.0] };
+    let (f, start) = (get("eenheid")?, get("beginstation")?);
+    let stations = Stationing::of_section(doc, frame, f, start);
+    let mut map = ProfileMap { x_nul: get("x_nul")?, y_basis: get("y_basis")?, basis: get("basis")?, v: get("overhoging")?, f, start, stations, pvis, shift: [0.0, 0.0] };
     if let EntityType::LwPolyline(l) = design {
         if let Some(first) = l.vertices.first() {
             let s0 = map.pvis[0].s;

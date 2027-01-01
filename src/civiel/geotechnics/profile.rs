@@ -3,7 +3,7 @@ use ocs_plugin_api::host::codec::Handle;
 use super::model::{self, Model};
 use super::{band_boundaries, band_polygons, coloured, disclaimer, hatch, num, side_text, soil, tf, unit_line, SoilArgs};
 use crate::civiel::as_profiel::{self, Alignment};
-use crate::civiel::{api, nice_step, record, rerun, station, Ctx, Maaiveld, Out};
+use crate::civiel::{api, nice_step, record, rerun, Ctx, Maaiveld, Out};
 use crate::gis::bro::Kind;
 use crate::gis::crs::XY;
 use crate::gis::site::Metric;
@@ -115,10 +115,11 @@ pub fn soil_profile(opt: &crate::civiel::CivielOptions, req: Request, progress: 
     }
     out.put(&frame_t, [side_text(&ctx, [x0 + 2.0 * k, y0 + row / 2.0], tr("Station", "Station"), 1.8, &frame_t, false)]);
     let label = nice_step((len / 10.0).max(1.0));
+    let stations = al.stationing(f);
     let mut s = 0.0;
     while s <= len + 1e-9 {
         out.put(&frame, [coloured(vec![[gx(s), y0 + row], [gx(s), y0 + row + 1.5 * k]], false, &frame, k, None, None)]);
-        out.put(&frame_t, [ctx.text([gx(s), y0 + row / 2.0], &station(al.start + s), 1.8, 0.0, &frame_t, None)]);
+        out.put(&frame_t, [ctx.text([gx(s), y0 + row / 2.0], &stations.shown(s), 1.8, 0.0, &frame_t, None)]);
         s += label;
     }
     let polys = band_polygons(&samples);

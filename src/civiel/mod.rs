@@ -1223,7 +1223,12 @@ pub fn info() -> Result<String, String> {
             corridors.push(json!({"handle": h(e), "naam": data_value(e, "corridor"), "sjabloon": data_value(e, "sjabloon")}));
         } else if let (Some(name), Some(al)) = (data_value(e, "as"), as_profiel::Alignment::from_entity(e)) {
             if e.common().layer.contains("-AM-AS-") && matches!(e, EntityType::LwPolyline(_)) && data_value(e, "verschuiving_m").is_none() {
-                axes.push(json!({"handle": h(e), "naam": name, "lengte_m": al.length() / f, "beginstation": al.start}));
+                let stations = al.stationing(f);
+                let mut axis = json!({"handle": h(e), "naam": name, "lengte_m": al.length() / f, "beginstation": al.start});
+                if stations.has_equations() {
+                    axis["stationssprongen"] = stations.listed().into();
+                }
+                axes.push(axis);
             }
         }
     }

@@ -7,6 +7,7 @@ use ocs_plugin_api::ribbon::{CadModule, IconKind, ModuleEvent, RibbonGroup, Ribb
 
 use open_infra::civiel::api::{self, Args};
 use open_infra::civiel::heights::HeightSelection;
+use open_infra::civiel::stationing::Spot;
 use open_infra::civiel::{self, as_profiel, corridor, landmeten, landxml, riool, terrein};
 use open_infra::klic_file::KlicFile;
 use open_infra::lang::tr;
@@ -432,7 +433,7 @@ fn run_geotechnics(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<a
         }
         "CIV_SLOPE_STABILITY" => {
             let o = args.apply(&base, &own(&["LIJN", "AS", "STATION", "FREATISCH", "BELASTING", "METHODE", "OPPERVLAK", "MINDIEPTE", "VERLENG", "NAAM", "PLAATS"]))?;
-            let place = match (args.handle("AS")?, args.f64("STATION")?) {
+            let place = match (args.handle("AS")?, args.station("STATION")?) {
                 (axis, Some(st)) => section::Place::Axis { axis, station: st, left: o.left, right: o.right },
                 (Some(_), None) => return Err(tr("AS= vraagt ook STATION=<m>", "AS= needs STATION=<m> too").into()),
                 (None, None) => {
@@ -706,7 +707,10 @@ impl InteractiveCommand for StationCmd {
         tr("Civiel: punt voor station en offset [Enter = klaar]", "Civil: point for station and offset [Enter = done]").into()
     }
     fn on_point(&mut self, pt: [f64; 3]) -> CommandStep {
-        let text = as_profiel::station_offset_text(&self.axis, [pt[0], pt[1]], self.f);
+        let mut text = as_profiel::station_offset_text(&self.axis, [pt[0], pt[1]], self.f);
+        if self.axis.equations.of_another_line {
+            text.push_str(&format!(". {}", civiel::stationing::not_used(&self.axis.name)));
+        }
         bridge::spawn_command(move || bridge::info(&text));
         CommandStep::NeedPoint
     }
@@ -1302,7 +1306,7 @@ impl InteractiveCommand for TurnoutCmd {
     }
     fn on_point(&mut self, pt: [f64; 3]) -> CommandStep {
         let (s, off) = self.axis.station_offset([pt[0], pt[1]]);
-        let (h, st) = (self.handle, self.axis.start + s / self.f);
+        let (h, st) = (self.handle, Spot::FromStart(s / self.f));
         job_after_pick(tr("Wissel", "Turnout"), move |_| civiel::spoor::turnout(&civiel::settings(), Some(h), st, "1:9", off < 0.0, true, 50.0, None));
         CommandStep::Done
     }
@@ -1436,8 +1440,8 @@ fn corridor_request(o: &civiel::CivielOptions, args: &Args, redraw: corridor::Re
             None if o.corridor_views => Some([f64::NAN, f64::NAN]),
             _ => None,
         },
-        from: args.f64("VAN")?,
-        to: args.f64("TOT")?,
+        from: args.station("VAN")?,
+        to: args.station("TOT")?,
         targets: named_handles(args, "DOELEN")?,
         natural: realistic(args)?,
         drawn_with: corridor::drawn_with(args, assembly),
@@ -1684,7 +1688,7 @@ fn run(host: &mut dyn HostApi, cmd: &str, args: &Args, id: Option<api::Reply>) -
                 let mut texts = Vec::new();
                 for p in pts {
                     let (s, off) = al.station_offset(p);
-                    rows.push(serde_json::json!({"station": al.start + s / f, "offset_m": off / f}));
+                    rows.push(al.stationing(f).beside(serde_json::json!({"station": al.start + s / f, "offset_m": off / f}), &[("station", s / f)]));
                     texts.push(as_profiel::station_offset_text(&al, p, f));
                 }
                 api::note("punten", rows);
@@ -2271,7 +2275,7 @@ fn run(host: &mut dyn HostApi, cmd: &str, args: &Args, id: Option<api::Reply>) -
         }
         "CIV_TURNOUT" if scripted => {
             let o = opt(&["AS", "STATION", "TYPE", "ZIJDE", "RICHTING", "LENGTE", "NAAM"])?;
-            let st = args.f64("STATION")?.ok_or_else(|| tr("geef STATION=<m> van het wisselbegin", "give STATION=<m> of the turnout start").to_string())?;
+            let st = args.station("STATION")?.map(Spot::Typed).ok_or_else(|| tr("geef STATION=<m> van het wisselbegin", "give STATION=<m> of the turnout start").to_string())?;
             let kind = args.str("TYPE").unwrap_or("1:9").to_string();
             let left = !matches!(args.str("ZIJDE").map(|s| s.to_ascii_lowercase()).as_deref(), Some("rechts" | "right" | "r"));
             let forward = !matches!(args.str("RICHTING").map(|s| s.to_ascii_lowercase()).as_deref(), Some("af" | "terug" | "back"));

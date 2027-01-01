@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 
 use super::model::{self, Subsoil};
+use crate::civiel::stationing::Typed;
 use super::stability::{self, Load, Method, SBand, Search, Section};
 use super::{band_boundaries, band_polygons, coloured, disclaimer, hatch, num, side_text, soil, tf, SoilArgs};
 use crate::civiel::as_profiel;
@@ -17,7 +18,7 @@ use crate::nlcs::Element;
 #[derive(Clone, Debug)]
 pub enum Place {
     Line(Option<Handle>),
-    Axis { axis: Option<Handle>, station: f64, left: f64, right: f64 },
+    Axis { axis: Option<Handle>, station: Typed, left: f64, right: f64 },
 }
 
 #[derive(Clone, Debug)]
@@ -72,14 +73,16 @@ impl Plan {
             }
             Place::Axis { axis, station, left, right } => {
                 let (al, line, _) = as_profiel::axis(doc, *axis)?;
-                let s = ((station - al.start) * f).clamp(0.0, al.length());
+                let stations = al.stationing(f);
+                let along = stations.distance(*station)?;
+                let s = (along * f).clamp(0.0, al.length());
                 let (p, dir) = al.at(s);
                 let n = count(left + right);
                 let points = (0..=n).map(|i| {
                     let d = -left + (left + right) * i as f64 / n as f64;
                     (d, [p[0] + dir.sin() * d * f, p[1] - dir.cos() * d * f])
                 }).collect();
-                let label = format!("{} {}", if al.name.is_empty() { tr("as", "axis") } else { al.name.as_str() }, crate::civiel::station(*station));
+                let label = format!("{} {}", if al.name.is_empty() { tr("as", "axis") } else { al.name.as_str() }, stations.shown(along));
                 Ok(Self { points, directions: [dir - std::f64::consts::FRAC_PI_2; 2], line, label })
             }
         }

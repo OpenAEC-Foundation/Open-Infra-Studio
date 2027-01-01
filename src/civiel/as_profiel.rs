@@ -1008,13 +1008,13 @@ pub(super) fn axis_behind(doc: &CadDocument, line: &EntityType) -> Option<Entity
     (passed.len() > 1).then_some(last)
 }
 
-fn recorded_line(doc: &CadDocument, line: &EntityType) -> Option<EntityType> {
+pub(super) fn recorded_line(doc: &CadDocument, line: &EntityType) -> Option<EntityType> {
     let recorded = super::api::parse_handle(&super::data_value(line, "as_handle")?).ok()?;
     let read = || doc.get_entity(recorded).cloned().or_else(|| crate::bridge::entities(&[recorded]).ok()?.into_iter().flatten().next());
     drawn_here(line).then(read)?.filter(|e| as_drawn(e).is_some() && !belongs_to_a_view(e))
 }
 
-fn line_by_name(doc: &CadDocument, line: &EntityType) -> Option<EntityType> {
+pub(super) fn line_by_name(doc: &CadDocument, line: &EntityType) -> Option<EntityType> {
     let name = super::data_value(line, "as").filter(|name| !name.is_empty())?;
     let named = |e: &EntityType| line_name(e) == name || super::data_value(e, "as").as_ref() == Some(&name);
     let mut lines: Vec<EntityType> = ["AS", "STRING_HULP"].iter().flat_map(|object| lines_on(doc, object, |e| named(e) && !stands_for_axis(e) && !belongs_to_a_view(e))).collect();
@@ -2863,7 +2863,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     };
     let place = Graph::of(frame)?;
     let length = data_f64(frame, "lengte_m").ok_or_else(|| lacks("lengte_m"))?;
-    let stations = place.stationing(&doc, frame, length);
+    let stations = Stationing::of_section(&doc, frame, place.f, place.start);
     let mut pts: Vec<(f64, f64)> = match drawn {
         Ok(typed) => typed.into_iter().map(|(at, z)| Ok((stations.distance(at)?.clamp(0.0, length), z))).collect::<Result<_, String>>()?,
         Err(drawn) => drawn.iter().map(|[x, y]| (((x - place.x_nul) / place.f).clamp(0.0, length), place.basis + (y - place.y_basis) / (place.v * place.f))).collect(),
@@ -2905,12 +2905,6 @@ impl Graph {
         Ok(Graph { x_nul: get("x_nul")?, y_basis: get("y_basis")?, basis: get("basis")?, v: get("overhoging")?, f: get("eenheid")?, start: get("beginstation")? })
     }
 
-    fn stationing(&self, doc: &CadDocument, frame: &EntityType, length: f64) -> Stationing {
-        recorded_line(doc, frame)
-            .and_then(|axis| Alignment::from_entity(&axis))
-            .map_or_else(|| Stationing::without_equations(self.start, length), |axis| axis.stationing(self.f).with_start(self.start))
-    }
-
     fn below(ctx: &Ctx, clear: [f64; 4], al: &Alignment, pvis: &[Pvi]) -> Graph {
         let (f, k, v) = (ctx.f, ctx.k, ctx.opt.exaggeration.max(1.0));
         let (low, high) = pvis.iter().fold((f64::MAX, f64::MIN), |(low, high), p| (low.min(p.z), high.max(p.z)));
@@ -2946,7 +2940,7 @@ pub(super) enum SuppliedDesign {
     ChangedByHandKept(String),
 }
 
-pub(super) fn supply_design(ctx: &Ctx, doc: &CadDocument, axis: Handle, (al, start_was): (&Alignment, f64), clear: [f64; 4], pvis: &[Pvi], (file, heights): (&str, &super::heights::HeightReference)) -> Result<SuppliedDesign, String> {
+pub(super) fn supply_design(ctx: &Ctx, doc: &CadDocument, axis: Handle, (al, was): (&Alignment, &Alignment), clear: [f64; 4], pvis: &[Pvi], (file, heights): (&str, &super::heights::HeightReference)) -> Result<SuppliedDesign, String> {
     let here = match design_line(doc, axis, &al.name).map(|line| (line, design_of(line))) {
         Some((_, Err(why))) => return Err(tr_format!("{why}, of wis het en lees het bestand opnieuw in", "{why}, or erase it and import the file again")),
         Some((line, Ok(there))) => Some((line, there)),
@@ -2959,7 +2953,7 @@ pub(super) fn supply_design(ctx: &Ctx, doc: &CadDocument, axis: Handle, (al, sta
             return Ok(SuppliedDesign::ChangedByHandKept(kept_as_changed_by_hand(line, frame.is_some())));
         }
         let heights_alike = !heights.known() || super::heights::HeightReference::from_object(line) == *heights;
-        let written_alike = (start_was - al.start).abs() < 1e-3 && super::data_value(line, "as").as_deref() == Some(al.name.as_str());
+        let written_alike = (was.start - al.start).abs() < 1e-3 && super::stationing::same_equations(was, al) && super::data_value(line, "as").as_deref() == Some(al.name.as_str());
         if same_design(there, pvis) && (!came_from_a_file || written_alike && heights_alike) {
             return Ok(SuppliedDesign::AlreadyHere);
         }
@@ -2979,7 +2973,7 @@ pub(super) fn supply_design(ctx: &Ctx, doc: &CadDocument, axis: Handle, (al, sta
     let of = ProfiledAxis { name: al.name.clone(), handle: Some(super::api::handle_text(axis)) };
     let mut records: Vec<(&str, String)> = supplied_records(pvis).into_iter().chain([("bron", file.to_owned())]).collect();
     heights.write(&mut records);
-    let n = draw_design(ctx, doc, (&place, &al.stationing(ctx.f).with_start(place.start)), &of, pvis, records, title.as_deref())?.len();
+    let n = draw_design(ctx, doc, (&place, &al.stationing(ctx.f)), &of, pvis, records, title.as_deref())?.len();
     Ok(if here.is_some() { SuppliedDesign::Revised(n) } else { SuppliedDesign::Drawn(n) })
 }
 
@@ -3008,7 +3002,7 @@ fn bring_design_into_section(opt: &super::CivielOptions, al: &Alignment, axis: H
     let of = ProfiledAxis { name: al.name.clone(), handle: Some(super::api::handle_text(axis)) };
     let carried = super::grading::data_pairs(line);
     let records = carried.iter().filter(|(key, _)| !["ontwerpprofiel", "as", "as_handle"].contains(&key.as_str())).map(|(key, value)| (key.as_str(), value.clone())).collect();
-    draw_design(&Ctx::new(opt)?, &doc, (&place, &al.stationing(place.f).with_start(place.start)), &of, &pvis, records, None)?;
+    draw_design(&Ctx::new(opt)?, &doc, (&place, &al.stationing(place.f)), &of, &pvis, records, None)?;
     Ok(Brought::Drawn)
 }
 

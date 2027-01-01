@@ -5,6 +5,7 @@ use ocs_plugin_api::host::codec::EntityType;
 
 use super::as_profiel::{curves_overlap, supply_design, Alignment, Pvi, Seg, SuppliedDesign};
 use super::landmeten::SurveyPoint;
+use super::stationing::{Equation, Equations, Stationing};
 use super::terrein::{area_centroid, Tin, VertexJoin, P3};
 use super::uitwisseling::map_segment;
 use crate::gis::site::{Metric, Site};
@@ -41,6 +42,13 @@ pub struct XmlAlignment {
     pub segs: Vec<Seg>,
     pub spirals: usize,
     pub design: Option<XmlDesign>,
+    pub equations: Vec<Equation>,
+}
+
+impl XmlAlignment {
+    fn stationing(&self) -> Stationing {
+        Stationing::of_file(&self.name, self.start, self.segs.iter().map(Seg::length).sum(), &self.equations)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -419,6 +427,9 @@ fn converted(site: &Site, system: &str, x: &mut LandXml, unit: f64) -> Result<cr
             let [begins, at, ends] = [pvi.s - pvi.l / 2.0, pvi.s, pvi.s + pvi.l / 2.0].map(|s| along_the_new_line(&lengths, s));
             (pvi.s, pvi.l) = (at, ends - begins);
         }
+        for equation in &mut alignment.equations {
+            equation.s = along_the_new_line(&lengths, equation.s);
+        }
         alignment.segs = segs;
         placement.end_object(true);
     }
@@ -623,15 +634,40 @@ fn covered_voids(surf: roxmltree::Node, faces: &[[P3; 3]], unit: f64) -> Vec<Str
     notes
 }
 
-fn station_equation(e: roxmltree::Node, unit: f64) -> Result<(f64, f64), String> {
+fn station_equation(e: roxmltree::Node, start: f64, unit: f64) -> Result<(Equation, Option<f64>), String> {
     let needed = |name: &str| number_attr(e, name, unit)?.ok_or_else(|| trf!("{} ontbreekt", "{} is missing", name));
-    let at = needed("staInternal")?;
-    let ahead = needed("staAhead")?;
-    number_attr(e, "staBack", unit)?;
-    match e.attribute("staIncrement").map(str::trim) {
-        None | Some("increasing" | "decreasing") => Ok((at, ahead)),
-        Some(other) => Err(trf!("ongeldig staIncrement: '{}'", "invalid staIncrement: '{}'", other)),
+    let down = match e.attribute("staIncrement").map(str::trim) {
+        None | Some("increasing") => false,
+        Some("decreasing") => true,
+        Some(other) => return Err(trf!("ongeldig staIncrement: '{}'", "invalid staIncrement: '{}'", other)),
+    };
+    Ok((Equation { s: needed("staInternal")? - start, ahead: needed("staAhead")?, down }, number_attr(e, "staBack", unit)?))
+}
+
+fn equations_of(al: roxmltree::Node, name: &str, [start, length]: [f64; 2], unit: f64) -> Result<Vec<Equation>, String> {
+    const SAME_STATION: f64 = 0.01;
+    let mut read = children(al, "StaEquation").map(|e| station_equation(e, start, unit)).collect::<Result<Vec<_>, _>>()?;
+    read.sort_by(|a, b| a.0.s.total_cmp(&b.0.s));
+    let equations: Vec<Equation> = read.iter().map(|(equation, _)| *equation).collect();
+    if let Some(outside) = equations.iter().find(|one| one.s < 0.0 || one.s > length - JOINED) {
+        return Err(trf!("staInternal {} ligt niet op de as", "staInternal {} is not on the alignment", super::station(start + outside.s)));
     }
+    if let Some(pair) = equations.windows(2).find(|pair| pair[1].s - pair[0].s < JOINED) {
+        return Err(trf!("er staan er twee op dezelfde plaats (staInternal {})", "two are at the same place (staInternal {})", super::station(start + pair[0].s)));
+    }
+    let stations = Stationing::of_file(name, start, length, &equations);
+    for ((_, back, equation), (_, written)) in stations.equations().into_iter().zip(&read) {
+        if let Some(written) = written.filter(|written| (written - back).abs() > SAME_STATION) {
+            return Err(trf!(
+                "bij staInternal {} staat staBack {}, maar de stations lopen daar tot {}",
+                "at staInternal {} staBack is {}, but the stations run up to {} there",
+                super::station(start + equation.s),
+                super::station(written),
+                super::station(back)
+            ));
+        }
+    }
+    Ok(equations)
 }
 
 fn profile_point(n: roxmltree::Node, unit: f64, elevation: f64) -> Result<(f64, f64), String> {
@@ -647,20 +683,20 @@ fn chosen_design<'a, 'i>(al: roxmltree::Node<'a, 'i>) -> Option<roxmltree::Node<
     designs().find(|design| design.attribute("state").is_some_and(|state| state.eq_ignore_ascii_case("proposed"))).or_else(|| designs().next())
 }
 
-fn design_from(profile: roxmltree::Node, stations: [f64; 2], unit: f64, elevation: f64) -> Result<(XmlDesign, Vec<String>), String> {
-    let [start, end] = stations;
+fn design_from(profile: roxmltree::Node, (stations, length): (&Stationing, f64), unit: f64, elevation: f64) -> Result<(XmlDesign, Vec<String>), String> {
+    let start = stations.raw(0.0);
     let mut pvis: Vec<Pvi> = Vec::new();
     let mut curves_left_out = Vec::new();
     for n in profile.children().filter(|n| matches!(local(n), "PVI" | "ParaCurve" | "CircCurve" | "UnsymParaCurve")) {
         let (station, z) = profile_point(n, unit, elevation)?;
         let l = match local(&n) {
-            "ParaCurve" => number_attr(n, "length", unit)?.filter(|l| *l >= 0.0).ok_or_else(|| trf!("de boog op {} heeft geen geldige lengte", "the curve at {} has no valid length", super::station(station)))?,
+            "ParaCurve" => number_attr(n, "length", unit)?.filter(|l| *l >= 0.0).ok_or_else(|| trf!("de boog op {} heeft geen geldige lengte", "the curve at {} has no valid length", stations.shown_at(station)))?,
             "CircCurve" => {
-                curves_left_out.push(trf!("cirkelboog op {}", "circular curve at {}", super::station(station)));
+                curves_left_out.push(trf!("cirkelboog op {}", "circular curve at {}", stations.shown_at(station)));
                 0.0
             }
             "UnsymParaCurve" => {
-                curves_left_out.push(trf!("ongelijke boog op {}", "unsymmetrical curve at {}", super::station(station)));
+                curves_left_out.push(trf!("ongelijke boog op {}", "unsymmetrical curve at {}", stations.shown_at(station)));
                 0.0
             }
             _ => 0.0,
@@ -670,7 +706,7 @@ fn design_from(profile: roxmltree::Node, stations: [f64; 2], unit: f64, elevatio
     if pvis.len() < 2 {
         return Err(crate::lang::tr("er staan geen twee punten in", "it does not hold two points").into());
     }
-    let at = |p: &Pvi| super::station(start + p.s);
+    let at = |p: &Pvi| stations.shown(p.s);
     if let Some(pair) = pvis.windows(2).find(|pair| pair[1].s - pair[0].s < JOINED) {
         return Err(trf!("de stations lopen niet op: na {} komt {}", "the stations do not increase: after {} comes {}", at(&pair[0]), at(&pair[1])));
     }
@@ -679,13 +715,13 @@ fn design_from(profile: roxmltree::Node, stations: [f64; 2], unit: f64, elevatio
     if let Some((a, b)) = curves_overlap(&pvis) {
         return Err(trf!("de bogen op {} en {} overlappen", "the curves at {} and {} overlap", at(a), at(b)));
     }
-    if pvis[last].s < JOINED || pvis[0].s > end - start - JOINED {
+    if pvis[last].s < JOINED || pvis[0].s > length - JOINED {
         return Err(trf!("het loopt van {} tot {}, naast de as", "it runs from {} to {}, outside the alignment", at(&pvis[0]), at(&pvis[last])));
     }
     Ok((XmlDesign { name: profile.attribute("name").unwrap_or_default().trim().to_owned(), pvis }, curves_left_out))
 }
 
-fn left_out_of(al: roxmltree::Node, geom: roxmltree::Node, unit: f64) -> Vec<String> {
+fn left_out_of(al: roxmltree::Node, geom: roxmltree::Node) -> Vec<String> {
     use crate::lang::tr;
     let mut unsupported: Vec<String> = geom.children()
         .filter(|g| g.is_element() && !matches!(local(g), "Line" | "Curve" | "Spiral" | "Feature"))
@@ -694,19 +730,6 @@ fn left_out_of(al: roxmltree::Node, geom: roxmltree::Node, unit: f64) -> Vec<Str
     unsupported.sort();
     unsupported.dedup();
     let mut said = Vec::new();
-    let (mut equations, mut invalid) = (Vec::new(), Vec::new());
-    for e in children(al, "StaEquation") {
-        match station_equation(e, unit) {
-            Ok((at, ahead)) => equations.push(trf!("{} (loopt verder als {})", "{} (goes on as {})", super::station(at), super::station(ahead))),
-            Err(why) => invalid.push(why),
-        }
-    }
-    if !equations.is_empty() {
-        unsupported.push(trf!("stationssprong op {}", "station equation at {}", first_few(&equations, ", ")));
-    }
-    if !invalid.is_empty() {
-        said.push(trf!("ongeldige stationssprong, niet gebruikt: {}", "invalid station equation, not used: {}", first_few(&invalid, ", ")));
-    }
     let other_spirals: BTreeSet<&str> = children(geom, "Spiral").filter_map(|g| g.attribute("spiType")).map(str::trim).filter(|kind| !kind.eq_ignore_ascii_case("clothoid")).collect();
     if !other_spirals.is_empty() {
         said.push(trf!("overgangsboog van een ander type ({}) gelezen als clothoïde; de lijn wijkt daar iets af", "transition curve of another type ({}) read as a clothoid; the line differs a little there", other_spirals.into_iter().collect::<Vec<_>>().join(", ")));
@@ -908,9 +931,20 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         if segs.is_empty() { return Err(crate::lang::tr("er staat geen rechte, boog of overgangsboog in", "it holds no line, curve or spiral").into()); }
         let name = al.attribute("name").map_or("As", str::trim).to_string();
         let start = number_attr(al, "staStart", unit)?.unwrap_or(0.0);
-        out.warnings.extend(left_out_of(al, geom, unit).into_iter().map(|what| trf!("as {}: {}", "alignment {}: {}", name, what)));
+        out.warnings.extend(left_out_of(al, geom).into_iter().map(|what| trf!("as {}: {}", "alignment {}: {}", name, what)));
+        let along: f64 = segs.iter().map(Seg::length).sum();
+        let equations = equations_of(al, &name, [start, along], unit).unwrap_or_else(|why| {
+            out.warnings.push(trf!(
+                "as {}: stationssprongen niet gebruikt, de stations tellen door vanaf het begin: {}",
+                "alignment {}: station equations not used, the stations count on from the start: {}",
+                name,
+                why
+            ));
+            Vec::new()
+        });
+        let stations = Stationing::of_file(&name, start, along, &equations);
         if !misfits.is_empty() {
-            let named: Vec<String> = misfits.iter().map(|(along, off)| trf!("{} m bij {}", "{} m at {}", format!("{off:.3}").with_decimal_mark(), super::station(start + along))).collect();
+            let named: Vec<String> = misfits.iter().map(|(along, off)| trf!("{} m bij {}", "{} m at {}", format!("{off:.3}").with_decimal_mark(), stations.shown(*along))).collect();
             out.warnings.push(trf!(
                 "as {}: een overgangsboog past niet op zijn eigen punten, dus de getekende lijn kan ernaast liggen: {}; controleer de stralen en de draairichting (rot) in het bestand",
                 "alignment {}: a transition curve does not fit its own points, so the line drawn can lie beside the right one: {}; check the radii and the direction (rot) in the file",
@@ -923,11 +957,11 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
                 "as {}: de overgangsboog bij {} komt uit een oudere versie van Open Infra, die niet meeschreef dat de boog van richting wisselt; de getekende lijn klopt daar niet. Exporteer het bestand opnieuw uit de tekening",
                 "alignment {}: the transition curve at {} comes from an older version of Open Infra, which did not write that the curve changes direction; the line drawn is wrong there. Export the file from the drawing again",
                 name,
-                first_few(&turned_one_way.iter().map(|along| super::station(start + along)).collect::<Vec<_>>(), ", ")
+                first_few(&turned_one_way.iter().map(|along| stations.shown(*along)).collect::<Vec<_>>(), ", ")
             ));
         }
         let joints = joints_in(&segs, start, rounding);
-        let against: Vec<String> = joints.iter().filter(|joint| joint.turns_against).map(|joint| super::station(joint.station)).collect();
+        let against: Vec<String> = joints.iter().filter(|joint| joint.turns_against).map(|joint| stations.shown_at(joint.station)).collect();
         if !against.is_empty() {
             out.warnings.push(trf!(
                 "as {}: een overgangsboog draait bij {} de andere kant op dan de boog waar hij op aansluit, dus de getekende lijn ligt daar waarschijnlijk naast de goede; controleer het teken van de stralen en de draairichting (rot) in het bestand",
@@ -937,7 +971,7 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
             ));
         }
         let beside_doubtful = |joint: usize| doubtful.contains(&joint) || doubtful.contains(&(joint + 1));
-        let bends: Vec<String> = joints.iter().enumerate().filter(|(i, joint)| joint.bend_shows && !beside_doubtful(*i)).map(|(_, joint)| trf!("{}° bij {}", "{}° at {}", format!("{:.2}", joint.bend.to_degrees()).with_decimal_mark(), super::station(joint.station))).collect();
+        let bends: Vec<String> = joints.iter().enumerate().filter(|(i, joint)| joint.bend_shows && !beside_doubtful(*i)).map(|(_, joint)| trf!("{}° bij {}", "{}° at {}", format!("{:.2}", joint.bend.to_degrees()).with_decimal_mark(), stations.shown_at(joint.station))).collect();
         if !bends.is_empty() {
             out.warnings.push(trf!(
                 "as {}: de lijn knikt aan het begin of einde van een overgangsboog: {}; controleer de stralen en de draairichting (rot) in het bestand",
@@ -946,16 +980,15 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
                 first_few(&bends, ", ")
             ));
         }
-        let gaps: Vec<String> = joints.iter().filter(|joint| joint.gap > JOINED).map(|joint| trf!("{} m op {}", "{} m at {}", n4(joint.gap).with_decimal_mark(), super::station(joint.station))).collect();
+        let gaps: Vec<String> = joints.iter().filter(|joint| joint.gap > JOINED).map(|joint| trf!("{} m op {}", "{} m at {}", n4(joint.gap).with_decimal_mark(), stations.shown_at(joint.station))).collect();
         if !gaps.is_empty() {
             out.warnings.push(trf!("as {}: de delen sluiten niet aan; een rechte vult het gat: {}", "alignment {}: the parts do not meet; a straight line fills the gap: {}", name, first_few(&gaps, ", ")));
         }
         let id = al.attribute("oID").map(str::trim).filter(|id| !id.is_empty()).map(str::to_owned);
-        let along: f64 = segs.iter().map(Seg::length).sum();
         let design = chosen_design(al).and_then(|profile| {
             let named = trf!("as {}: ontwerpprofiel {}", "alignment {}: design profile {}", name, profile.attribute("name").unwrap_or_default());
             let named = named.trim_end();
-            match design_from(profile, [start, start + along], unit, out.elevation_unit.unwrap_or(unit)) {
+            match design_from(profile, (&stations, along), unit, out.elevation_unit.unwrap_or(unit)) {
                 Ok((design, left_out)) => {
                     if !left_out.is_empty() {
                         out.warnings.push(trf!(
@@ -972,7 +1005,7 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
                 }
             }
         });
-        out.alignments.push(XmlAlignment { name, id, start, segs, spirals, design });
+        out.alignments.push(XmlAlignment { name, id, start, segs, spirals, design, equations });
         Ok(())
         })();
         if let Err(error) = parsed { out.warnings.push(crate::lang::tr_format!("as {} overgeslagen: {error}", "alignment {} skipped: {error}", al.attribute("name").unwrap_or(crate::lang::tr("zonder naam", "without a name")))); }
@@ -1140,9 +1173,9 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         axes_doc.as_ref().map(|doc| super::as_profiel::axes_supplied(doc, &asked, ctx.opt.nlcs.status)).transpose()?.unwrap_or_default()
     };
     use super::as_profiel::Supplied;
-    let mut placed_axes: Vec<(Alignment, f64)> = Vec::new();
+    let mut placed_axes: Vec<(Alignment, Alignment)> = Vec::new();
     for (a, supplied_axis) in x.alignments.iter().zip(supplied_axes) {
-        let mut al = Alignment { name: a.name.clone(), start: a.start, segs: a.segs.iter().map(|s| map_segment(s, |p| ctx.drawn_at(Metric::from_metres(p)), ctx.f)).collect() };
+        let mut al = Alignment { name: a.name.clone(), start: a.start, segs: a.segs.iter().map(|s| map_segment(s, |p| ctx.drawn_at(Metric::from_metres(p)), ctx.f)).collect(), equations: Equations { list: a.equations.clone(), of_another_line: false } };
         let found = match supplied_axis {
             Supplied::Again(h, standing) => Some((h, standing)),
             Supplied::New => None,
@@ -1198,6 +1231,8 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         for (key, value) in al.segs.first().into_iter().flat_map(|first| supplied(first.at(0.0).0)) {
             pairs.push((key, value));
         }
+        let equations = super::stationing::records_of(&al, &poly, &pairs)?;
+        pairs.extend(equations.iter().map(|(key, value)| (key.as_str(), value.clone())));
         let d = super::whole_record(&pairs)?;
         let mut e = EntityType::LwPolyline(poly);
         let c = e.common_mut();
@@ -1209,21 +1244,34 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
             (Some(old), Some(found)) => {
                 let h = found.0;
                 let marks = super::as_profiel::axis_marks(&ctx, &al)?;
-                placed_axes.push((al.clone(), found.1.start));
+                if !super::stationing::same_equations(&found.1, &al) && !found.1.equations.list.is_empty() {
+                    x.warnings.push(if al.equations.list.is_empty() {
+                        format!("{} {}: {}", crate::lang::tr("as", "alignment"), al.name, super::stationing::dropped_said(&found.1, &al, ctx.f).trim())
+                    } else {
+                        trf!(
+                            "as {}: de stationssprongen uit het bestand vervangen die van de tekening ({})",
+                            "alignment {}: the station equations of the file replace those of the drawing ({})",
+                            al.name,
+                            super::stationing::said_all(&found.1, ctx.f)
+                        )
+                    });
+                }
+                placed_axes.push((al.clone(), found.1.clone()));
                 revised.push((found, super::as_profiel::revise_axis(&old, e), old, al.name.clone(), marks));
                 axis_handles.push(Some(h));
             }
             _ => {
-                placed_axes.push((al.clone(), al.start));
+                placed_axes.push((al.clone(), al.clone()));
                 out.put(&axis_on, [e]);
                 axis_handles.push(None);
             }
         }
         parts.push(crate::lang::tr_format!(
-            "as {} ({:.0} m{}{})", "alignment {} ({:.0} m{}{})",
+            "as {} ({:.0} m{}{}{})", "alignment {} ({:.0} m{}{}{})",
             a.name,
             al.length() / ctx.f,
             if a.spirals > 0 { crate::lang::tr_format!(", {} overgangsbogen", ", {} transition curves", a.spirals) } else { String::new() },
+            if a.equations.is_empty() { String::new() } else { trf!(", stationssprongen {}", ", station equations {}", super::stationing::said_all(&al, ctx.f)) },
             match axis_handles.last() {
                 Some(Some(h)) if al.name != a.name => trf!(", herzien: {}, heet hier {}", ", revised: {}, called {} here", super::api::handle_text(*h), al.name),
                 Some(Some(h)) => trf!(", herzien: {}", ", revised: {}", super::api::handle_text(*h)),
@@ -1290,9 +1338,9 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
                 let clear = placed_axes.iter().map(|(al, _)| super::as_profiel::clear_area(&ctx, al))
                     .chain(x.locations().map(|p| ctx.drawn_at(Metric::from_metres(p))).map(|[e, n]| [e, n, e, n]))
                     .fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |all, one| [all[0].min(one[0]), all[1].min(one[1]), all[2].max(one[2]), all[3].max(one[3])]);
-                designs = x.alignments.iter().zip(&placed_axes).zip(&axis_handles).map(|((a, (al, start_was)), axis)| {
+                designs = x.alignments.iter().zip(&placed_axes).zip(&axis_handles).map(|((a, (al, was)), axis)| {
                     let (design, axis) = a.design.as_ref().zip(*axis)?;
-                    Some(supply_design(&ctx, &doc, axis, (al, *start_was), clear, &design.pvis, (&file, &x.vertical)))
+                    Some(supply_design(&ctx, &doc, axis, (al, was), clear, &design.pvis, (&file, &x.vertical)))
                 }).collect();
             }
             Ok(refreshed)
@@ -1314,7 +1362,13 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     let n = refreshed.in_drawing() + revised.len() + of_designs;
     super::api::note("punten", x.points.len());
     super::api::note("oppervlakken", x.surfaces.iter().map(|(n, f)| serde_json::json!({"naam": n, "driehoeken": f.len()})).collect::<Vec<_>>());
-    super::api::note("assen", x.alignments.iter().zip(&axis_handles).map(|(a, h)| serde_json::json!({"naam": a.name, "handle": h.map(super::api::handle_text).unwrap_or_default(), "beginstation": a.start})).collect::<Vec<_>>());
+    super::api::note("assen", x.alignments.iter().zip(&axis_handles).map(|(a, h)| {
+        let mut axis = serde_json::json!({"naam": a.name, "handle": h.map(super::api::handle_text).unwrap_or_default(), "beginstation": a.start});
+        if !a.equations.is_empty() {
+            axis["stationssprongen"] = a.stationing().listed().into();
+        }
+        axis
+    }).collect::<Vec<_>>());
     x.warnings.extend(not_stated.map(|why| trf!("het stelsel van de ongewijzigde oppervlakken is niet vastgelegd: {why}", "the coordinate system of the unchanged surfaces was not recorded: {why}")));
     let mut stale = Vec::new();
     for ((h, _), new, old, name, _) in &revised {
@@ -1542,7 +1596,7 @@ fn coord_geom(axis: &super::uitwisseling::Axis) -> Result<String, String> {
                 "alignment {}: the transition curve of {} m at {} cannot be written right in LandXML ({}); nothing was written. Export the other parts by selecting them",
                 axis.name,
                 n4(seg.length()).with_decimal_mark(),
-                super::station(station),
+                axis.stationing().shown_at(station),
                 why
             );
             let shift = largest_shift(seg, &spiral_in(&written).map_err(refused)?);
@@ -1655,6 +1709,10 @@ pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> Result<String, St
             x.push_str(&format!("    <Alignment name=\"{}\" length=\"{}\" staStart=\"{}\"{id}>\n      <CoordGeom>\n", esc(&a.name), n4(a.length()), n4(a.start)));
             x.push_str(&coord_geom(a)?);
             x.push_str("      </CoordGeom>\n");
+            for (internal, back, equation) in a.stationing().equations() {
+                let way = if equation.down { "decreasing" } else { "increasing" };
+                x.push_str(&format!("      <StaEquation staBack=\"{}\" staAhead=\"{}\" staInternal=\"{}\" staIncrement=\"{way}\"/>\n", n4(back), n4(equation.ahead), n4(internal)));
+            }
             if a.ground.is_some() || a.design.as_ref().is_some_and(|p| p.len() >= 2) {
                 x.push_str(&format!("      <Profile name=\"{}\" staStart=\"{}\">\n", esc(&a.name), n4(a.start)));
                 if let Some((name, pts)) = &a.ground {
@@ -2115,6 +2173,7 @@ mod tests {
         assert_eq!(x.alignments.len(), 1);
         let (a, b) = (&x.alignments[0], &m.axes[0]);
         assert_eq!((a.name.as_str(), a.start, a.segs.len()), ("As 1", 100.0, b.segs.len()));
+        assert_eq!(a.equations, b.equations);
         for (p, q) in a.segs.iter().zip(&b.segs) {
             assert!((p.length() - q.length()).abs() < 1e-3, "{p:?} {q:?}");
             for t in [0.0, 0.5, 1.0] {

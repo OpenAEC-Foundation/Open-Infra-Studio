@@ -10,7 +10,7 @@ use super::as_profiel::{self, Alignment, Pvi};
 use super::corridor::{self, nlcs_id, nlcs_layer, num, trf, Assembly, FoundType};
 use super::model3d::MeshBuilder;
 use super::terrein::{self, Tin, P3};
-use super::{record, station, v3, Ctx, Out};
+use super::{record, v3, Ctx, Out};
 use crate::gis::crs::XY;
 use crate::lang::tr;
 use crate::nlcs::{Element, LayerSpec, Status};
@@ -740,12 +740,13 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
         .iter()
         .map(|a| {
             let road = &roads[a.road];
-            let sm = road.al.start + (plan.s[a.road] + a.dir * a.mouth) / f;
-            let at = clear_of(sm, a.dir);
-            serde_json::json!({
+            let (stations, s) = (road.al.stationing(f), (plan.s[a.road] + a.dir * a.mouth) / f);
+            let at = clear_of(stations.raw(s), a.dir);
+            let arm = serde_json::json!({
                 "as": road.al.name, "weg": if a.road == 0 { "hoofdweg" } else { "zijweg" }, "richting": if a.dir > 0.0 { "+" } else { "-" },
-                "station_mond": sm, "corridor": format!("{}={:.2}", if a.dir > 0.0 { "VAN" } else { "TOT" }, at),
-            })
+                "station_mond": stations.raw(s), "corridor": format!("{}={}", if a.dir > 0.0 { "VAN" } else { "TOT" }, stations.typed_at(at, 2)),
+            });
+            stations.beside(arm, &[("station_mond", s)])
         })
         .collect();
     let zx = surf.z(plan.x);
@@ -754,13 +755,19 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
     super::api::note("punt", serde_json::json!([xp[0], xp[1]]));
     super::api::note("station_hoofdweg", roads[0].al.start + plan.s[0] / f);
     super::api::note("station_zijweg", roads[1].al.start + plan.s[1] / f);
+    for (key, road, s) in [("station_hoofdweg_tekst", &roads[0], plan.s[0]), ("station_zijweg_tekst", &roads[1], plan.s[1])] {
+        let stations = road.al.stationing(f);
+        if stations.has_equations() {
+            super::api::note(key, stations.shown(s / f));
+        }
+    }
     super::api::note("hoogte", zx);
     super::api::note("armen", arms);
     super::api::note("hoeken", corner_data);
     super::api::note("driehoeken", face_count);
     super::api::note("haaientanden", teeth);
     super::api::note("profieltypen", serde_json::json!([roads[0].asm.name, roads[1].asm.name]));
-    let mouths: Vec<String> = plan.arms.iter().map(|a| station(clear_of(roads[a.road].al.start + (plan.s[a.road] + a.dir * a.mouth) / f, a.dir))).collect();
+    let mouths: Vec<String> = plan.arms.iter().map(|a| roads[a.road].al.stationing(f).shown_at(clear_of(roads[a.road].al.start + (plan.s[a.road] + a.dir * a.mouth) / f, a.dir))).collect();
     let again = replaced_note(replaced, unsure) + &left_note(&origin_unknown, &ours) + &beside_the_kerb + &corridor::told_from_the_drawing(roads.iter().map(|road| &road.found));
     Ok(trf!(
         "{} ({}-kruispunt, {} armen, {} hoeken R {} m): {} driehoeken op {} m NAP; armen eindigen op {} — bouw de corridors vanaf daar (VAN=/TOT=). {} elementen.{}",
@@ -1206,14 +1213,15 @@ pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: 
         .iter()
         .map(|a| {
             let road = &roads[a.road];
-            let sm = road.al.start + (a.s_c + a.dir * a.d_m) / f;
-            let at = clear_of(sm, a.dir);
-            serde_json::json!({
+            let (stations, s) = (road.al.stationing(f), (a.s_c + a.dir * a.d_m) / f);
+            let at = clear_of(stations.raw(s), a.dir);
+            let arm = serde_json::json!({
                 "as": road.al.name, "richting": if a.dir > 0.0 { "+" } else { "-" }, "hoek_graden": a.angle.to_degrees(),
-                "station_midden": road.al.start + a.s_c / f, "station_mond": sm,
-                "corridor": format!("{}={:.2}", if a.dir > 0.0 { "VAN" } else { "TOT" }, at),
+                "station_midden": stations.raw(a.s_c / f), "station_mond": stations.raw(s),
+                "corridor": format!("{}={}", if a.dir > 0.0 { "VAN" } else { "TOT" }, stations.typed_at(at, 2)),
                 "uitgangsboog_m": a.exit.r / f, "ingangsboog_m": a.entry.r / f,
-            })
+            });
+            stations.beside(arm, &[("station_midden", a.s_c / f), ("station_mond", s)])
         })
         .collect();
     super::api::note("rotonde", name.clone());
@@ -1227,7 +1235,7 @@ pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: 
     super::api::note("armen", arms);
     super::api::note("driehoeken", face_count);
     super::api::note("haaientanden", teeth);
-    let mouths: Vec<String> = plan.arms.iter().map(|a| station(clear_of(roads[a.road].al.start + (a.s_c + a.dir * a.d_m) / f, a.dir))).collect();
+    let mouths: Vec<String> = plan.arms.iter().map(|a| roads[a.road].al.stationing(f).shown_at(clear_of(roads[a.road].al.start + (a.s_c + a.dir * a.d_m) / f, a.dir))).collect();
     let again = replaced_note(replaced, unsure) + &left_note(&origin_unknown, &ours) + &beside_the_kerb + &corridor::told_from_the_drawing(roads.iter().map(|road| &road.found));
     Ok(trf!(
         "{}: D = {} m, rijbaan {} m, overrijdbare strook {} m, {} armen; {} driehoeken, binnenrand {} m, buitenrand {} m ({} % naar buiten); armen eindigen op {} — bouw de corridors vanaf daar. {} elementen.{}",
