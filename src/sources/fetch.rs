@@ -972,6 +972,10 @@ impl<'a> Server<'a> {
         self.asked(url, ATTEMPTS, broke_off, || self.caller.standing(url))
     }
 
+    pub fn standing_by_its_first_byte(&self, url: &str) -> Result<http::Standing, Fault> {
+        self.asked(url, ATTEMPTS, broke_off, || self.caller.standing_by_its_first_byte(url))
+    }
+
     pub fn parts(&self, url: &str, of: &http::Standing, asked: Vec<Vec<Range<u64>>>, mut settle: impl FnMut(Vec<Range<u64>>, http::Ranged) -> Result<Vec<Vec<Range<u64>>>, Fault>) -> Result<(), Fault> {
         const LOOK_UP: Duration = Duration::from_millis(50);
         struct Abandoned(Arc<AtomicBool>);

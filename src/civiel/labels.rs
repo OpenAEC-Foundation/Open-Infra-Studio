@@ -1042,7 +1042,7 @@ mod tests {
     #[test]
     fn a_grid_and_the_slope_of_a_plane() {
         let pts = vec![[0.0, 0.0, 2.0], [100.0, 0.0, 0.0], [100.0, 100.0, 0.0], [0.0, 100.0, 2.0]];
-        let tin = super::super::terrein::Tin::build(&pts, 1000.0).unwrap();
+        let tin = super::super::terrein::Tin::build(&pts, 1000.0, 1.0).unwrap();
         let g = grid(&tin, 25.0);
         assert_eq!(g.len(), 25);
         let (gx, gy) = gradient(&tin, [50.0, 50.0], 1.0).unwrap();
