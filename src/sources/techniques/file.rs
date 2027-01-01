@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -734,6 +735,7 @@ pub(crate) fn bounds(geometry: &Json) -> Option<[f64; 4]> {
 }
 
 enum Source {
+    City { model: citygml::Wholes, crs: Option<String>, north_first: bool },
     Package { path: PathBuf, table: String, geometry: String },
     Shapes { path: PathBuf, text: Text },
     Stream { path: PathBuf },
@@ -811,9 +813,8 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
                 let as_the_file_says = stated.as_ref().ok().filter(|_| server.form.axis_order == AxisOrder::Auto);
                 (citygml::wholes(&text, as_the_file_says.and_then(citygml::latitude_first))?, stated)
             } else {
-                (cityjson::wholes(&text)?, cityjson::crs_of(&text))
+                cityjson::file(&text)?
             };
-            let unread = read.unread as u64;
             let north_first = server.north_first(false);
             let heights = stated.as_ref().ok().and_then(heights_of);
             let crs = system(stated.map(|reference| reference.code))?;
@@ -823,8 +824,8 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
                 read.objects.retain(|object| object.theme == Some(citygml::Theme::Building));
             }
             let other_themes = count - read.objects.len();
-            let features = city::features(read, city::Axes { crs: crs.as_deref(), north_first });
-            Ok(Opened { source: Source::Whole { features, unread }, crs, north_first, heights, other_themes, description_withheld: false, descriptions_shortened: 0 })
+            let source = Source::City { model: read, crs: crs.clone(), north_first };
+            Ok(Opened { source, crs, north_first, heights, other_themes, description_withheld: false, descriptions_shortened: 0 })
         }
         ("gml", _) => {
             let text = whole(&layer.path, size)?;
@@ -1096,33 +1097,62 @@ impl Nowhere {
     }
 }
 
-fn read(source: &Source, area: Option<[f64; 4]>, cancelled: &dyn Fn() -> bool, unplaced: &mut dyn FnMut(&Json), each: &mut dyn FnMut(Json) -> bool) -> Result<u64, Fault> {
+enum Row<'a> {
+    Feature(Cow<'a, Json>),
+    City(&'a citygml::Whole, city::Axes<'a>),
+}
+
+impl Row<'_> {
+    fn geometry(&self) -> Cow<'_, Json> {
+        match self {
+            Self::Feature(feature) => Cow::Borrowed(&feature["geometry"]),
+            Self::City(object, axes) => Cow::Owned(city::footprint(object, *axes)),
+        }
+    }
+
+    fn feature(self) -> Json {
+        match self {
+            Self::Feature(feature) => feature.into_owned(),
+            Self::City(object, axes) => {
+                let one = citygml::Wholes { objects: vec![object.clone()], unread: 0 };
+                city::features(one, axes).remove(0)
+            }
+        }
+    }
+}
+
+fn read(source: &Source, area: Option<[f64; 4]>, cancelled: &dyn Fn() -> bool, unplaced: &mut dyn FnMut(&Json), each: &mut dyn FnMut(Row) -> bool) -> Result<u64, Fault> {
     let stopped = Cell::new(false);
-    let going = || {
-        stopped.set(stopped.get() || cancelled());
-        !stopped.get()
-    };
-    let mut within = |feature: Json| {
-        if !going() {
+    let mut visit = |row: Row| {
+        if stopped.get() || cancelled() {
+            stopped.set(true);
             return false;
         }
-        let bounds = bounds(&feature["geometry"]);
-        if bounds.is_none() {
-            unplaced(&feature);
-        }
-        if area.is_none_or(|b| meets(bounds, b)) { each(feature) } else { true }
-    };
-    let read = match source {
-        Source::Package { path, table, geometry } => package(path, table, geometry, area, &mut within).map(|()| 0),
-        Source::Shapes { path, text } => shapes(path, text, &mut within).map(|()| 0),
-        Source::Stream { path } => stream(path, &mut within).map(|()| 0),
-        Source::Whole { features, unread } => {
-            for feature in features {
-                if !within(feature.clone()) {
-                    break;
-                }
+        if let Some(area) = area {
+            let extent = bounds(&row.geometry());
+            if extent.is_none() {
+                unplaced(&row.feature());
+                return true;
             }
+            if !meets(extent, area) {
+                return true;
+            }
+        }
+        each(row)
+    };
+    let mut streamed = |feature| visit(Row::Feature(Cow::Owned(feature)));
+    let read = match source {
+        Source::Package { path, table, geometry } => package(path, table, geometry, area, &mut streamed).map(|()| 0),
+        Source::Shapes { path, text } => shapes(path, text, &mut streamed).map(|()| 0),
+        Source::Stream { path } => stream(path, &mut streamed).map(|()| 0),
+        Source::Whole { features, unread } => {
+            features.iter().all(|feature| visit(Row::Feature(Cow::Borrowed(feature))));
             Ok(*unread)
+        }
+        Source::City { model, crs, north_first } => {
+            let axes = city::Axes { crs: crs.as_deref(), north_first: *north_first };
+            model.objects.iter().all(|object| visit(Row::City(object, axes)));
+            Ok(model.unread as u64)
         }
     };
     if stopped.get() {
@@ -1913,11 +1943,14 @@ pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
     let code = opening.crs()?;
     let mut whole = Extent::of(&code, opening.opened.north_first);
     let (mut sample, mut count) = (Vec::new(), 0u64);
-    read(&opening.opened.source, None, &|| server.cancelled(), &mut |_| {}, &mut |feature| {
+    read(&opening.opened.source, None, &|| server.cancelled(), &mut |_| {}, &mut |row| {
         count += 1;
-        whole.take(&feature["geometry"]);
         if sample.len() < SAMPLED {
+            let feature = row.feature();
+            whole.take(&feature["geometry"]);
             sample.push(feature);
+        } else {
+            whole.take(&row.geometry());
         }
         true
     })?;
@@ -1949,8 +1982,8 @@ pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
 
 impl Download<'_> {
     fn each_place(&self, each: &mut dyn FnMut([f64; 4])) -> Result<(), Fault> {
-        read(&self.opening.opened.source, None, &|| self.server.cancelled(), &mut |_| {}, &mut |feature| {
-            if let Some([a, b, c, d]) = bounds(&feature["geometry"]) {
+        read(&self.opening.opened.source, None, &|| self.server.cancelled(), &mut |_| {}, &mut |row| {
+            if let Some([a, b, c, d]) = bounds(&row.geometry()) {
                 each(if self.opening.opened.north_first { [b, a, d, c] } else { [a, b, c, d] });
             }
             true
@@ -1958,7 +1991,8 @@ impl Download<'_> {
     }
 
     fn each_passing(&self, bbox: Option<[f64; 4]>, filters: &[&Filter], each: &mut dyn FnMut(Map<String, Json>)) -> Result<(), Fault> {
-        read(&self.opening.opened.source, bbox, &|| self.server.cancelled(), &mut |_| {}, &mut |mut feature| {
+        read(&self.opening.opened.source, bbox, &|| self.server.cancelled(), &mut |_| {}, &mut |row| {
+            let mut feature = row.feature();
             let properties = self.server.flat(feature["properties"].as_object_mut().map(std::mem::take).unwrap_or_default());
             if filters.iter().all(|f| fetch::passes(f, properties.get(&f.field).unwrap_or(&Json::Null))) {
                 each(properties);
@@ -1984,7 +2018,8 @@ impl Session for Download<'_> {
     fn fetch_where(&mut self, bbox: [f64; 4], room: u64, filters: &[&Filter]) -> Part {
         let bbox = if self.opening.opened.north_first { [bbox[1], bbox[0], bbox[3], bbox[2]] } else { bbox };
         let (mut features, mut matched, mut nowhere) = (Vec::new(), 0u64, Nowhere::default());
-        let read = read(&self.opening.opened.source, Some(bbox), &|| self.server.cancelled(), &mut |feature| nowhere.see(self.server, feature), &mut |mut feature| {
+        let read = read(&self.opening.opened.source, Some(bbox), &|| self.server.cancelled(), &mut |feature| nowhere.see(self.server, feature), &mut |row| {
+            let mut feature = row.feature();
             if !filters.is_empty() {
                 let properties = self.server.flat(feature["properties"].as_object_mut().map(std::mem::take).unwrap_or_default());
                 if !filters.iter().all(|f| fetch::passes(f, properties.get(&f.field).unwrap_or(&Json::Null))) {

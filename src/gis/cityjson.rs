@@ -20,6 +20,10 @@ struct Doc<'a> {
     transform: Option<Transform>,
     #[serde(default)]
     metadata: Option<Value>,
+    #[serde(rename = "referenceSystem", default)]
+    reference: Value,
+    #[serde(default)]
+    epsg: Value,
     #[serde(rename = "CityObjects", borrow)]
     objects: HashMap<String, &'a RawValue>,
     vertices: Vec<[f64; 3]>,
@@ -36,11 +40,15 @@ pub(crate) fn crs_of(text: &str) -> Result<super::files::Reference, super::files
     }
     let mut reader = serde_json::Deserializer::from_str(text);
     let header = Header::deserialize(&mut reader).map_err(|_| super::files::Unresolved::named(None, None))?;
-    if let Some(reference) = header.metadata.get("referenceSystem") {
+    system(&header.metadata, header.reference.as_deref(), &header.epsg)
+}
+
+fn system(metadata: &Value, reference: Option<&str>, epsg: &Value) -> Result<super::files::Reference, super::files::Unresolved> {
+    if let Some(reference) = metadata.get("referenceSystem") {
         super::files::city_reference(reference.as_str().unwrap_or_default())
-    } else if let Some(reference) = header.reference {
-        super::files::city_reference(&reference)
-    } else if let Some(epsg) = header.metadata.get("epsg").or_else(|| (!header.epsg.is_null()).then_some(&header.epsg)) {
+    } else if let Some(reference) = reference {
+        super::files::city_reference(reference)
+    } else if let Some(epsg) = metadata.get("epsg").or_else(|| (!epsg.is_null()).then_some(epsg)) {
         let number = epsg.as_str().map(str::to_owned).unwrap_or_else(|| epsg.to_string());
         super::files::city_reference(&format!("EPSG:{number}"))
     } else {
@@ -173,23 +181,26 @@ fn apply(t: &Option<Transform>, v: &mut [[f64; 3]]) {
     }
 }
 
-fn whole(id: &str, objects: &HashMap<&str, Value>, verts: &[[f64; 3]]) -> Result<Whole, String> {
-    let root = &objects[id];
-    let children = root["children"].as_array().into_iter().flatten().filter_map(Value::as_str).filter_map(|child| objects.get(child));
-    let family: Vec<&Value> = std::iter::once(root).chain(children).collect();
-    let mut out = Whole { id: id.to_owned(), theme: root["type"].as_str().map(theme_of), attributes: root["attributes"].as_object().cloned().unwrap_or_default(), ..Whole::default() };
+fn whole(id: &str, mut root: Value, doc: &Doc) -> Result<Whole, String> {
+    let attributes = root.get_mut("attributes").map(Value::take).unwrap_or_default();
+    let mut out = Whole { id: id.to_owned(), theme: root["type"].as_str().map(theme_of), ..Whole::default() };
+    if let Value::Object(attributes) = attributes {
+        out.attributes = attributes;
+    }
+    let children = root["children"].as_array().into_iter().flatten().filter_map(Value::as_str);
+    let parts: Vec<Value> = children.filter_map(|child| serde_json::from_str(doc.objects.get(child)?.get()).ok()).collect();
     let top = |o: &Value| shapes(o).map(lod_rank).fold(0.0, f64::max);
-    let parts = family[1..].iter().map(|o| top(o)).fold(0.0, f64::max);
-    let whole = top(root);
-    for (index, object) in family.into_iter().enumerate() {
-        let use_body = if index == 0 { whole >= parts } else { parts >= whole };
+    let highest_part = parts.iter().map(top).fold(0.0, f64::max);
+    let whole = top(&root);
+    for (index, object) in std::iter::once(&root).chain(&parts).enumerate() {
+        let use_body = if index == 0 { whole >= highest_part } else { highest_part >= whole };
         let best = top(object);
         for g in shapes(object) {
             let lod = lod_rank(g);
             if lod < 1.0 {
-                out.footprint.extend(surfaces_of(id, g, verts)?.into_iter().map(|(_, rings)| rings));
+                out.footprint.extend(surfaces_of(id, g, &doc.vertices)?.into_iter().map(|(_, rings)| rings));
             } else if use_body && lod == best {
-                out.surfaces.extend(surfaces_of(id, g, verts)?);
+                out.surfaces.extend(surfaces_of(id, g, &doc.vertices)?);
                 let told = g["semantics"]["surfaces"].as_array().into_iter().flatten().filter_map(Value::as_object);
                 out.told_of_surfaces.extend(told.map(|told| (part_of(told.get("type").and_then(Value::as_str).unwrap_or_default()), told.clone())));
             }
@@ -199,11 +210,15 @@ fn whole(id: &str, objects: &HashMap<&str, Value>, verts: &[[f64; 3]]) -> Result
 }
 
 fn read_wholes(doc: &Doc, out: &mut Wholes) {
-    let objects: HashMap<&str, Value> = doc.objects.iter().filter_map(|(id, raw)| Some((id.as_str(), serde_json::from_str(raw.get()).ok()?))).collect();
-    let mut roots: Vec<&str> = objects.iter().filter(|(_, o)| o["parents"].as_array().is_none_or(Vec::is_empty)).map(|(id, _)| *id).collect();
-    roots.sort_unstable();
-    for id in roots {
-        match whole(id, &objects, &doc.vertices) {
+    let mut objects: Vec<_> = doc.objects.iter().collect();
+    objects.sort_unstable_by_key(|(id, _)| *id);
+    let roots = crate::parallel::map(&objects, |&(id, raw)| {
+        let root = serde_json::from_str::<Value>(raw.get()).ok()?;
+        if root["parents"].as_array().is_some_and(|parents| !parents.is_empty()) { return None; }
+        Some(whole(id, root, doc))
+    });
+    for result in roots.into_iter().flatten() {
+        match result {
             Ok(found) => out.objects.push(found),
             Err(_) => out.unread += 1,
         }
@@ -228,18 +243,30 @@ pub fn wholes_of_a_page(page: &Value, header: &Value) -> Result<Wholes, String> 
 }
 
 pub fn wholes(text: &str) -> Result<Wholes, String> {
+    file(text).map(|(model, _)| model)
+}
+
+type Reference = Result<super::files::Reference, super::files::Unresolved>;
+
+pub(crate) fn file(text: &str) -> Result<(Wholes, Reference), String> {
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
-    let header: Value = lines.next().and_then(|first| serde_json::from_str(first).ok()).unwrap_or_default();
-    if header["type"] == "CityJSON" && lines.clone().next().is_some() {
+    let first = lines.next();
+    let header: Option<Value> = first.filter(|_| lines.clone().next().is_some()).and_then(|line| serde_json::from_str(line).ok());
+    if let Some(header) = header.filter(|h| h["type"] == "CityJSON") {
         let features: Vec<Value> = lines.map(|line| serde_json::from_str(line).unwrap_or_default()).collect();
-        return wholes_of_a_page(&serde_json::json!({"features": features}), &header);
+        let model = wholes_of_a_page(&serde_json::json!({"features": features}), &header)?;
+        return Ok((model, crs_of(text)));
     }
     let mut doc: Doc = serde_json::from_str(text).map_err(|e| format!("CityJSON: {e}"))?;
     let transform = doc.transform.take();
     apply(&transform, &mut doc.vertices);
     let mut out = Wholes::default();
     read_wholes(&doc, &mut out);
-    Ok(out)
+    let reference = match &doc.reference {
+        Value::String(_) | Value::Null => system(doc.metadata.as_ref().unwrap_or(&Value::Null), doc.reference.as_str(), &doc.epsg),
+        _ => Err(super::files::Unresolved::named(None, None)),
+    };
+    Ok((out, reference))
 }
 
 fn read_objects(doc: &Doc, model: &mut CityModel, line: Option<usize>, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) {
@@ -272,9 +299,8 @@ pub(super) fn parse_in(text: &str, reference: super::files::Reference, keep: &dy
     let mut model = CityModel { crs: reference.code, height_system: reference.height, ..Default::default() };
     let mut lines = text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty());
     let (header_line, first) = lines.next().ok_or(crate::lang::tr("CityJSON: leeg bestand", "CityJSON: empty file"))?;
-    let seq = serde_json::from_str::<Value>(first).is_ok_and(|v| v["type"] == "CityJSON") && lines.clone().next().is_some();
-    if seq {
-        let header: Value = serde_json::from_str(first).map_err(|e| format!("CityJSON: {e}"))?;
+    let header = lines.clone().next().and_then(|_| serde_json::from_str::<Value>(first).ok());
+    if let Some(header) = header.filter(|h| h["type"] == "CityJSON") {
         let t: Option<Transform> = serde_json::from_value(header["transform"].clone()).map_err(|e| crate::lang::tr_format!("CityJSON: regel {}: transformatie: {e}", "CityJSON: line {}: transform: {e}", header_line + 1))?;
         for (n, (line_index, line)) in lines.enumerate() {
             let line_number = line_index + 1;
