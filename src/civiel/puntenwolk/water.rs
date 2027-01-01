@@ -17,15 +17,14 @@ fn has_ground_between(a: P3, b: P3, ground: &[P3]) -> bool {
     ground.iter().any(|p| (a[0] - p[0]) * (b[0] - p[0]) + (a[1] - p[1]) * (b[1] - p[1]) < 0.0)
 }
 
-struct Nearby<'a> {
-    points: &'a [P3],
+struct Nearby {
     reach: f64,
-    order: Vec<usize>,
+    points: Vec<(P3, usize)>,
     squares: HashMap<(i64, i64), Range<usize>, QuickHash>,
 }
 
-impl<'a> Nearby<'a> {
-    fn new(points: &'a [P3], reach: f64) -> Self {
+impl Nearby {
+    fn new(points: &[P3], reach: f64) -> Self {
         let square = |i: &usize| Self::square(points[*i], reach);
         let mut order: Vec<usize> = (0..points.len()).collect();
         order.sort_by_cached_key(square);
@@ -35,21 +34,21 @@ impl<'a> Nearby<'a> {
             squares.insert(square(&same[0]), start..start + same.len());
             start += same.len();
         }
-        Self { points, reach, order, squares }
+        Self { reach, points: order.into_iter().map(|i| (points[i], i)).collect(), squares }
     }
 
     fn square(p: P3, reach: f64) -> (i64, i64) { ((p[0] / reach).floor() as i64, (p[1] / reach).floor() as i64) }
 
-    fn of(&self, p: P3) -> impl Iterator<Item = usize> + '_ {
+    fn points_of(&self, p: P3) -> impl Iterator<Item = &(P3, usize)> {
         let (x, y) = Self::square(p, self.reach);
         (-1..=1).flat_map(move |dx| (-1..=1).map(move |dy| (x + dx, y + dy)))
-            .filter_map(|square| self.squares.get(&square)).flat_map(|range| &self.order[range.clone()]).copied()
-            .filter(move |&i| square_distance(self.points[i], p) <= self.reach * self.reach)
+            .filter_map(|square| self.squares.get(&square)).flat_map(|range| &self.points[range.clone()])
+            .filter(move |(q, _)| square_distance(*q, p) <= self.reach * self.reach)
     }
 
-    fn points_of(&self, p: P3) -> Vec<P3> { self.of(p).map(|i| self.points[i]).collect() }
+    fn of(&self, p: P3) -> impl Iterator<Item = usize> + '_ { self.points_of(p).map(|&(_, i)| i) }
 
-    fn in_company(points: &'a [P3], units: f64) -> Self {
+    fn in_company(points: &[P3], units: f64) -> Self {
         let mut reach = USUAL_REACH;
         loop {
             let near = Self::new(points, reach * units);
@@ -67,6 +66,13 @@ impl<'a> Nearby<'a> {
 struct Joined(Vec<usize>);
 
 impl Joined {
+    fn apart(n: usize) -> Self { Self((0..n).collect()) }
+
+    fn join(&mut self, i: usize, j: usize) {
+        let (a, b) = (self.root(i), self.root(j));
+        self.0[a.max(b)] = a.min(b);
+    }
+
     fn root(&mut self, mut i: usize) -> usize {
         while self.0[i] != i {
             self.0[i] = self.0[self.0[i]];
@@ -76,19 +82,26 @@ impl Joined {
     }
 }
 
-fn bodies(returns: &[P3], local: &[f64], near: &Nearby, ground: &Nearby, step: f64) -> Vec<Vec<usize>> {
-    let mut joined = Joined((0..returns.len()).collect());
-    for (i, &p) in returns.iter().enumerate() {
-        let mut beside = None;
-        for j in near.of(p) {
-            if j <= i || (local[i] - local[j]).abs() > step { continue; }
-            let (a, b) = (joined.root(i), joined.root(j));
-            if a == b || has_ground_between(p, returns[j], beside.get_or_insert_with(|| ground.points_of(p))) { continue; }
-            joined.0[a.max(b)] = a.min(b);
+fn bodies(local: &[f64], near: &Nearby, ground: &Nearby, step: f64) -> Vec<Vec<usize>> {
+    let workers = cores::count();
+    let part = near.points.len().div_ceil(workers).max(1);
+    let mut all = Joined::apart(local.len());
+    cores::in_order(near.points.len().div_ceil(part), workers, || |k| {
+        let mut joined = Joined::apart(local.len());
+        for &(p, i) in near.points.iter().skip(k * part).take(part) {
+            let mut beside = None;
+            for &(q, j) in near.points_of(p) {
+                if j <= i || (local[i] - local[j]).abs() > step || joined.root(i) == joined.root(j) { continue; }
+                if !has_ground_between(p, q, beside.get_or_insert_with(|| ground.points_of(p).map(|g| g.0).collect::<Vec<_>>())) { joined.join(i, j); }
+            }
         }
-    }
-    let mut bodies = vec![Vec::new(); returns.len()];
-    for i in 0..returns.len() { bodies[joined.root(i)].push(i); }
+        joined
+    }, |joined| {
+        for (i, &with) in joined.0.iter().enumerate() { all.join(i, with); }
+        true
+    });
+    let mut bodies = vec![Vec::new(); local.len()];
+    for i in 0..local.len() { bodies[all.root(i)].push(i); }
     bodies.retain(|body| !body.is_empty());
     bodies
 }
@@ -118,7 +131,9 @@ fn level_on_its_own_side(own: f64, mut around: Vec<f64>, step: f64) -> f64 {
     let (mut level, mut alike) = (own, Vec::new());
     for _ in 0..3 {
         alike = around.iter().copied().filter(|z| (z - level).abs() <= step).collect();
-        level = lower_median(&mut alike).unwrap_or(level);
+        let middle = lower_median(&mut alike).unwrap_or(level);
+        if middle == level { break; }
+        level = middle;
     }
     if alike.len() * LEAST_SHARE >= around.len() { level } else { lower_median(&mut around).unwrap_or(own) }
 }
@@ -173,12 +188,12 @@ impl Water {
         let beside = Nearby::new(&ground, near.reach);
         let seen_from = |i: usize| {
             let p = measured[i];
-            let (around, beside) = (near.of(p).collect::<Vec<_>>(), beside.points_of(p));
+            let (around, beside) = (near.points_of(p).collect::<Vec<_>>(), beside.points_of(p).map(|g| g.0).collect::<Vec<_>>());
             let every = around.len().div_ceil(ENOUGH_FOR_A_LEVEL);
-            around.into_iter().step_by(every).filter(move |&j| !has_ground_between(p, measured[j], &beside))
+            around.into_iter().step_by(every).filter(move |(q, _)| !has_ground_between(p, *q, &beside))
         };
         let step = STEP * units;
-        let local = cores::map(measured.len(), |i| level_on_its_own_side(measured[i][2], seen_from(i).map(|j| measured[j][2]).collect(), step));
+        let local = cores::map(measured.len(), |i| level_on_its_own_side(measured[i][2], seen_from(i).map(|(q, _)| q[2]).collect(), step));
         let bank = cell.max(1.0) * units;
         let mut pinned = vec![false; points.len()];
         for (&i, &p) in dry.iter().zip(&ground) {
@@ -188,7 +203,7 @@ impl Water {
             }
         }
         let mut isolated = vec![false; points.len()];
-        let (mut surfaces, loose): (Vec<_>, Vec<_>) = bodies(measured, &local, &near, &beside, step).into_iter().partition(|body| body.len() >= 3);
+        let (mut surfaces, loose): (Vec<_>, Vec<_>) = bodies(&local, &near, &beside, step).into_iter().partition(|body| body.len() >= 3);
         let mut surface_of = vec![None; measured.len()];
         for (k, body) in surfaces.iter().enumerate() { for &i in body { surface_of[i] = Some(k); } }
         let fitted: Vec<(usize, Option<usize>)> = loose.into_iter().flatten().map(|i| {
@@ -209,7 +224,7 @@ impl Water {
             for (i, place) in body.into_iter().zip(places) {
                 let [x, y, z] = points[place].0;
                 if (z - measured[i][2]).abs() <= step { continue; }
-                let mut beside: Vec<f64> = seen_from(i).filter(|&j| surface_of[j] == surface_of[i]).map(|j| measured[j][2]).collect();
+                let mut beside: Vec<f64> = seen_from(i).filter(|(_, j)| surface_of[*j] == surface_of[i]).map(|(q, _)| q[2]).collect();
                 let off = (z - lower_median(&mut beside).unwrap_or(z)).abs() / units;
                 if off > water.off_level.map_or(STEP, |(most, _)| most) { water.off_level = Some((off, [x, y])); }
             }
