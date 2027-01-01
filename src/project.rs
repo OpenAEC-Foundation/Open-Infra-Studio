@@ -11,6 +11,7 @@ use crate::gis::crs::{self, Position};
 use crate::gis::geodata::{self, GeoLocation};
 use crate::gis::site::{unit_factor_for_insunits, Site};
 use crate::lang::tr;
+use crate::object_data::pieces;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -64,8 +65,8 @@ fn save(path: &Path) -> Result<(), String> {
 pub fn read(path: &Path) -> Result<CadDocument, String> {
     let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     match format(path) {
-        Some(Format::Dwg) => DwgReader::from_file(path).map_err(|e| fail(&e))?.read().map(Into::into).map_err(|e| fail(&e)),
-        Some(Format::Dxf) => DxfReader::from_file(path).map_err(|e| fail(&e))?.read().map(Into::into).map_err(|e| fail(&e)),
+        Some(Format::Dwg) => DwgReader::from_file(path).map_err(|e| fail(&e))?.read().map(with_texts_joined).map_err(|e| fail(&e)),
+        Some(Format::Dxf) => DxfReader::from_file(path).map_err(|e| fail(&e))?.read().map(with_texts_joined).map_err(|e| fail(&e)),
         Some(Format::Ifcx) => {
             let folder = Scratch::new().map_err(|e| fail(&e))?;
             let copy = folder.0.join("project.dwg");
@@ -84,7 +85,18 @@ pub fn exchange_file(path: PathBuf) -> Result<PathBuf, String> {
     }
 }
 
+fn with_texts_joined(read: impl Into<CadDocument>) -> CadDocument {
+    let mut doc = read.into();
+    doc.entities_mut().for_each(pieces::join_texts);
+    doc
+}
+
 pub fn write(doc: &CadDocument, path: &Path) -> Result<Format, String> {
+    if doc.entities().any(pieces::has_long_text) {
+        let mut stored = doc.clone();
+        stored.entities_mut().for_each(pieces::split_texts);
+        return write(&stored, path);
+    }
     let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     let path = exchange_file(path.to_path_buf())?;
     if format(&path) == Some(Format::Dxf) {

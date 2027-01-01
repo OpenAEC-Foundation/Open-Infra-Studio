@@ -320,14 +320,33 @@ pub struct RailRequest {
 struct CantBefore {
     applied: String,
     given: Option<Vec<f64>>,
+    given_in_part: bool,
     vmin: Option<f64>,
+}
+
+const CANT_GIVEN: &str = "verkanting_invoer";
+const CANT_APPLIED: &str = "verkanting_mm";
+
+fn lost_a_part(track: &EntityType, key: &str) -> bool {
+    use crate::object_data::pieces;
+    pieces::pieces_left_of(track, key) > 0 || super::data_value(track, key).is_some_and(|text| pieces::cut_by_an_older_version(key, &text))
+}
+
+pub fn why_its_cant_is_left_out(track: &EntityType) -> Option<String> {
+    lost_a_part(track, CANT_APPLIED).then(|| crate::lang::tr_format!(
+        "De verkanting van spoor {} ({}) is weggelaten: een oudere versie bewaarde niet alle waarden. Maak het spoor opnieuw met CIV_TRACK, met VERKANTING= als je de verkanting zelf had gegeven",
+        "The cant of track {} ({}) was left out: an older version did not keep all its values. Make the track again with CIV_TRACK, with VERKANTING= if you had given the cant yourself",
+        super::data_value(track, "as").unwrap_or_default(), super::api::handle_text(track.common().handle)
+    ))
 }
 
 impl CantBefore {
     fn of(track: &EntityType) -> CantBefore {
+        let given_in_part = lost_a_part(track, CANT_GIVEN);
         CantBefore {
-            applied: super::data_value(track, "verkanting_mm").unwrap_or_default(),
-            given: super::data_value(track, "verkanting_invoer").map(|given| millimetres(&given)),
+            applied: super::data_value(track, CANT_APPLIED).unwrap_or_default(),
+            given: super::data_value(track, CANT_GIVEN).map(|given| if given_in_part { Vec::new() } else { millimetres(&given) }),
+            given_in_part,
             vmin: super::data_value(track, "vmin_kmh").and_then(|v| v.parse().ok()),
         }
     }
@@ -342,6 +361,11 @@ impl CantBefore {
         let shown = |cant: &str| cant.replace(';', "; ").with_decimal_mark();
         match &self.given {
             _ if curves == 0 => String::new(),
+            _ if self.given_in_part => crate::lang::tr_format!(
+                " De verkanting die je eerder gaf is niet gebruikt: een oudere versie bewaarde niet alle {curves} waarden. Hij is nu berekend: {} mm. Geef hem opnieuw met VERKANTING=.",
+                " The cant you gave earlier was not used: an older version did not keep all {curves} values. It is now calculated: {} mm. Give it again with VERKANTING=.",
+                shown(applied)
+            ),
             None if self.applied.is_empty() || self.applied == applied => String::new(),
             None => crate::lang::tr_format!(
                 " De verkanting was {} mm en is nu {} mm, berekend uit snelheid en straal. Had je hem zelf gegeven, geef dan opnieuw VERKANTING={}.",
@@ -440,8 +464,8 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
     let data = vec![
         ("spoor".to_string(), al.name.clone()),
         ("snelheid_kmh".to_string(), format!("{speed}")),
-        ("verkanting_mm".to_string(), cant_text),
-        ("verkanting_invoer".to_string(), if cant_given.is_empty() { "berekend".to_string() } else { joined(&cant_given) }),
+        (CANT_APPLIED.to_string(), cant_text),
+        (CANT_GIVEN.to_string(), if cant_given.is_empty() { "berekend".to_string() } else { joined(&cant_given) }),
         ("vmin_kmh".to_string(), vmin.map(|v| v.to_string()).unwrap_or_default()),
         ("spoorafstand_m".to_string(), format!("{distance:.3}")),
     ];

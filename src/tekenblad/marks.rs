@@ -27,7 +27,7 @@ const PLACE: &str = "oi.plek";
 const PEN: &str = "oi.pen";
 const COLOUR: &str = "oi.kleur";
 const WORDS: &str = "oi.woorden";
-const LONGEST: usize = 240;
+const KEPT_BY_AN_OLDER_VERSION: usize = 240;
 const HANDLES_IN_A_LINE: usize = 12;
 const MOVED_FROM: f64 = 0.05;
 
@@ -45,13 +45,6 @@ pub(super) fn place(e: &EntityType) -> Option<[f64; 4]> {
 
 pub(super) fn words(e: &EntityType) -> Option<&str> {
     if let EntityType::Text(text) = e { Some(text.value.trim()) } else { None }
-}
-
-fn short(text: &str) -> String {
-    text.chars().scan(0, |bytes, c| {
-        *bytes += c.len_utf8();
-        (*bytes <= LONGEST).then_some(c)
-    }).collect()
 }
 
 fn drawn_with(e: &EntityType) -> String {
@@ -74,7 +67,7 @@ pub(super) fn add<'a>(e: &mut EntityType, pairs: impl IntoIterator<Item = (&'a s
     let mut record = data.get_record(bridge::XDATA_APP).cloned().unwrap_or_else(|| ExtendedDataRecord::new(bridge::XDATA_APP));
     for (key, said) in pairs {
         forget(&mut record, key);
-        record.add_value(XDataValue::String(format!("{key}={}", short(&said))));
+        record.add_value(XDataValue::String(format!("{key}={said}")));
     }
     data.upsert_record(record);
 }
@@ -119,7 +112,10 @@ pub(super) fn is_where_we_put_it(e: &EntityType) -> bool {
 }
 
 pub(super) fn is_retyped(e: &EntityType) -> bool {
-    words(e).is_some_and(|now| value(e, WORDS).unwrap_or_default() != short(now))
+    words(e).is_some_and(|now| {
+        let drawn = value(e, WORDS).unwrap_or_default();
+        drawn != now && drawn != &now[..now.floor_char_boundary(KEPT_BY_AN_OLDER_VERSION)]
+    })
 }
 
 pub(super) fn takes_the_place_of(new: &EntityType, old: &EntityType) -> bool {

@@ -852,7 +852,7 @@ fn sheet_inputs<'a>(
     let selected: std::collections::HashSet<_> = axes.iter().map(|h| h.value()).collect();
     let mut doc = ocs_plugin_api::host::codec::CadDocument::new();
     for (handle, data) in entities {
-        let entity: EntityType = bincode::deserialize(data).map_err(|e| format!("{handle:X}: {e}"))?;
+        let entity = bridge::entity_in(data).ok_or_else(|| crate::lang::tr_format!("object {handle:X} is niet te lezen", "object {handle:X} cannot be read"))?;
         let xdata = &entity.common().extended_data;
         if selected.contains(&handle) || super::terrein::terrain_status(&entity).is_some()
             || xdata.get_record(bridge::XDATA_APP).is_some() || xdata.get_record(crate::identity::APP).is_some() {
@@ -887,7 +887,7 @@ fn create_in_step(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) 
     let listed: Vec<_> = register.iter().flatten().cloned().map(Listed::with_axis).collect();
     let before = doc.get_entity(axis).and_then(|e| super::data_value(e, "as")).unwrap_or_default();
     let name = own_name(or_unnamed(&al.name), or_unnamed(&before), req.paper.name, axis, &listed);
-    let design: Option<Vec<Pvi>> = super::corridor::profile_of(&doc, axis, &al.name);
+    let design: Option<Vec<Pvi>> = super::corridor::profile_of(&doc, axis, &al.name)?;
     let lay = sheet_layout(&req.paper);
     let rows = rows(design.is_some());
     let bands_mm: f64 = rows.iter().map(|r| r.mm()).sum();

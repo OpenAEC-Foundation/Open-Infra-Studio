@@ -1958,7 +1958,7 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: &super
         Some(place) if placed == wanted => levels_of_the_frame(axis_h, place, v, f)?,
         _ => None,
     };
-    let designed = kept.and_then(|_| super::corridor::profile_of(&drawing.doc, axis_h, &al.name)).unwrap_or_default();
+    let designed = kept.and_then(|_| super::corridor::profile_of(&drawing.doc, axis_h, &al.name).ok().flatten()).unwrap_or_default();
     let (low, high) = designed.iter().fold((low, high), |(a, b), pvi| (a.min(pvi.z), b.max(pvi.z)));
     let hstep = nice_step(((high - low) / 6.0).max(0.1));
     let base = (low / hstep).floor() * hstep - hstep;
@@ -2436,6 +2436,48 @@ pub fn fit_curves(points: &[(f64, f64)], wanted: f64) -> Vec<Pvi> {
         .collect()
 }
 
+const DESIGN_POINTS: &str = "pvi";
+
+pub(super) fn design_of(e: &EntityType) -> Result<Vec<Pvi>, String> {
+    let point = |text: &str| {
+        let (s, z) = text.split_once(':')?;
+        Some((s.parse().ok()?, z.parse().ok()?))
+    };
+    let text = super::data_value(e, DESIGN_POINTS);
+    let pieces = crate::object_data::pieces::pieces_left_of(e, DESIGN_POINTS);
+    let unusable = |why: String| {
+        Err(tr_format!(
+            "het ontwerpprofiel van {} ({}) is niet gebruikt: {why}. Maak het opnieuw met CIV_DESIGN_PROFILE en geef alle punten in PVI= of met een getekende ontwerplijn",
+            "the design profile of {} ({}) was not used: {why}. Make it again with CIV_DESIGN_PROFILE and give all points in PVI= or with a drawn design line",
+            super::data_value(e, "as").unwrap_or_default(),
+            super::api::handle_text(e.common().handle)
+        ))
+    };
+    if pieces > 0 {
+        return unusable(match text {
+            Some(_) => tr("het draagt twee verschillende reeksen punten, een ervan geschreven door een oudere versie", "it carries two different sets of points, one of them written by an older version").into(),
+            None => tr("een deel van zijn punten ontbreekt", "some of its points are missing").into(),
+        });
+    }
+    if let Some(cut) = text.as_deref().filter(|text| crate::object_data::pieces::cut_by_an_older_version(DESIGN_POINTS, text)) {
+        let in_millimetres = |number: &str| number.rsplit_once('.').is_some_and(|(_, decimals)| decimals.len() == 3);
+        let whole = cut.split(';').filter(|text| point(text).is_some() && text.split(':').all(in_millimetres)).count();
+        return unusable(tr_format!(
+            "een oudere versie bewaarde niet al zijn punten; {whole} staan er nog in, de rest is weg",
+            "an older version did not keep all its points; {whole} are still there, the rest is gone"
+        ));
+    }
+    let points: Vec<(f64, f64)> = text.iter().flat_map(|text| text.split(';')).filter_map(point).collect();
+    if points.len() < 2 {
+        return Err(tr("het ontwerpprofiel mist zijn PVI's (objectgegevens 'pvi')", "the design profile lacks its PVIs (object data 'pvi')").into());
+    }
+    Ok(fit_curves(&points, data_f64(e, "boog_m").unwrap_or(0.0)))
+}
+
+pub(super) fn design_line<'a>(doc: &'a CadDocument, axis: Handle, axis_name: &str) -> Option<&'a EntityType> {
+    doc.model_space_entities().filter(|e| super::data_value(e, "ontwerpprofiel").is_some() && made_for(e, axis, axis_name)).last()
+}
+
 fn grade(a: &Pvi, b: &Pvi) -> f64 {
     (b.z - a.z) / (b.s - a.s).max(1e-9)
 }
@@ -2565,7 +2607,10 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     let pvi_text = pvis.iter().map(|p| format!("{:.3}:{:.3}", p.s, p.z)).collect::<Vec<_>>().join(";");
     let mut pairs = vec![("ontwerpprofiel", format!("Ontwerpprofiel {as_name}")), ("as", as_name.clone())];
     pairs.extend(as_handle.clone().map(|h| ("as_handle", h)));
-    pairs.extend([("pvi", pvi_text), ("boog_m", format!("{}", opt.vertical_curve))]);
+    if !crate::bridge::fits_in_object_data(&pvi_text) {
+        return Err(tr_format!("{} PVI's passen niet in één ontwerpprofiel; verdeel ze over meer assen", "{} PVIs do not fit in one design profile; divide them over more alignments", pvis.len()));
+    }
+    pairs.extend([(DESIGN_POINTS, pvi_text), ("boog_m", format!("{}", opt.vertical_curve))]);
     let data = record(&pairs);
     let tag = record(&[("rol", "profiel".into())]);
     let mut out = Out::default();
