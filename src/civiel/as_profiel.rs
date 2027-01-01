@@ -1639,11 +1639,19 @@ pub(super) fn axes_supplied(doc: &CadDocument, supplied: &[(&str, Option<&str>)]
     let mut revised: BTreeMap<usize, &Standing> = BTreeMap::new();
     let free = |revised: &BTreeMap<usize, &Standing>, standing: &Standing| revised.values().all(|other| other.axis.0 != standing.axis.0);
     for (i, (name, id)) in supplied.iter().enumerate() {
-        let same = match id {
-            Some(_) => drawn.iter().find(|standing| standing.id == *id && free(&revised, standing) && super::uitwisseling::owns_its_id(standing.line, &lines)),
-            None => the_only_one(named(name).into_iter().filter(|standing| standing.id.is_none() && free(&revised, standing)).collect(), |standing| standing.axis.0, name)?,
+        let exact: Vec<&Standing> = named(name).into_iter().filter(|standing| standing.id == *id && free(&revised, standing)).collect();
+        let same = match (id, exact.as_slice()) {
+            (None, _) => the_only_one(exact, |standing| standing.axis.0, name)?,
+            (Some(_), [one]) => Some(*one),
+            (Some(_), _) => exact.into_iter().find(|standing| super::uitwisseling::owns_its_id(standing.line, &lines)),
         };
         revised.extend(same.map(|standing| (i, standing)));
+    }
+    for (i, (_, id)) in supplied.iter().enumerate().filter(|(_, (_, id))| id.is_some()) {
+        if !revised.contains_key(&i) {
+            let renamed = drawn.iter().find(|standing| standing.id == *id && free(&revised, standing) && super::uitwisseling::owns_its_id(standing.line, &lines));
+            revised.extend(renamed.map(|standing| (i, standing)));
+        }
     }
     for (i, (name, _)) in supplied.iter().enumerate() {
         let unmatched: Vec<usize> = (0..supplied.len()).filter(|j| supplied[*j].0 == *name && !revised.contains_key(j)).collect();
