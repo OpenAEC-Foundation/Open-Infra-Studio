@@ -31,11 +31,10 @@ impl Crs {
 }
 
 pub(super) const SOURCE_ID: &str = "oi.landxml.v1.id";
-pub(super) fn owns_its_id(e: &EntityType, axes: &[EntityType]) -> bool {
+pub(super) fn owns_its_id(e: &EntityType, axes: &[EntityType], drawn: &[Handle]) -> bool {
     let id = crate::object_data::value(e, SOURCE_ID);
     let same: Vec<Handle> = axes.iter().filter(|other| crate::object_data::value(other, SOURCE_ID) == id).map(|other| other.common().handle).collect();
-    let drawn: Vec<Handle> = crate::bridge::index_read().into_iter().filter(|(kind, _, _)| kind == "as").flat_map(|(_, _, drawn)| drawn).collect();
-    first_or_drawn(e.common().handle, &same, &drawn)
+    first_or_drawn(e.common().handle, &same, drawn)
 }
 
 fn first_or_drawn(axis: Handle, same: &[Handle], drawn: &[Handle]) -> bool {
@@ -409,8 +408,7 @@ pub fn gather_from(
         }
         let design = super::as_profiel::design_line(doc, e.common().handle, &al.name).and_then(|line| match super::as_profiel::design_of(line) {
             Ok(pvis) => {
-                let reference = super::heights::HeightReference::from_object(line);
-                model.height_references.add(if reference.known() { reference } else { super::heights::HeightReference::as_ground() });
+                model.height_references.add(super::as_profiel::heights_of_design(line));
                 Some(pvis)
             }
             Err(why) => {

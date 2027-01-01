@@ -618,7 +618,7 @@ fn profile_map(doc: &CadDocument, design: &EntityType) -> Result<ProfileMap, Str
         .model_space_entities()
         .filter(|e| data_value(e, "lengteprofiel").is_some() && of_axis(e))
         .last()
-        .ok_or_else(|| crate::lang::tr_format!("geen lengteprofiel van {axis} gevonden", "no long profile of {axis} found"))?;
+        .ok_or_else(|| crate::lang::tr_format!("geen lengteprofiel van {axis} gevonden: maak er eerst een (CIV_LONG_PROFILE)", "no long profile of {axis} found: make one first (CIV_LONG_PROFILE)"))?;
     let get = |k: &str| data_value(frame, k).and_then(|v| v.parse::<f64>().ok()).ok_or_else(|| crate::lang::tr_format!("het lengteprofiel mist '{k}'", "the long profile lacks '{k}'"));
     let mut map = ProfileMap { x_nul: get("x_nul")?, y_basis: get("y_basis")?, basis: get("basis")?, v: get("overhoging")?, f: get("eenheid")?, start: get("beginstation")?, pvis, shift: [0.0, 0.0] };
     if let EntityType::LwPolyline(l) = design {
@@ -784,12 +784,17 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
         if picked.is_empty() { all } else { picked }
     };
     let mut kinds = req.kinds.clone();
+    let mut without_heights = String::new();
     if kinds.is_empty() {
         if axis.is_some() {
             kinds.extend([Kind::Stationering, Kind::Bogen]);
         }
-        if design.is_some() {
-            kinds.extend([Kind::Pvi, Kind::Hellingen]);
+        match design.map(|design| profile_map(&doc, design)) {
+            Some(Err(why)) if axis.is_some() => {
+                without_heights = crate::lang::tr_format!(" Zonder labels voor PVI's en hellingen: {why}.", " Without labels for PVIs and grades: {why}.");
+            }
+            Some(_) => kinds.extend([Kind::Pvi, Kind::Hellingen]),
+            None => {}
         }
         if kinds.is_empty() && selected.iter().any(|e| matches!(e, EntityType::Point(_))) {
             kinds.push(Kind::Punten);
@@ -870,7 +875,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     api::note("soorten", serde_json::json!(per_kind));
     api::note("stijl", style_path().display().to_string());
     let (list, path) = (summary.join(", "), style_path().display().to_string());
-    Ok(crate::lang::tr_format!("Labels: {total} elementen ({list}), stijl {path}.", "Labels: {total} entities ({list}), style {path}."))
+    Ok(crate::lang::tr_format!("Labels: {total} elementen ({list}), stijl {path}.{without_heights}", "Labels: {total} entities ({list}), style {path}.{without_heights}"))
 }
 
 pub(super) fn follow(opt: &CivielOptions, replaced: &[Handle], by: Handle) -> Result<usize, String> {
