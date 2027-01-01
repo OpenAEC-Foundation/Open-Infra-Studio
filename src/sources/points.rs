@@ -204,17 +204,9 @@ fn server<'a>(form: &'a Form, cancelled: &'a dyn Fn() -> bool, progress: &'a dyn
     Ok(Server::new(form, layer, None, cancelled).telling(progress))
 }
 
-fn nothing_here(clouds: &Clouds) -> Option<String> {
-    clouds.sheets.is_empty().then(|| match clouds.missing {
-        0 => tr("De leverancier heeft hier geen punten.", "The supplier has no points here.").into(),
-        1 if clouds.touched == 1 => tr("De leverancier heeft hier geen punten: het bestand dat hier zou liggen is er niet.", "The supplier has no points here: the file that would lie here is not there.").into(),
-        missing => tr_format!("De leverancier heeft hier geen punten: {missing} van de {} bestanden die hier zouden liggen zijn er niet.", "The supplier has no points here: {missing} of the {} files that would lie here are not there.", clouds.touched),
-    })
-}
-
 pub fn detail(form: &Form, area: &Area, asked: Option<f64>) -> Result<Detail, String> {
     let clouds = Clouds::open(&server(form, &crate::things::stopping, &|_| {})?, area)?;
-    nothing_here(&clouds).map_or_else(|| Ok(planned(&clouds, asked)), Err)
+    clouds.nothing_here().map_or_else(|| Ok(planned(&clouds, asked)), Err)
 }
 
 fn closest_within(clouds: &Clouds, from: f64, most: u64) -> f64 {
@@ -497,7 +489,7 @@ pub fn lay(site: &Site, wish: &Wish, replaces: Option<&Standing>, progress: &dyn
     let unit_factor = crate::hoogte::target_factor()?;
     let server = server(form, &crate::things::stopping, progress)?;
     let clouds = Clouds::open(&server, &wish.area)?;
-    if let Some(nothing) = nothing_here(&clouds) {
+    if let Some(nothing) = clouds.nothing_here() {
         return Err(format!("{name}: {nothing}"));
     }
     let versions = clouds.versions();
@@ -533,22 +525,18 @@ pub fn lay(site: &Site, wish: &Wish, replaces: Option<&Standing>, progress: &dyn
             files: versions,
         }),
     };
-    let editions = clouds.editions();
     let credit = form.credit();
     let position = crs::position(&clouds.sheets[0].crs, &site.crs);
     let cloud = bridge::ImportedCloud { path: &file.to_string_lossy(), layer: &bridge::gis_layer("GIS", form.lasting_name()), group: &format!("FORM-{}", form.id), credit: Some(credit.clone()), position, data: placed.pairs(), replaces: replaces.map(|standing| standing.cloud) };
     let attached = bridge::attach_cloud(cloud)?;
-    let mut says = vec![tr_format!("{name}: {} punten uit {} bestand(en), {}.", "{name}: {} points from {} file(s), {}.", crate::sources::detail::thousands(gathered.xyz.len() as u64), clouds.sheets.len(), crate::sources::detail::spacing(gathered.spacing))];
+    let edition = clouds.editions().into_iter().map(|(edition, _)| format!("{edition}, ")).collect::<String>();
+    let mut says: Vec<String> = clouds.older_edition().into_iter().collect();
+    says.push(tr_format!("{name}: {edition}{} punten uit {} bestand(en), {}.", "{name}: {edition}{} points from {} file(s), {}.", crate::sources::detail::thousands(gathered.xyz.len() as u64), clouds.sheets.len(), crate::sources::detail::spacing(gathered.spacing)));
     says.extend(came.denser_than_told());
     says.extend(server.sheet_order.get().note());
     says.extend((gathered.spacing > detail.used).then(|| tr_format!("Dat is grover dan {}, om onder {} miljoen punten te blijven.", "That is coarser than {}, to stay under {} million points.", crate::sources::detail::size(detail.used), POINT_LIMIT / 1_000_000)));
     says.extend((wish.colouring == Some(Colouring::Rgb) && !gathered.any_rgb).then(|| tr_format!("{} Ze staan nu op hoogte gekleurd.", "{} They are coloured by height now.", no_colours())));
-    says.extend(match editions.as_slice() {
-        [] => None,
-        [(edition, files)] if *files == clouds.sheets.len() => Some(tr_format!("Uitgave: {edition}.", "Edition: {edition}.")),
-        several => Some(tr_format!("Niet overal ligt hier de nieuwste uitgave: {}.", "The newest edition does not cover all of this: {}.", several.iter().map(|(edition, files)| format!("{files} × {edition}")).collect::<Vec<_>>().join(", "))),
-    });
-    says.extend((clouds.missing > 0).then(|| tr_format!("{} bestand(en) die hier zouden liggen zijn er niet.", "{} file(s) that would lie here are not there.", clouds.missing)));
+    says.extend(clouds.left_empty());
     says.extend((gathered.noise > 0).then(|| tr_format!("{} punten die de leverancier ruis noemt zijn weggelaten.", "{} points the supplier calls noise were left out.", crate::sources::detail::thousands(gathered.noise))));
     says.extend(datum_said(form));
     says.push(format!("{credit}."));
@@ -629,7 +617,7 @@ impl Sampled {
 pub fn sampled(form: &Form, area: &Area, cancelled: &dyn Fn() -> bool) -> Result<Sampled, Fault> {
     let server = server(form, cancelled, &|_| {})?;
     let clouds = Clouds::open(&server, area)?;
-    if let Some(why) = nothing_here(&clouds) {
+    if let Some(why) = clouds.nothing_here() {
         return Err(why.into());
     }
     read_through(&server, &clouds, SAMPLED_SPACING, cancelled, &mut |_, _| {})
@@ -657,7 +645,7 @@ fn read_through(server: &Server, clouds: &Clouds, closest: f64, cancelled: &dyn 
 fn looked_at(form: &Form, area: &Area, apart: bool, cancelled: &dyn Fn() -> bool, verdict: &mut Verdict) -> Result<(), String> {
     let server = server(form, cancelled, &|_| {})?;
     let clouds = Clouds::open(&server, area)?;
-    nothing_here(&clouds).map_or(Ok(()), Err)?;
+    clouds.nothing_here().map_or(Ok(()), Err)?;
     let sorting = Sorting::of(form);
     let expected: Vec<(&Expected, Option<[f64; 2]>)> = form.check.iter().flat_map(|check| &check.expect.values).map(|e| (e, point_of(&e.id))).collect();
     let mut around: Vec<Seen> = expected.iter().map(|_| Seen { heights: Vec::new(), ground: Vec::new() }).collect();

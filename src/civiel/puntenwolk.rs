@@ -23,14 +23,14 @@ use super::{terrein, CivielOptions, Ctx, Out};
 use crate::bridge;
 use crate::gis::crs::{self, XY};
 use crate::gis::ground_claim::{GroundClaim, GROUND_CLASSES};
-use crate::gis::pointcloud::{self, Edition, Editions, Pass, Sample};
+use crate::gis::pointcloud::{self, AskedEdition, Edition, Editions, Pass, Sample, TileAnswers};
 use crate::gis::site::Site;
 use crate::hoogte::nap;
 use crate::lang::tr;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Invoer {
-    Ahn(Edition),
+    Ahn(AskedEdition),
     Bestand(PathBuf),
 }
 
@@ -39,11 +39,7 @@ impl Invoer {
         if let Some(b) = args.str("BESTAND") {
             return Invoer::file(b);
         }
-        match args.str("EDITIE").map(|s| s.to_ascii_uppercase()).as_deref() {
-            None | Some("AHN5") | Some("5") => Ok(Invoer::Ahn(Edition::Ahn5)),
-            Some("AHN4") | Some("4") => Ok(Invoer::Ahn(Edition::Ahn4)),
-            Some(_) => Err(tr("EDITIE: AHN5 of AHN4", "EDITIE: AHN5 or AHN4").into()),
-        }
+        AskedEdition::named(args.str("EDITIE")).map(Invoer::Ahn)
     }
 
     pub fn file(p: &str) -> Result<Invoer, String> {
@@ -174,6 +170,7 @@ pub struct Bron {
     to_site: Option<crs::Transformer>,
     height_unit: crs::HeightUnit,
     copc: bool,
+    answers: RefCell<TileAnswers>,
     read: RefCell<Editions>,
     used: RefCell<Editions>,
 }
@@ -187,7 +184,7 @@ impl Bron {
                     return Err(tr("de AHN-puntenwolk is alleen beschikbaar in Nederland; geef BESTAND=<las/laz/e57/ply/pts/xyz>", "the AHN point cloud covers the Netherlands only; give BESTAND=<las/laz/e57/ply/pts/xyz>").into());
                 }
                 let to = transformer("EPSG:28992", &site.crs)?;
-                Ok(Bron { invoer: invoer.clone(), crs: "EPSG:28992".into(), crs_from: "AHN", site: Some(site), f: ctx.f, to_site: to, height_unit: crs::HeightUnit::METRE, copc: true, read: RefCell::default(), used: RefCell::default() })
+                Ok(Bron { invoer: invoer.clone(), crs: "EPSG:28992".into(), crs_from: "AHN", site: Some(site), f: ctx.f, to_site: to, height_unit: crs::HeightUnit::METRE, copc: true, answers: RefCell::default(), read: RefCell::default(), used: RefCell::default() })
             }
             Invoer::Bestand(path) => {
                 let copc = pointcloud::is_copc(path);
@@ -197,9 +194,9 @@ impl Bron {
                         let (crs, from) = crate::gis::rasterbestand::point_file_crs(site, path, given, ctx.opt.typed.as_deref())?;
                         let to = transformer(&crs, &site.crs)?;
                         let height_unit = pointcloud::height_unit(path, site, &crs);
-                        Ok(Bron { invoer: invoer.clone(), crs, crs_from: from, site: Some(site.clone()), f: ctx.f, to_site: to, height_unit, copc, read: RefCell::default(), used: RefCell::default() })
+                        Ok(Bron { invoer: invoer.clone(), crs, crs_from: from, site: Some(site.clone()), f: ctx.f, to_site: to, height_unit, copc, answers: RefCell::default(), read: RefCell::default(), used: RefCell::default() })
                     }
-                    None => Ok(Bron { invoer: invoer.clone(), crs: String::new(), crs_from: "", site: None, f: ctx.f, to_site: None, height_unit: crs::HeightUnit::METRE, copc, read: RefCell::default(), used: RefCell::default() }),
+                    None => Ok(Bron { invoer: invoer.clone(), crs: String::new(), crs_from: "", site: None, f: ctx.f, to_site: None, height_unit: crs::HeightUnit::METRE, copc, answers: RefCell::default(), read: RefCell::default(), used: RefCell::default() }),
                 }
             }
         }
@@ -250,7 +247,7 @@ impl Bron {
             self.read.borrow_mut().extend(edition);
             visit(d, s.class, edition)
         };
-        let pass = match &self.invoer {
+        let mut pass = match &self.invoer {
             Invoer::Ahn(ed) => pointcloud::stream_ahn(sb.ok_or(tr("geen gebied voor de AHN-puntenwolk", "no area for the AHN point cloud"))?, *ed, spacing, max_tiles, progress, &mut |edition, s| {
                 v(s, Some(edition))
             }),
@@ -259,6 +256,7 @@ impl Bron {
         if read_any {
             api::note_height_unit(&self.height_unit);
         }
+        self.answers.borrow_mut().extend(std::mem::take(&mut pass.answers));
         Ok(pass)
     }
 
@@ -277,23 +275,33 @@ impl Bron {
         self.known_editions().map_or_else(|| "AHN".into(), |editions| editions.name())
     }
 
-    fn older_edition(&self) -> Option<&'static str> {
-        let Invoer::Ahn(asked) = self.invoer else { return None };
-        self.known_editions()?.older_than(asked)
+    fn older_edition(&self) -> Option<String> {
+        self.answers.borrow().older_edition(&*self.known_editions()?)
+    }
+
+    pub fn nothing_given(&self) -> Option<String> {
+        self.answers.borrow().nothing_given()
+    }
+
+    pub fn tiles(&self) -> usize {
+        self.answers.borrow().given()
     }
 
     pub fn use_points_of(&self, editions: impl IntoIterator<Item = Edition>) {
         self.used.borrow_mut().extend(editions);
     }
 
-    pub fn note_older_edition(&self) {
+    pub fn note_editions(&self) {
         if let Some(said) = self.older_edition() {
             api::note(api::OLDER_EDITION, said);
+        }
+        if let Some(said) = self.answers.borrow().left_empty() {
+            api::note(api::LEFT_EMPTY, said);
         }
     }
 
     pub fn too_few(&self, said: String, command: &str) -> String {
-        crate::import::followed_by(self.way_out_after(said, command), self.older_edition().unwrap_or_default())
+        self.nothing_given().unwrap_or_else(|| crate::import::followed_by(self.way_out_after(said, command), &self.older_edition().unwrap_or_default()))
     }
 
     fn position(&self) -> crs::Position {
@@ -606,13 +614,13 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
     api::note("tol_m", v.tol);
     api::note("max_fout_m", max_error / f);
     api::note("begrensd", capped);
-    if g.pass.tiles > 0 {
-        api::note("tegels", g.pass.tiles);
+    if bron.tiles() > 0 {
+        api::note("tegels", bron.tiles());
         api::note("opgehaald_mb", g.pass.bytes as f64 / 1e6);
     }
     progress(tr("Terrein tekenen…", "Drawing the terrain…").into());
     let status = faces_l.name.chars().next().unwrap_or('B').to_string();
-    bron.note_older_edition();
+    bron.note_editions();
     let (drawn, replaced) = bridge::credited(&name, bron.attribution(), || {
         let written = out.write_from(&name, &bron.invoer.group(), bron.position())?;
         let handles = &written.drawn;
@@ -797,7 +805,7 @@ impl Strook {
     }
 
     pub fn note_source(&self) {
-        self.bron.note_older_edition();
+        self.bron.note_editions();
         let report = self.classes.report(&self.g.klassen);
         if !report.is_empty() {
             api::note(api::POINT_CLASSES, report.trim());
@@ -809,7 +817,10 @@ impl Strook {
     }
 
     pub fn error(&self) -> Option<String> {
-        self.unread().or_else(|| (!self.sampled).then(|| {
+        if self.sampled {
+            return self.unread();
+        }
+        self.unread().or_else(|| self.bron.nothing_given()).or_else(|| Some({
             let mut reason = trf!("geen {} van {} langs de as.", "no {} of {} along the alignment.", self.g.klassen.points(self.filtered), self.bron.label());
             if let Klassen::Lijst(_) = self.g.klassen {
                 reason.push_str(&self.classes.report(&self.g.klassen));
@@ -828,7 +839,7 @@ mod tests {
     fn arguments() {
         let a = Args::parse("BRON=PUNTENWOLK KLASSEN=2;9;26 CEL=0,25 TOL=0.05 MAX=50000 GEBIED=1,2;3,4 HELLING=0.5");
         let v = TinVraag::from_args(&a).unwrap();
-        assert_eq!(v.invoer, Invoer::Ahn(Edition::Ahn5));
+        assert_eq!(v.invoer, Invoer::Ahn(AskedEdition::NewestAvailable));
         assert_eq!(v.klassen, Klassen::Lijst(vec![2, 9, 26]));
         assert_eq!((v.cel, v.tol, v.max_driehoeken), (0.25, 0.05, 50_000));
         assert_eq!(v.gebied, Some(vec![[1.0, 2.0], [3.0, 4.0]]));
@@ -836,7 +847,8 @@ mod tests {
         assert_eq!(Klassen::from_args(&Args::parse("KLASSEN=auto")).unwrap(), Klassen::Auto);
         assert!(Klassen::from_args(&Args::parse("KLASSEN=grond")).is_err());
         assert!(Invoer::from_args(&Args::parse("BESTAND=/bestaat/niet.laz")).is_err());
-        assert_eq!(Invoer::from_args(&Args::parse("EDITIE=ahn4")).unwrap(), Invoer::Ahn(Edition::Ahn4));
+        assert_eq!(Invoer::from_args(&Args::parse("EDITIE=ahn4")).unwrap(), Invoer::Ahn(AskedEdition::Only(Edition::Ahn4)));
+        assert_eq!(Invoer::from_args(&Args::parse("EDITIE=AHN5")).unwrap(), Invoer::Ahn(AskedEdition::Only(Edition::Ahn5)));
         assert_eq!(Grondbron::from_args(&Args::parse("AS=E9E")).unwrap(), None);
         let g = Grondbron::from_args(&Args::parse("AS=E9E BRON=PUNTENWOLK STROOK=2")).unwrap().unwrap();
         assert_eq!(g.strook, 2.0);

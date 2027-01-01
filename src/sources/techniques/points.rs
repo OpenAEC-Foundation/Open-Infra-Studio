@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Seek};
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
@@ -45,8 +45,14 @@ enum Held {
 
 pub struct Clouds {
     pub sheets: Vec<Sheet>,
-    pub missing: usize,
-    pub touched: usize,
+    newest: Option<String>,
+    passed_over: Vec<Withheld>,
+    missing: Vec<Withheld>,
+}
+
+struct Withheld {
+    edition: Option<String>,
+    refusal: Option<String>,
 }
 
 fn is_wanted(name: &str) -> bool {
@@ -218,11 +224,18 @@ fn in_its_own(server: &Server, extent: [f64; 4], its: &str) -> Option<[f64; 4]> 
     envelope(extent, &Transformer::new(from, its).ok()?).ok()
 }
 
-fn standing(server: &Server, url: &str, a_missing_one_may_be_refused: bool) -> Result<Option<Standing>, Fault> {
-    match server.standing(url) {
-        Ok(standing) => Ok(Some(standing)),
-        Err(Fault::Answered { status: 404 | 410, .. }) => Ok(None),
-        Err(Fault::Locked(_) | Fault::Answered { status: 403, .. }) if a_missing_one_may_be_refused => Ok(None),
+enum Looked {
+    There(Standing),
+    Missing,
+    Refused(String),
+}
+
+fn look(server: &Server, url: &str, a_missing_one_may_be_refused: bool) -> Result<Looked, Fault> {
+    let standing = if a_missing_one_may_be_refused { server.standing_by_its_first_byte(url) } else { server.standing(url) };
+    match standing {
+        Ok(standing) => Ok(Looked::There(standing)),
+        Err(Fault::Answered { status: 404 | 410, .. }) => Ok(Looked::Missing),
+        Err(Fault::Locked(says) | Fault::Answered { status: 403, says, .. }) if a_missing_one_may_be_refused => Ok(Looked::Refused(says)),
         Err(fault) => Err(fault),
     }
 }
@@ -238,11 +251,10 @@ impl Clouds {
             return Err(tr_format!("dit gebied raakt {} bestanden met punten, meer dan {MOST_FILES}; kies een kleiner gebied", "this area touches {} files of points, more than {MOST_FILES}; choose a smaller area", places.len()).into());
         }
         let is_tiled = matches!(locator, Locator::Pattern { .. });
-        let mut clouds = Clouds { sheets: Vec::new(), missing: 0, touched: places.len() };
+        let mut clouds = Clouds { sheets: Vec::new(), newest: form.tiles.as_ref().and_then(|tiles| tiles.edition.clone()), passed_over: Vec::new(), missing: Vec::new() };
         let mut newer: Vec<&Found> = Vec::new();
         for (n, place) in places.iter().enumerate() {
             if newer.iter().any(|newer| is_an_older_edition(place, newer)) {
-                clouds.touched -= 1;
                 continue;
             }
             if server.cancelled() {
@@ -251,20 +263,27 @@ impl Clouds {
             if places.len() > 1 {
                 server.tell(tr_format!("{}: bestand {}/{} bekijken…", "{}: looking at file {}/{}…", form.called(crate::sources::draft::language()), n + 1, places.len()));
             }
-            let editions = std::iter::once((form.tiles.as_ref().and_then(|tiles| tiles.edition.clone()), place.url.clone())).chain(place.otherwise.iter().map(|(name, url)| (Some(name.clone()), url.clone())));
+            let editions = std::iter::once((clouds.newest.clone(), place.url.clone())).chain(place.otherwise.iter().map(|(name, url)| (Some(name.clone()), url.clone())));
             let mut there = None;
+            let mut withheld = Vec::new();
             for (edition, url) in editions {
-                if let Some(standing) = standing(server, &url, is_tiled)? {
-                    there = Some((edition, url, standing));
-                    break;
-                }
+                let refusal = match look(server, &url, is_tiled)? {
+                    Looked::There(standing) => {
+                        there = Some((edition, url, standing));
+                        break;
+                    }
+                    Looked::Missing => None,
+                    Looked::Refused(says) => Some(says),
+                };
+                withheld.push(Withheld { edition, refusal });
             }
             match there {
                 Some((edition, url, standing)) => {
                     newer.push(place);
+                    clouds.passed_over.extend(withheld);
                     clouds.sheets.extend(Sheet::laid(server, place, url, edition, &standing, area)?);
                 }
-                None => clouds.missing += 1,
+                None => clouds.missing.extend(withheld),
             }
         }
         Ok(clouds)
@@ -299,6 +318,46 @@ impl Clouds {
         let mut all: Vec<&str> = self.sheets.iter().map(|sheet| sheet.version.as_str()).collect();
         all.sort_unstable();
         file::short(&all.join("\n"))
+    }
+
+    fn why(withheld: &[Withheld]) -> String {
+        let refused = withheld.iter().find_map(|withheld| withheld.refusal.as_deref());
+        let editions: BTreeSet<&str> = withheld.iter().filter_map(|withheld| withheld.edition.as_deref()).collect();
+        let what = if editions.is_empty() { tr("het bestand", "the file").to_owned() } else { editions.into_iter().rev().collect::<Vec<_>>().join(tr(" en ", " and ")) };
+        match refused {
+            Some(refusal) => {
+                let refusal = refusal.split(['·', '—']).next().unwrap_or(refusal).trim();
+                tr_format!("de leverancier weigerde {what} ({refusal}). Zo antwoordt hij ook als een bestand er niet is.", "the supplier refused {what} ({refusal}). It may answer the same when a file is not there.")
+            }
+            None => tr_format!("de leverancier heeft {what} hier niet.", "the supplier does not have {what} here."),
+        }
+    }
+
+    pub fn nothing_here(&self) -> Option<String> {
+        self.sheets.is_empty().then(|| match self.missing.as_slice() {
+            [] => tr("De leverancier heeft hier geen punten.", "The supplier has no points here.").into(),
+            missing => {
+                let why = Self::why(missing);
+                tr_format!("Geen punten: {why}", "No points: {why}")
+            }
+        })
+    }
+
+    pub fn left_empty(&self) -> Option<String> {
+        (!self.missing.is_empty()).then(|| {
+            let why = Self::why(&self.missing);
+            tr_format!("Een deel van het gebied is leeg: {why}", "Part of the area is empty: {why}")
+        })
+    }
+
+    pub fn older_edition(&self) -> Option<String> {
+        let read: Vec<&str> = self.editions().into_iter().map(|(edition, _)| edition).collect();
+        let newest = self.newest.as_deref()?;
+        if read.is_empty() || read == [newest] {
+            return None;
+        }
+        let (read, why) = (read.join(" + "), Self::why(&self.passed_over));
+        Some(tr_format!("Uitgave {read}: {why}", "Edition {read}: {why}"))
     }
 
     pub fn editions(&self) -> Vec<(&str, usize)> {
