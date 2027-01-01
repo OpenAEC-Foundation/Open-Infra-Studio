@@ -63,6 +63,7 @@ fn record(layer: &str, f: &Feature) -> ExtendedDataRecord {
     bridge::object_data(ends.chain(system).chain(size).chain(rest).take(40))
 }
 
+const GULLIES: &str = "aansluitingpunt";
 const FROM_THE_MANHOLE_MM: f64 = 2.2;
 const SAME_PLACE_METRES: f64 = 0.01;
 const INVERTS: [&str; 2] = ["bob_beginpunt_leiding", "bob_eindpunt_leiding"];
@@ -97,6 +98,17 @@ fn contradict(a: &Feature, b: &Feature) -> bool {
     (network != other_network && !network.is_empty() && !other_network.is_empty())
         || system_of(a).zip(system_of(b)).is_some_and(|(a, b)| a != b)
         || INVERTS.into_iter().any(other_level)
+}
+
+fn preferred_of_each_first<'a, R: Ord>(features: &'a [Feature], ids: &[uuid::Uuid], rank: &dyn Fn(&uuid::Uuid, &Feature) -> R) -> Vec<&'a Feature> {
+    let mut of_each: HashMap<uuid::Uuid, Vec<&Feature>> = HashMap::new();
+    for (feature, id) in features.iter().zip(ids).rev() {
+        of_each.entry(*id).or_default().push(feature);
+    }
+    for (id, records) in of_each.iter_mut().filter(|(_, records)| records.len() > 1) {
+        records.sort_by_cached_key(|feature| rank(id, feature));
+    }
+    ids.iter().filter_map(|id| of_each.get_mut(id)?.pop()).collect()
 }
 
 fn told_again_by_another_dataset<R: Ord>(data: &[(String, Vec<Feature>)], ids: &[Vec<uuid::Uuid>], rank: &dyn Fn(&uuid::Uuid, &Feature) -> R) -> HashSet<uuid::Uuid> {
@@ -250,10 +262,12 @@ pub(crate) fn place(site: &Site, data: &[(String, Vec<Feature>)], options: impl 
     };
     for ((collection, features), ids) in data.iter().zip(&ids) {
         let mut n = 0;
-        for (feat, &id) in features.iter().zip(ids) {
+        for (feat, &id) in preferred_of_each_first(features, ids, &rank).into_iter().zip(ids) {
             let kind = gwsw::term(feat.props.get("type"));
-            let system = gwsw::system(&kind, &gwsw::term(feat.props.get("stelseltype")));
-            let as_point = feat.lines.is_empty().then(|| nlcs::sewer_point(system, &kind)).flatten();
+            let network = gwsw::term(feat.props.get("stelseltype"));
+            let system = gwsw::system(&kind, &network);
+            let in_the_table = if collection == GULLIES { gwsw::system(&network, &kind) } else { system };
+            let as_point = feat.lines.is_empty().then(|| nlcs::sewer_point(in_the_table, &kind)).flatten();
             let Some(object) = as_point.as_ref().map(|point| point.object).or_else(|| gwsw::nlcs_object(collection, feat)) else { continue };
             let (lines, points) = vector::feature_to_drawing(site, feat, &*to_site, f, opt.clip);
             if lines.is_empty() && points.is_empty() {

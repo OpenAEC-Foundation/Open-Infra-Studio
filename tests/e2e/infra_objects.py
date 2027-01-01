@@ -1213,7 +1213,7 @@ def grading_drawn_again(root):
     print("grading_drawn_again (before runs):", {"a": old_again, "c": old_c_again, "k": old_k_again})
     assert edges == kept and (old_a | old_c | old_k) & old_now == edges.keys(), (edges, kept)
     assert edges.keys() == {old_again["rand"], old_c_again["rand"], old_k_again["kantlijn"]}, edges
-    layer = "N-WE-OG-BREUKLIJN-G"
+    layer = "N-XX-OG-BREUKLIJN-G"
     assert points["A", layer] == [(10, 2, 11.3), (20, 2, 11.3), (20, 8, 11.3), (10, 8, 11.3)], points
     assert points["C", layer] == [(40, 22, 11.3), (50, 22, 11.3), (50, 28, 11.3), (40, 28, 11.3)], points
     assert points["K", layer] == [(5, 26, 10), (30, 26, 10), (30, 29, 10)], points
