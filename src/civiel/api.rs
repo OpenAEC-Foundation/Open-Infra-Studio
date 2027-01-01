@@ -167,14 +167,22 @@ impl Args {
             .map_err(|e| format!("{k}: {e}"))
     }
 
-    pub fn pairs(&self, k: &str) -> Result<Option<Vec<(Typed, f64)>>, String> {
+    pub fn pairs(&self, k: &str) -> Result<Option<Vec<(f64, f64)>>, String> {
+        self.pairs_of(k, num)
+    }
+
+    pub fn heights_at_stations(&self, k: &str) -> Result<Option<Vec<(Typed, f64)>>, String> {
+        self.pairs_of(k, Typed::parse)
+    }
+
+    fn pairs_of<T>(&self, k: &str, first: impl Fn(&str) -> Result<T, String>) -> Result<Option<Vec<(T, f64)>>, String> {
         self.str(k)
             .map(|v| {
                 v.split(';')
                     .filter(|t| !t.trim().is_empty())
                     .map(|t| {
                         let (a, b) = t.split_once(':').ok_or_else(|| crate::lang::tr_format!("verwacht station:hoogte, kreeg '{t}'", "expected station:height, got '{t}'"))?;
-                        Ok((Typed::parse(a)?, num(b)?))
+                        Ok((first(a)?, num(b)?))
                     })
                     .collect()
             })
@@ -436,7 +444,7 @@ mod tests {
         assert_eq!(o.section_every, 12.5);
         let err = Args::parse("FOO=1").apply(&CivielOptions::default(), &[]).unwrap_err();
         assert!(err.contains(crate::lang::tr("onbekend argument FOO", "unknown argument FOO")) && err.contains("INTERVAL"));
-        assert_eq!(Args::parse("PVI=0:1.5;100:2,5").pairs("PVI").unwrap().unwrap(), vec![(0.0.into(), 1.5), (100.0.into(), 2.5)]);
+        assert_eq!(Args::parse("PVI=0:1.5;100:2,5").pairs("PVI").unwrap().unwrap(), vec![(0.0, 1.5), (100.0, 2.5)]);
         assert!(Args::parse("ID=../x").id().is_none());
         assert_eq!(handle_text(Handle::from(0xE9E)), "E9E");
     }

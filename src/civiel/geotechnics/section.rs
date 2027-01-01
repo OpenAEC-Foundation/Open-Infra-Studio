@@ -55,6 +55,7 @@ struct Plan {
     directions: XY,
     line: Handle,
     label: String,
+    station: Option<(f64, String)>,
 }
 
 impl Plan {
@@ -69,12 +70,13 @@ impl Plan {
                 let points = (0..=n).map(|i| (len / f * i as f64 / n as f64, al.at(len * i as f64 / n as f64).0)).collect();
                 let directions = [al.at(0.0).1, al.at(len).1];
                 let label = if al.name.is_empty() { tr("lijn", "line").into() } else { al.name };
-                Ok(Self { points, directions, line, label })
+                Ok(Self { points, directions, line, label, station: None })
             }
             Place::Axis { axis, station, left, right } => {
                 let (al, line, _) = as_profiel::axis(doc, *axis)?;
                 let stations = al.stationing(f);
                 let along = stations.distance(*station)?;
+                let again = if stations.has_equations() { stations.typed(along) } else { station.number.to_string() };
                 let s = (along * f).clamp(0.0, al.length());
                 let (p, dir) = al.at(s);
                 let n = count(left + right);
@@ -83,7 +85,7 @@ impl Plan {
                     (d, [p[0] + dir.sin() * d * f, p[1] - dir.cos() * d * f])
                 }).collect();
                 let label = format!("{} {}", if al.name.is_empty() { tr("as", "axis") } else { al.name.as_str() }, stations.shown(along));
-                Ok(Self { points, directions: [dir - std::f64::consts::FRAC_PI_2; 2], line, label })
+                Ok(Self { points, directions: [dir - std::f64::consts::FRAC_PI_2; 2], line, label, station: Some((stations.raw(along), again)) })
             }
         }
     }
@@ -184,9 +186,9 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     let plan = &drawn.extended(req.extend, f);
     let (line, where_) = (drawn.line, &drawn.label);
     let handle = api::handle_text(line);
-    let (mut along, place) = match &req.place {
-        Place::Line(_) => (handle.clone(), format!("LIJN={handle}")),
-        Place::Axis { station, left, right, .. } => (format!("{handle} {station:.3} {left:.3} {right:.3}"), format!("AS={handle} STATION={station} LINKS={left} RECHTS={right}")),
+    let (mut along, place) = match (&req.place, &drawn.station) {
+        (Place::Axis { left, right, .. }, Some((raw, again))) => (format!("{handle} {raw:.3} {left:.3} {right:.3}"), format!("AS={handle} STATION={again} LINKS={left} RECHTS={right}")),
+        _ => (handle.clone(), format!("LIJN={handle}")),
     };
     if req.extend != [0.0; 2] {
         along.push_str(&format!(" {:?}", req.extend));

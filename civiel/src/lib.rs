@@ -1671,7 +1671,7 @@ fn run(host: &mut dyn HostApi, cmd: &str, args: &Args, id: Option<api::Reply>) -
         }
         "CIV_DESIGN_PROFILE" => {
             let o = opt(&["AS", "PVI", "LIJN"])?;
-            let (axis, line, pvi) = (args.handle("AS")?, args.handle("LIJN")?, args.pairs("PVI")?);
+            let (axis, line, pvi) = (args.handle("AS")?, args.handle("LIJN")?, args.heights_at_stations("PVI")?);
             job(host, tr("Ontwerpprofiel", "Design profile"), id, move |_| as_profiel::design_profile(&o, line, axis, pvi));
         }
         "CIV_STATION" if scripted => {
