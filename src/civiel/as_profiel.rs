@@ -2580,17 +2580,27 @@ pub(crate) fn heights_of_design(line: &EntityType) -> super::heights::HeightRefe
 
 fn changed_by_hand(line: &EntityType, pvis: &[Pvi], unit: f64) -> bool {
     const SLACK_M: f64 = 0.005;
-    const FLAT_DRAWN_AT: f64 = 10.0;
+    const STEEPEST_DRAWN_AT: f64 = 100.0;
     let EntityType::LwPolyline(line) = line else { return true };
     let (Some(first), Some(last), Some(end)) = (line.vertices.first(), line.vertices.last(), pvis.last()) else { return true };
     let along = |x: f64| pvis[0].s + (x - first.location.x) / unit;
-    let drawn: Vec<(f64, f64)> = line.vertices.iter().map(|v| ((v.location.y - first.location.y) / unit, design_z(pvis, along(v.location.x)) - pvis[0].z)).collect();
-    let steepest = drawn.iter().max_by(|a, b| a.1.abs().total_cmp(&b.1.abs())).filter(|(_, dz)| dz.abs() > SLACK_M);
-    let exaggeration = steepest.map_or(FLAT_DRAWN_AT, |(dy, dz)| dy / dz);
-    let off_its_end = (along(last.location.x) - end.s).abs() > SLACK_M;
     let goes_back = line.vertices.windows(2).any(|pair| pair[1].location.x < pair[0].location.x - SLACK_M * unit);
     let bent = line.vertices.iter().any(|v| v.bulge.abs() > 1e-9);
-    exaggeration <= 0.0 || off_its_end || goes_back || bent || drawn.iter().any(|(dy, dz)| (dy - exaggeration * dz).abs() > SLACK_M * exaggeration.max(1.0))
+    if goes_back || bent || (along(last.location.x) - end.s).abs() > SLACK_M {
+        return true;
+    }
+    let mut drawn: Vec<(f64, f64)> = line.vertices.iter().map(|v| ((v.location.y - first.location.y) / unit, design_z(pvis, along(v.location.x)) - pvis[0].z)).collect();
+    let steepest = drawn.iter().max_by(|a, b| a.1.abs().total_cmp(&b.1.abs())).filter(|(_, dz)| dz.abs() > SLACK_M);
+    let Some(exaggeration) = steepest.map(|(dy, dz)| dy / dz) else {
+        return drawn.iter().any(|(dy, _)| dy.abs() > SLACK_M * STEEPEST_DRAWN_AT);
+    };
+    let drawn_at = |s: f64| line.vertices.windows(2).map(|pair| [pair[0].location, pair[1].location]).find(|[_, b]| along(b.x) >= s).map(|[a, b]| {
+        let (from, to) = (along(a.x), along(b.x));
+        let share = if to > from { ((s - from) / (to - from)).clamp(0.0, 1.0) } else { 1.0 };
+        ((a.y + (b.y - a.y) * share - first.location.y) / unit, design_z(pvis, s) - pvis[0].z)
+    });
+    drawn.extend(pvis.iter().flat_map(|p| [p.s - p.l / 2.0, p.s + p.l / 2.0]).filter_map(drawn_at));
+    exaggeration <= 0.0 || drawn.iter().any(|(dy, dz)| (dy - exaggeration * dz).abs() > SLACK_M * exaggeration.max(1.0))
 }
 
 fn kept_as_changed_by_hand(line: &EntityType, has_long_section: bool) -> String {
