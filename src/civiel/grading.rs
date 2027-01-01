@@ -2626,7 +2626,7 @@ mod tests {
                 pts.push([lo + (hi - lo) * i as f64 / 10.0, lo + (hi - lo) * j as f64 / 10.0, z]);
             }
         }
-        Tin::build(&pts, 0.0).unwrap()
+        Tin::build(&pts, 0.0, 1.0).unwrap()
     }
 
     fn square(x0: f64, y0: f64, w: f64, z: f64) -> Vec<P3> {
@@ -2692,7 +2692,7 @@ mod tests {
                 pts.push([x, j as f64 * 10.0, (x - 50.0).abs() / 10.0]);
             }
         }
-        let t = Tin::build(&pts, 0.0).unwrap();
+        let t = Tin::build(&pts, 0.0, 1.0).unwrap();
         let line = vec![[0.0, 10.0, 0.0], [100.0, 10.0, 0.0]];
         let d = drape(&line, false, 1.0, 0.001, &mut |p| t.height(p)).unwrap();
         assert_eq!(d.len(), 3, "{d:?}");

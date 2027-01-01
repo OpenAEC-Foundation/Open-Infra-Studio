@@ -108,11 +108,15 @@ fn catalogue_question(form: &Form, q: Question) -> Question {
     Question { ask: text.into(), choices, ..q }
 }
 
-fn offered(form: &Form) -> std::collections::BTreeSet<String> {
+pub(super) fn offered(form: &Form) -> std::collections::BTreeSet<String> {
     let mut fields = form.meaning.as_ref().map(form::Meaning::fields_read).unwrap_or_default();
+    for q in form.questions.iter().filter(|q| q.multiple) {
+        fields.extend(q.choices.iter().filter(|c| c.value.parse::<usize>().is_ok()).map(|c| c.label.clone()));
+    }
     for choice in form.questions.iter().flat_map(|q| &q.choices) {
-        if let Some(field) = choice.source.as_ref().and_then(|s| s.from.as_ref()) { fields.insert(field.clone()); }
+        if let Some(source) = &choice.source { fields.extend(source.fields()); }
         if let Some(status) = &choice.status { fields.insert(status.field.clone()); }
+        if let Some(key) = choice.value.strip_prefix("key:") { fields.insert(key.into()); }
     }
     fields
 }
@@ -121,9 +125,30 @@ fn forget_unused(form: &mut Form) {
     let offered = offered(form);
     for (field, info) in &mut form.draft_columns {
         if !offered.contains(field) {
-            *info = form::DraftColumn { private: !info.selectable(field), reason: info.reason.take(), ..Default::default() };
+            *info = form::DraftColumn { number: info.number, private: !info.selectable(field), reason: info.reason.take(), ..Default::default() };
         }
     }
+}
+
+pub(crate) fn omit_addresses(form: &Form, layer: &str, rows: &mut [Json]) -> Vec<String> {
+    let Some(meaning) = form.meaning(layer).filter(|_| form.personal) else { return Vec::new() };
+    let mut notes = Vec::new();
+    for field in meaning.fields_read() {
+        let mut count = 0;
+        for row in &mut *rows {
+            let Some(value) = row["properties"].get_mut(&field) else { continue };
+            if super::columns::contains_address(value) {
+                *value = Json::Null;
+                count += 1;
+            }
+        }
+        if count > 0 {
+            notes.push(crate::lang::tr_format!(
+                "«{field}» · Aantal waarden weggelaten vanwege een e-mailadres: {count}.",
+                "«{field}» · Values left out because they contain an email address: {count}."));
+        }
+    }
+    notes
 }
 
 pub(super) fn private_column(field: &str) -> String {
@@ -132,7 +157,7 @@ pub(super) fn private_column(field: &str) -> String {
         "Column «{field}» was left out because it may contain personal data. Choose another column.")
 }
 
-pub(super) fn prepare(form: &mut Form, _sample: &[Json], _project: &Area) {
+pub(super) fn prepare(form: &mut Form, sample: &[Json], _project: &Area) {
     if !form.personal { return; }
     if !form.draft_columns.is_empty() {
         form.draft_sample = form.check.as_mut().and_then(|check| check.sample.take());
@@ -154,6 +179,23 @@ pub(super) fn prepare(form: &mut Form, _sample: &[Json], _project: &Area) {
         form.questions.push(question);
     }
     levels(form, true, true);
+    if sample.len() > 1 && form.meaning.as_ref().is_some_and(|m| m.identifier.is_empty()) {
+        let used = offered(form);
+        let mut choices = Vec::new();
+        for (field, info) in &form.draft_columns {
+            if used.contains(field) || !info.selectable(field) || info.reason.is_some() { continue; }
+            let values = sample.iter().filter_map(|row| meaning::text(&row["properties"][field])).collect::<std::collections::BTreeSet<_>>();
+            if values.len() != sample.len() || !values.iter().all(|v| super::columns::code(v)) { continue; }
+            let mut option = choice(format!("key:{field}"), field);
+            option.samples = info.examples.clone();
+            choices.push(option);
+        }
+        if !choices.is_empty() {
+            form.questions.push(ask("identifier", tr("Elke waarde komt hier maar één keer voor. Welke kolom herkent hetzelfde object bij een update?",
+                "Each value occurs once here. Which column identifies the same object on a later update?"), optional(choices)));
+        }
+    }
+    super::remaining::prepare(form);
     forget_unused(form);
 }
 
@@ -230,6 +272,12 @@ pub(crate) fn answer(form: &mut Form, claim: &str, value: &str) -> Result<(), St
     let mut datum = choosing;
     let mut targets = vec![claim.to_string()];
     let mut updated = form.clone();
+    if claim == "extra" {
+        super::remaining::answer(&mut updated, value)?;
+        forget_unused(&mut updated);
+        *form = updated;
+        return Ok(());
+    }
     for q in std::mem::take(&mut updated.questions) {
         if !matches!(q.claim.as_str(), "levels.unit" | "levels.datum") {
             updated.questions.push(q);
@@ -249,13 +297,25 @@ pub(crate) fn answer(form: &mut Form, claim: &str, value: &str) -> Result<(), St
     }
     for target in targets { apply(&mut updated, &target, value)?; }
     levels(&mut updated, unit, datum);
+    super::remaining::refresh(&mut updated);
     forget_unused(&mut updated);
     *form = updated;
     Ok(())
 }
 
+fn unassign(form: &mut Form, name: &str) -> Result<(), String> {
+    form.meaning.as_mut().and_then(|m| m.properties.remove(name)).ok_or_else(invalid)?;
+    let prefix = format!("properties.{name}.");
+    let start = needs_start(form);
+    form.questions.retain(|q| !q.claim.starts_with(&prefix) && (q.claim != "start" || start));
+    Ok(())
+}
+
 fn apply(form: &mut Form, claim: &str, value: &str) -> Result<(), String> {
     let index = form.questions.iter().position(|q| q.claim == claim);
+    if index.is_none() && value == "none" {
+        if let Some(name) = claim.strip_prefix("properties.") { return unassign(form, name); }
+    }
     if index.is_none() && value == "yes" {
         if let Some((name, marker)) = claim.strip_prefix("properties.").and_then(|s| s.split_once(".missing.")) {
             let source = form.meaning.as_mut().and_then(|m| m.properties.get_mut(name)).ok_or_else(invalid)?;
@@ -278,8 +338,8 @@ fn apply(form: &mut Form, claim: &str, value: &str) -> Result<(), String> {
     if typed_field || value.starts_with("field:") {
         if let Some(info) = form.draft_columns.get(field) {
             if !info.selectable(field) { return Err(private_column(field)); }
-            if typed_field && !offered(form).contains(field) {
-                super::columns::read_selected(form, field)?;
+            if typed_field && (!offered(form).contains(field) || claim == "status" && info.codes.is_empty()) {
+                super::columns::read_selected(form, field, claim == "status")?;
             }
         }
     }
@@ -293,7 +353,22 @@ fn apply(form: &mut Form, claim: &str, value: &str) -> Result<(), String> {
     let m = &mut form.meaning;
     let omit = matches!(value, "none" | "unknown");
     let parsed = || serde_json::from_value(Json::from(value)).map_err(|_| invalid());
-    if let Some(source) = choice.and_then(|c| c.source.as_deref()) {
+    if let Some(key) = value.strip_prefix("key:").filter(|_| claim == "identifier" && shown.is_some()) {
+        if !form.draft_columns.get(key).is_some_and(|c| c.selectable(key)) { return Err(invalid()); }
+        m.as_mut().ok_or_else(invalid)?.identifier = vec![key.into()];
+    } else if let Some(field) = claim.strip_prefix("bounds.").filter(|_| !omit) {
+        let source = shown.and_then(|c| c.source.as_deref()).ok_or_else(invalid)?;
+        let name = value.strip_prefix("bounds:").and_then(|v| v.split_once(':')).ok_or_else(invalid)?.0;
+        let info = form.draft_columns.get(field).filter(|c| c.selectable(field)).ok_or_else(invalid)?;
+        let bounds = super::columns::intervals(&info.codes).ok_or_else(invalid)?;
+        let properties = &mut m.as_mut().ok_or_else(invalid)?.properties;
+        for (end, classes) in ["least", "most"].into_iter().zip(bounds) {
+            if classes.values().all(Option::is_none) { continue; }
+            let key = format!("{name}_{end}");
+            if properties.contains_key(&key) { return Err(invalid()); }
+            properties.insert(key, form::PropertySource { classes, ..source.clone() });
+        }
+    } else if let Some(source) = choice.and_then(|c| c.source.as_deref()) {
         let name = claim.strip_prefix("properties.").or_else(|| value.strip_prefix("property:")).ok_or_else(invalid)?;
         let properties = &mut m.as_mut().ok_or_else(invalid)?.properties;
         if properties.contains_key(name) && typed.is_none() { return Err(invalid()); }
@@ -318,13 +393,7 @@ fn apply(form: &mut Form, claim: &str, value: &str) -> Result<(), String> {
         let properties = &mut m.as_mut().ok_or_else(invalid)?.properties;
         let source = properties.get_mut(name).ok_or_else(invalid)?;
         match part {
-            "unit" if omit => {
-                properties.remove(name);
-                let prefix = format!("properties.{name}.");
-                let start = needs_start(form);
-                form.questions.retain(|q| !q.claim.starts_with(&prefix) && (q.claim != "start" || start));
-                return Ok(());
-            }
+            "unit" if omit => return unassign(form, name),
             "unit" | "datum" => {
                 let (datum, marker) = match value.split_once(" empty=") {
                     Some((datum, marker)) if form.delivery == Delivery::Objects => (datum, Some(marker.parse::<f64>().ok().filter(|z| z.is_finite()).ok_or_else(invalid)?)),
@@ -427,6 +496,15 @@ pub(crate) fn summary(form: &Form) -> Vec<String> {
         }
     }
     if let Some(m) = &form.meaning {
+        let example = |field: &str| form.draft_columns.get(field).filter(|c| c.selectable(field) && !c.examples.is_empty())
+            .map(|c| format!(" · {}", c.examples.join(", "))).unwrap_or_default();
+        if !m.identifier.is_empty() {
+            let keys = m.identifier.iter().map(|key| format!("{key}{}", example(key))).collect::<Vec<_>>();
+            let title = if m.proven_stable() { tr("Sleutel voor updates", "Update key") } else {
+                tr("Kenmerk bij de bron (updates vergelijken ook plaats en inhoud)", "Source identifier (updates also compare location and content)")
+            };
+            lines.push(format!("{title} ← {}", keys.join(" + ")));
+        }
         if let Some(model) = m.model {
             lines.push(match model {
                 form::Model::Ground => tr("Hoogtes van de grond", "Bare ground elevations"),
@@ -440,6 +518,9 @@ pub(crate) fn summary(form: &Form) -> Vec<String> {
             }.into());
         }
         let used = offered(form);
+        if let Some(fields) = m.keep.as_ref().filter(|names| !names.is_empty()) {
+            lines.push(format!("{} · {}", tr("Extra bronkolommen", "Extra source columns"), fields.join(", ")));
+        }
         let mut groups = std::collections::BTreeMap::<&str, Vec<&str>>::new();
         for (field, info) in &form.draft_columns {
             if used.contains(field) { continue; }
@@ -457,7 +538,7 @@ pub(crate) fn summary(form: &Form) -> Vec<String> {
         }
         let kind = m.kind.as_deref().and_then(|id| form.kinds.get(id));
         for (name, source) in &m.properties {
-            let Some(field) = source.from.as_deref().or(source.geometry.map(|_| "Z")).or(source.band.map(|_| tr("hoogteband", "height band"))) else { continue };
+            let Some(field) = source.from.as_deref().or(source.template.as_deref()).or(source.geometry.map(|_| "Z")).or(source.band.map(|_| tr("hoogteband", "height band"))) else { continue };
             let property = kind.and_then(|k| k.property(name));
             let column = source.from.as_ref().and_then(|f| form.draft_columns.get(f));
             let title = kind.map_or_else(|| name.clone(), |kind| draft::property_name(kind, name));
@@ -466,6 +547,7 @@ pub(crate) fn summary(form: &Form) -> Vec<String> {
                 line.push_str(tr(" (eenheid nog onbekend)", " (unit not yet known)"));
             }
             if let Some(unit) = &source.unit { line.push_str(&format!(" ({unit})")); }
+            line.push_str(&example(field));
             if let Some(datum) = &source.datum { line.push_str(&format!(" {datum}")); }
             else if source.band.is_some() || property.is_some_and(|p| p.quantity == Some(Quantity::Elevation)) {
                 line.push_str(tr(" · zonder hoogtepeil", " · without height reference"));

@@ -144,6 +144,7 @@ fn in_a_key(text: &str) -> String {
 }
 
 struct Now {
+    omitted: Vec<String>,
     kept: Vec<Json>,
     left: Vec<Json>,
     outcome: meaning::Outcome,
@@ -947,8 +948,9 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
             let metres_per_unit = crs::metres_per_unit(&site.crs).unwrap_or(1.0);
             let first_crs = deliveries.iter().filter_map(|d| here.headers.get(d)).map(|h| h.crs.clone()).find(|c| !c.is_empty()).unwrap_or_else(|| crs_new.clone());
             let tol = tolerance(&first_crs, &crs_new) / metres_per_unit;
-            let read_now = |(kept, left): (Vec<Json>, Vec<Json>), timings: &mut BTreeMap<&str, u64>| -> Result<Now, String> {
+            let read_now = |(mut kept, left): (Vec<Json>, Vec<Json>), timings: &mut BTreeMap<&str, u64>| -> Result<Now, String> {
                 let clock = Instant::now();
+                let omitted = crate::sources::personal::omit_addresses(&form, layer, &mut kept);
                 let mut outcome = meaning::objects(&form, layer, &form.kinds, &kept)?;
                 *timings.entry("meaning_ms").or_default() += clock.elapsed().as_millis() as u64;
                 let placement = Placement::start();
@@ -966,7 +968,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 if let Some(shortfall) = placement.shortfall(&site.crs) {
                     return Err(format!("{form_id} · {shortfall}"));
                 }
-                Ok(Now { kept, left, outcome, placement, transform, rounded, news })
+                Ok(Now { omitted, kept, left, outcome, placement, transform, rounded, news })
             };
             if old_list.iter().any(Old::number_lost) {
                 numbers_under_another_name(&mut old_list, &read_now((features.clone(), Vec::new()), &mut timings)?, &meaning_of.identifier, tol);
@@ -1042,7 +1044,8 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 }
                 notes.push(format!("{form_id}: {} {}.", tr("de bron geeft hier nu bij geen enkel object een waarde voor:", "the source now gives no value for any object here for:"), absent_fields.iter().map(String::as_str).collect::<Vec<_>>().join(", ")));
             }
-            let Compared { now: Now { kept: kept_features, left, outcome, placement, transform, rounded, news }, found: mut c } = looked;
+            let Compared { now: Now { omitted, kept: kept_features, left, outcome, placement, transform, rounded, news }, found: mut c } = looked;
+            notes.extend(omitted.into_iter().map(|said| format!("{form_id}: {said}")));
             for (i, _, d) in &mut c.pairs {
                 for (name, old, _) in &mut d.properties {
                     *old = old_list[*i].supplied.properties.get(name).cloned();
@@ -1149,6 +1152,13 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 let t = &here.things[old_list[*i].index];
                 let r = t.record.as_ref().ok_or("record")?;
                 let mut d = d.clone();
+                let mut columns = place::source_columns(&form, layer, &kept_features[outcome.things[*j].row]);
+                columns.retain(|name, value| !r.columns_left_out().any(|(left_out, bytes)| left_out == name && value.to_string().len() == bytes));
+                for (name, old) in r.source_columns() {
+                    let new = columns.remove(name).unwrap_or_default();
+                    if old != &new { d.columns.push((name.clone(), old.clone(), new)); }
+                }
+                d.columns.extend(columns.into_iter().filter(|(_, value)| !value.is_null()).map(|(key, value)| (key, Json::Null, value)));
                 d.properties.retain(|(property, _, _)| !r.unread(property, Layer::Supplied));
                 let (after, stuck) = here.in_the_kind(&with_taken(r, &d), &news[*j].kind, &news[*j].properties);
                 let stuck: Vec<(String, Layer, Value)> = stuck.into_iter().filter(|(_, layer, _)| *layer != Layer::Supplied).collect();
@@ -1225,22 +1235,25 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
             if !not_asked.is_empty() {
                 notes.push(format!("{form_id}: {}: {}: {}{}", tr("niet in het gebied en niet op kenmerk op te vragen, dus niet als weg geteld en blijven staan zoals ze zijn", "not in the area and cannot be asked for by identifier, so not counted as gone and kept as they are"), objects(not_asked.len()), not_asked.iter().take(5).cloned().collect::<Vec<_>>().join("; "), if not_asked.len() > 5 { " …" } else { "" }));
             }
-            let mut erased_sources = HashMap::new();
+            let mut erased_sources = HashMap::<_, Vec<_>>::new();
             for &i in gone_here.get(form_id).into_iter().flatten() {
                 let id = here.things[i].id;
-                if let Some(key) = erased_source(&here, &form, layer, &crs_new, &id) {
-                    erased_sources.insert(key, id);
+                if let Some((key, row)) = erased_source(&here, &form, layer, &crs_new, &id) {
+                    erased_sources.entry(key).or_default().push((id, row));
                 }
+            }
+            let mut erased = HashMap::new();
+            if !erased_sources.is_empty() {
+                let added = c.added.iter().filter_map(|&j| {
+                    let feature = &kept_features[outcome.things[j].row];
+                    let key = SourceKey::of(&form, layer, news[j].identifier.clone(), feature);
+                    erased_sources.contains_key(&key).then(|| (j, key, form.only_what_is_read(layer, feature.clone())))
+                }).collect();
+                erased = match_erased(erased_sources, added);
             }
             for &j in &c.added {
                 let source = news[j].identifier.clone();
-                let erased = if erased_sources.is_empty() {
-                    None
-                } else {
-                    let feature = &kept_features[outcome.things[j].row];
-                    erased_sources.get(&SourceKey::of(&form, layer, source.clone(), feature)).copied()
-                };
-                match erased {
+                match erased.remove(&j) {
                     Some(id) => items.push(Item::of(What::Erased, Some(id), Some(j), &news[j].kind, source, false)),
                     None => items.push(Item::of(What::New, None, Some(j), &news[j].kind, source, false)),
                 }
@@ -1326,7 +1339,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 }
                 if it.what == What::New {
                     beyond.push(j);
-                } else if !it.difference.properties.is_empty() || !it.difference.relations.is_empty() || it.difference.status.is_some() {
+                } else if !it.difference.columns.is_empty() || !it.difference.properties.is_empty() || !it.difference.relations.is_empty() || it.difference.status.is_some() {
                     it.difference.moved = None;
                     it.conflicts.retain(|c| c.property != change::SHAPE);
                     it.shape_stays = true;
@@ -1421,7 +1434,23 @@ impl SourceKey {
     }
 }
 
-fn erased_source(here: &Here, form: &Form, layer: &str, crs: &str, id: &Uuid) -> Option<SourceKey> {
+fn match_erased(mut erased: HashMap<SourceKey, Vec<(Uuid, Json)>>, mut added: Vec<(usize, SourceKey, Json)>) -> HashMap<usize, Uuid> {
+    let mut matched = HashMap::new();
+    let mut pair = |same: fn(&Json, &Json) -> bool| {
+        added.retain(|(j, key, row)| {
+            let Some(candidates) = erased.get_mut(key) else { return true };
+            let Some(i) = candidates.iter().position(|(_, old)| same(old, row)) else { return true };
+            matched.insert(*j, candidates.remove(i).0);
+            false
+        });
+    };
+    pair(|old, new| old == new);
+    pair(|old, new| old["geometry"] == new["geometry"]);
+    pair(|_, _| true);
+    matched
+}
+
+fn erased_source(here: &Here, form: &Form, layer: &str, crs: &str, id: &Uuid) -> Option<(SourceKey, Json)> {
     let (delivery, row) = here.rows_of.get(id)?;
     let header = here.headers.get(delivery)?;
     if !header.layer.is_empty() && header.layer != layer { return None; }
@@ -1430,7 +1459,7 @@ fn erased_source(here: &Here, form: &Form, layer: &str, crs: &str, id: &Uuid) ->
     let feature = serde_json::from_str(&feature).ok()?;
     let identifier = number_in(form, layer, &header.form, &feature, recorded);
     if identifier.is_none() && header.crs != crs { return None; }
-    Some(SourceKey::of(form, layer, identifier, &feature))
+    Some((SourceKey::of(form, layer, identifier, &feature), feature))
 }
 
 fn kind_word(kinds: &Kinds, kind: &str) -> String {
@@ -1501,6 +1530,7 @@ fn item_json(here: &Here, it: &Item) -> Json {
         "relations": it.difference.relations.iter().map(|(role, old, new)| json!({"role": role, "old": old, "new": new})).collect::<Vec<_>>(),
         "status": it.difference.status,
         "quality": it.difference.quality,
+        "source_columns": it.difference.columns,
         "moved": it.difference.moved,
         "model": it.difference.model,
         "own": it.own,
@@ -1583,6 +1613,9 @@ fn item_line(here: &Here, it: &Item) -> String {
             }
             if let Some((a, b)) = it.difference.status {
                 parts.push(format!("{} {} → {}", tr("status", "status"), said(kind, change::STATUS, Some(&status_value(a))), said(kind, change::STATUS, Some(&status_value(b)))));
+            }
+            for (name, old, new) in &it.difference.columns {
+                parts.push(format!("{} · {name} {} → {}", tr("Bron", "Source"), record::source_text(old), record::source_text(new)));
             }
             if let Some((a, b)) = &it.difference.quality {
                 let word = |w: &Option<String>| w.clone().unwrap_or_else(|| tr("niets", "nothing").to_owned());
@@ -1950,7 +1983,7 @@ fn origin_of(g: &Group, j: usize, delivery: Uuid, row: usize) -> Origin {
         source: t.identifier.clone().or_else(|| meaning::id(&g.features[t.row]["id"])),
         version: t.version.clone(),
         quality: t.quality.clone(),
-        more: Default::default(),
+        more: place::origin_details(&g.form, &g.layer, &g.features[t.row]),
     }
 }
 
@@ -2066,15 +2099,24 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     if let Some(old) = reshape.then(|| unset(&mut r, change::SHAPE, Layer::Corrected)).flatten() {
         patch.push(Patch { property: change::SHAPE.into(), layer: Layer::Corrected, old: Some(old), new: None });
     }
-    if patch.is_empty() && keeps_its_kind && !reshape && !it.difference.model && it.difference.quality.is_none() {
+    if patch.is_empty() && keeps_its_kind && !reshape && !it.difference.model && it.difference.columns.is_empty() && it.difference.quality.is_none() {
         return Ok(None);
     }
     let take_model = choice.shape && it.difference.model && !it.body_erased;
     let take_row = reshape || ((whole || take_model) && !it.shape_stays);
     if take_row {
         let (delivery, row) = rows.row(gi, j, g.bounds_of(id, j));
-        r.origin = Some(origin_of(g, j, delivery, row));
+        let mut origin = origin_of(g, j, delivery, row);
+        if !whole {
+            origin.more = r.origin.take().map(|o| o.more).unwrap_or_default();
+        }
+        r.origin = Some(origin);
+    } else if whole && !it.difference.columns.is_empty() {
+        if let Some(origin) = &mut r.origin {
+            origin.more = place::origin_details(&g.form, &g.layer, &g.features[g.things[j].row]);
+        }
     }
+    r.leave_out_columns_that_do_not_fit(id, &kind)?;
     if reshape || take_model {
         patch.push(Patch { property: change::SHAPE.into(), layer: Layer::Supplied, old: None, new: Some(Value::Text("source".into())) });
     }
@@ -2183,6 +2225,7 @@ fn placed_new(here: &Here, g: &Group, j: usize, id: Uuid, origin: Origin, looks:
     let t = &g.things[j];
     let kind = here.kinds.get(&t.kind).cloned().ok_or_else(|| format!("{} · {}", t.kind, tr("de soort staat niet in de tekening", "the kind is not in the drawing")))?;
     let mut r = place::record_of(&kind, t, origin);
+    r.leave_out_columns_that_do_not_fit(id, &kind)?;
     let built = build(&kind, id, &mut r, g, j, looks, borders)?;
     let mut layers = vec![built.layer];
     let mut adds: Vec<EntityType> = built.shapes.into_iter().map(|(_, _, e)| e).collect();
@@ -2325,6 +2368,7 @@ fn take_over(first: &FirstLook<Option<Look>>, a: &Args) -> Result<(Json, String)
     }
     let failed_says = (!failed.is_empty()).then(|| format!(" {}: {}: {}{}", tr("Niet overgenomen", "Not taken over"), objects(failed.len()), failed.iter().take(5).cloned().collect::<Vec<_>>().join("; "), if failed.len() > 5 { " …" } else { "" }));
     let heights_say = (!own_heights.is_empty()).then(|| format!(" {}: {}{}.", tr("Een eigen hoogte blijft in zijn eigen referentievlak", "A height of your own stays relative to its own reference"), own_heights.iter().take(5).cloned().collect::<Vec<_>>().join("; "), if own_heights.len() > 5 { " …" } else { "" }));
+    let left_out_says = place::columns_left_out(writes.iter().filter_map(|w| w.record.as_ref())).map(|said| format!(" {said}"));
     let kept_says = (kept_their_kind > 0).then(|| format!(" {}: {}. {}", tr("Houdt zijn soort, omdat een waarde van jou niet in de nieuwe past", "Keeps its kind, because a value of yours does not fit the new one"), objects(kept_their_kind), tr("KIES=bron laat die waarde los.", "CHOOSE=source lets go of that value.")));
     if writes.is_empty() {
         let mut says = if asked > 0 {
@@ -2460,6 +2504,7 @@ fn take_over(first: &FirstLook<Option<Look>>, a: &Args) -> Result<(Json, String)
         says.push('.');
     }
     says.push_str(heights_say.as_deref().unwrap_or_default());
+    says.push_str(left_out_says.as_deref().unwrap_or_default());
     says.push_str(kept_says.as_deref().unwrap_or_default());
     says.push_str(failed_says.as_deref().unwrap_or_default());
     Ok(followed.tell(json!({"failed": failed, "taken": n, "new": new_n, "changed": changed_n, "gone": gone_n, "renewed": renewed_n, "asked": asked, "change": seq, "deliveries": rows.deliveries(), "released": released, "added_bytes": added_bytes, "released_bytes": released_bytes, "ms": started.elapsed().as_millis() as u64, "timings": {"read_ms": read_ms, "build_ms": built_ms - read_ms, "write_ms": started.elapsed().as_millis() as u64 - built_ms}, "says": says}), says))

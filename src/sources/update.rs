@@ -36,6 +36,8 @@ pub enum Moved {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Difference {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub columns: Vec<(String, serde_json::Value, serde_json::Value)>,
     pub properties: Vec<(String, Option<Value>, Option<Value>)>,
     pub relations: Vec<(String, Option<String>, Option<String>)>,
     pub status: Option<(Status, Status)>,
@@ -46,7 +48,7 @@ pub struct Difference {
 
 impl Difference {
     pub fn none(&self) -> bool {
-        self.properties.is_empty() && self.relations.is_empty() && self.status.is_none() && self.quality.is_none() && self.moved.is_none() && !self.model
+        self.columns.is_empty() && self.properties.is_empty() && self.relations.is_empty() && self.status.is_none() && self.quality.is_none() && self.moved.is_none() && !self.model
     }
 }
 
@@ -132,7 +134,7 @@ pub fn differences(old: &Supplied, new: &Supplied, tolerance: f64) -> Difference
     let relations = roles.into_iter().filter(|role| old.relations.get(*role) != new.relations.get(*role)).map(|role| (role.clone(), old.relations.get(role).cloned(), new.relations.get(role).cloned())).collect();
     let status = (old.status != new.status).then_some((old.status, new.status));
     let quality = (old.quality != new.quality).then(|| (old.quality.clone(), new.quality.clone()));
-    Difference { properties, relations, status, quality, moved: moved(&old.shape, &new.shape, tolerance), model: old.model != new.model }
+    Difference { columns: Vec::new(), properties, relations, status, quality, moved: moved(&old.shape, &new.shape, tolerance), model: old.model != new.model }
 }
 
 fn rings(s: &Shape) -> Vec<(Vec<XY>, bool)> {

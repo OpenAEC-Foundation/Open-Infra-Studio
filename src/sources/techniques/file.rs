@@ -782,7 +782,7 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
             let north_first = stated.as_ref().is_ok_and(|reference| reference.north);
             let code = system(stated.map(|reference| reference.code))?;
             let metres = { let code = code.clone(); move || code.as_deref().map_or(Ok(true), crs::in_metres) };
-            let page = gml::read(&text, &metres, server.shape())?;
+            let page = gml::read_columns(&text, &metres, server.shape(), server.repeats())?;
             Ok(Opened { source: Source::Whole { features: page.features, unread: 0 }, crs: code, north_first, heights: None, other_themes: 0 })
         }
         _ => {

@@ -194,6 +194,12 @@ pub fn number(n: f64) -> String {
 }
 
 pub fn counted(sample: &[Json], field: &str, offered: &[String]) -> Vec<(String, usize)> {
+    let mut counts = by_frequency(sample, field, offered);
+    counts.truncate(40);
+    counts
+}
+
+pub(super) fn by_frequency(sample: &[Json], field: &str, offered: &[String]) -> Vec<(String, usize)> {
     let mut counts: Vec<(String, usize)> = offered.iter().map(|v| (v.clone(), 0)).collect();
     for feature in sample {
         if let Some(text) = meaning::text(&feature["properties"][field]) {
@@ -204,7 +210,6 @@ pub fn counted(sample: &[Json], field: &str, offered: &[String]) -> Vec<(String,
         }
     }
     counts.sort_by(|a, b| b.1.cmp(&a.1));
-    counts.truncate(40);
     counts
 }
 
