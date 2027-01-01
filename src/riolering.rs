@@ -65,6 +65,8 @@ fn record(layer: &str, f: &Feature) -> ExtendedDataRecord {
 
 const FROM_THE_MANHOLE_MM: f64 = 2.2;
 const SAME_PLACE_METRES: f64 = 0.01;
+const INVERTS: [&str; 2] = ["bob_beginpunt_leiding", "bob_eindpunt_leiding"];
+const LEVELS: [&str; 3] = [INVERTS[0], INVERTS[1], "maaiveldhoogte"];
 
 fn at_the_same_place(a: &Feature, b: &Feature) -> bool {
     let corners = |f: &Feature| -> Vec<XY> { f.lines.iter().flat_map(|(line, _)| line.iter().copied()).chain(f.points.iter().copied()).collect() };
@@ -94,7 +96,7 @@ fn contradict(a: &Feature, b: &Feature) -> bool {
     let other_level = |end: &str| level(a, end).zip(level(b, end)).is_some_and(|(a, b)| ((a - b) * 100.0).round().abs() > 1.0);
     (network != other_network && !network.is_empty() && !other_network.is_empty())
         || system_of(a).zip(system_of(b)).is_some_and(|(a, b)| a != b)
-        || ["bob_beginpunt_leiding", "bob_eindpunt_leiding"].into_iter().any(other_level)
+        || INVERTS.into_iter().any(other_level)
 }
 
 fn told_again_by_another_dataset<R: Ord>(data: &[(String, Vec<Feature>)], ids: &[Vec<uuid::Uuid>], rank: &dyn Fn(&uuid::Uuid, &Feature) -> R) -> HashSet<uuid::Uuid> {
@@ -227,11 +229,13 @@ pub(crate) fn place(site: &Site, data: &[(String, Vec<Feature>)], options: impl 
         Some(_) => Standing::Elsewhere,
     };
     let named_by_a_pipe: HashSet<uuid::Uuid> = data.iter().flat_map(|(_, features)| features).flat_map(|f| ["uri_b", "uri_e"].map(|end| qualified(f, end))).flatten().map(|uri| identity::from_source(&uri)).collect();
+    let moved_by_you: HashSet<&str> = data.iter().zip(&ids).flat_map(|((_, features), ids)| features.iter().zip(ids)).filter(|(_, id)| standing(id) == Standing::Elsewhere).map(|(feature, _)| stated(feature, "naam")).collect();
     let rank = |id: &uuid::Uuid, feature: &Feature| {
         let (lines, points) = vector::feature_to_drawing(site, feature, &*to_site, f, opt.clip);
         let standing = standing(id);
         let filled_in = feature.props.values().filter(|v| !v.is_null() && v.as_str() != Some("")).count();
-        (!(lines.is_empty() && points.is_empty()), standing >= Standing::AsImported, named_by_a_pipe.contains(id), standing, qualified(feature, "uri").is_some(), filled_in, Reverse(stated(feature, "dataset").to_string()))
+        let levels = LEVELS.iter().filter(|level| !moved_by_you.contains(stated(feature, "naam")) && feature.props.get(**level).is_some_and(|v| v.is_number())).count();
+        (!(lines.is_empty() && points.is_empty()), standing == Standing::InItsPlaceWithEdits, levels, standing >= Standing::AsImported, named_by_a_pipe.contains(id), standing, qualified(feature, "uri").is_some(), filled_in, Reverse(stated(feature, "dataset").to_string()))
     };
     let again = told_again_by_another_dataset(data, &ids, &rank);
     let (mut told_twice, mut doubles_of_yours) = (0, 0);
@@ -565,6 +569,38 @@ mod tests {
             with_a_drawing(143_308, |host, site| {
                 place(site, &delivered(gullies.to_vec()), &NlcsOptions::default()).unwrap();
                 assert_eq!(symbols_in(host).len(), left);
+            });
+        }
+    }
+
+    #[test]
+    fn of_two_copies_of_a_pipe_the_one_with_levels_stays_unless_the_other_was_edited() {
+        let pipe = |dataset: &str, levels: Option<[f64; 2]>| {
+            let mut pipe = gully(105_000.0, dataset, "1.5", None);
+            pipe.lines = vec![(vec![[105_000.0, 425_000.0], [105_010.0, 425_000.0]], false)];
+            pipe.points.clear();
+            pipe.props.insert("type".into(), "http://data.gwsw.nl/1.5/totaal/GemengdRiool".into());
+            for (end, level) in INVERTS.into_iter().zip(levels.into_iter().flatten()) {
+                pipe.props.insert(end.into(), level.into());
+            }
+            pipe
+        };
+        let of = |pipes: &[&Feature]| [("beheerleiding".to_string(), pipes.iter().map(|&pipe| pipe.clone()).collect::<Vec<_>>())];
+        let (bare, measured) = (pipe("A", None), pipe("B", Some([2.0, 1.9])));
+        for (edited, left) in [(false, Some("2.0".to_string())), (true, None)] {
+            with_a_drawing(143_309, |host, site| {
+                let drawn = || host.doc.lock().unwrap().model_space_entities().map(|e| (e.common().handle, crate::object_data::value(e, INVERTS[0]).map(str::to_string))).collect::<Vec<_>>();
+                place(site, &of(&[&bare]), &NlcsOptions::default()).unwrap();
+                if edited {
+                    for e in host.doc.lock().unwrap().entities_mut() {
+                        e.common_mut().color = ocs_plugin_api::host::codec::Color::from_index(3);
+                    }
+                }
+                let _ = place(site, &of(&[&bare, &measured]), &NlcsOptions::default());
+                let once = drawn();
+                assert_eq!(once.iter().map(|(_, level)| level.clone()).collect::<Vec<_>>(), [left]);
+                let _ = place(site, &of(&[&bare, &measured]), &NlcsOptions::default());
+                assert_eq!(drawn(), once);
             });
         }
     }

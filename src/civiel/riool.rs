@@ -6088,10 +6088,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
 
         fn told_by_another_dataset(&self, pipe: &PipeEnd<'_>) -> Option<End> {
             let name = pipe.name?;
-            let in_its_place = |m: &&Manhole<'_>| m.name == Some(name) && match m.xy.distance(pipe.xy) {
-                away if away < 0.01 => true,
-                away => away < 1.0 && m.origin.fits_system(&pipe.origin),
-            };
+            let in_its_place = |m: &&Manhole<'_>| m.name == Some(name) && m.xy.distance(pipe.xy) < 1.0 && m.origin.fits_system(&pipe.origin);
             let mut there = self.near(pipe.xy).map(|i| &self.all[i]).filter(in_its_place);
             there.next().filter(|_| there.next().is_none()).map(|m| m.end)
         }
