@@ -222,7 +222,7 @@ pub(crate) fn content(form: &Form, layer: &str, feature: &Json) -> u64 {
     hash_of(&text)
 }
 
-fn hash_of(text: &str) -> u64 {
+pub(crate) fn hash_of(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
@@ -873,7 +873,6 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         refused.truncate(50);
         report["refusals"] = Json::Array(refused);
         report["unknown"] = json!(unknowns(&things));
-        report["columns_left_out"] = json!(columns_left_out(things.iter().map(|t| &t.record)));
         report["absent_fields"] = json!(outcome.absent_fields);
         if let Some(note) = request.form.reading_note() {
             report["reading"] = json!(note);
@@ -1106,6 +1105,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
         });
         d.report["already"] = json!(there);
         d.report["placed"] = json!(d.things.len());
+        d.report["columns_left_out"] = json!(columns_left_out(d.things.iter().map(|t| &t.record)));
         for (what, reach) in [("cut_at_area", Reach::Cut), ("around_area", Reach::Around), ("reach_outside_area", Reach::Outside)] {
             let reached = d.things.iter().filter(|t| t.reach == reach).count();
             if reached > 0 {
@@ -1392,7 +1392,7 @@ pub fn said_of_the_kinds(report: &Json) -> Vec<String> {
 
 pub(crate) fn columns_left_out<'a>(records: impl Iterator<Item = &'a Record>) -> Option<String> {
     let mut objects: BTreeMap<&String, usize> = BTreeMap::new();
-    for (name, _) in records.flat_map(Record::columns_left_out) {
+    for name in records.flat_map(Record::columns_left_out) {
         *objects.entry(name).or_default() += 1;
     }
     let named: Vec<String> = objects.iter().map(|(name, count)| format!("«{name}» ({count})")).collect();

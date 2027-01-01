@@ -1189,7 +1189,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 let r = t.record.as_ref().ok_or("record")?;
                 let mut d = d.clone();
                 let mut columns = place::source_columns(&form, layer, &kept_features[outcome.things[*j].row], &outcome.things[*j]);
-                columns.retain(|name, value| !r.columns_left_out().any(|(left_out, bytes)| left_out == name && value.to_string().len() == bytes));
+                columns.retain(|name, value| !r.left_out(name, value));
                 for (name, old) in r.source_columns() {
                     let new = columns.remove(name).unwrap_or_default();
                     if old != &new { d.columns.push((name.clone(), old.clone(), new)); }
@@ -2068,7 +2068,8 @@ fn measured_from_body<'a>(meaning: &'a Meaning, property: &str) -> Option<&'a Pr
 fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: &Wins, let_go: bool, looks: &Looks, borders: &Borders, view: Uuid, rows: &mut Rows) -> Result<Option<Write>, String> {
     let id = it.thing.ok_or("thing")?;
     let t = here.things.iter().find(|t| t.id == id).ok_or_else(|| format!("{id} · {}", tr("staat niet meer in de tekening", "is no longer in the drawing")))?;
-    let mut r = t.record.clone().ok_or("record")?;
+    let before = t.record.as_ref().ok_or("record")?;
+    let mut r = before.clone();
     let named = here.kinds.get(&it.kind);
     let j = it.new.ok_or("new")?;
     let base_rev = r.rev;
@@ -2156,7 +2157,7 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     for (column, value) in &followed {
         r.replace_source_column(column, value.as_ref());
     }
-    r.leave_out_columns_that_do_not_fit(id, &kind)?;
+    r.leave_out_columns_added_to(before, id, &kind)?;
     if reshape || take_model {
         patch.push(Patch { property: change::SHAPE.into(), layer: Layer::Supplied, old: None, new: Some(Value::Text("source".into())) });
     }
