@@ -2,7 +2,7 @@ use super::doorsnede::Label;
 use super::levering::Terrains;
 use crate::lang::{tr, tr_format, DecimalMark};
 use crate::things::views::section::{Nearby, Strip};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
@@ -1589,18 +1589,78 @@ pub(super) fn axis_to_revise(doc: &CadDocument, name: &str, asked: Option<crate:
             ));
         }
     };
-    let mut axes: Vec<(Handle, Alignment)> = named.into_iter().filter(|(_, s, _)| *s == status).map(|(h, _, a)| (h, a)).collect();
+    let others = if asked.is_none() { statuses.into_iter().filter(|s| *s != status).collect() } else { Vec::new() };
+    let axes = named.into_iter().filter(|(_, s, _)| *s == status).map(|(h, _, a)| (h, a)).collect();
+    Ok((the_only_one(axes, name)?, status, others))
+}
+
+fn the_only_one(mut axes: Vec<(Handle, Alignment)>, name: &str) -> Result<Option<(Handle, Alignment)>, String> {
     if axes.len() > 1 {
         let n = axes.len();
-        let list = axes.iter().map(|a| super::api::handle_text(a.0)).collect::<Vec<_>>().join(", ");
+        let list = handles_of(&axes);
         return Err(crate::lang::tr(
             &format!("Er zijn al {n} assen '{name}' met deze status ({list}): welke herzien moet, is niet te weten. Wis de assen die niet meer gelden, of geef een andere NAAM=."),
             &format!("There are already {n} alignments '{name}' with this status ({list}): which one to revise cannot be known. Erase those that no longer hold, or give another NAAM=."),
         )
         .to_string());
     }
-    let others = if asked.is_none() { statuses.into_iter().filter(|s| *s != status).collect() } else { Vec::new() };
-    Ok((axes.pop(), status, others))
+    Ok(axes.pop())
+}
+
+fn handles_of(axes: &[(Handle, Alignment)]) -> String {
+    axes.iter().map(|a| super::api::handle_text(a.0)).collect::<Vec<_>>().join(", ")
+}
+
+pub(super) enum Supplied {
+    Again(Handle, Alignment),
+    New,
+    BesideNamesakes { standing: String, layers: String },
+}
+
+struct Namesake {
+    axis: (Handle, Alignment),
+    layer: String,
+    id: Option<String>,
+}
+
+pub(super) fn axes_supplied(doc: &CadDocument, supplied: &[(&str, Option<&str>)], status: crate::nlcs::Status) -> Result<Vec<Supplied>, String> {
+    let _held = crate::bridge::hold_writes();
+    let id_of = |h: Handle| super::data_value(doc.get_entity(h)?, super::uitwisseling::SOURCE_ID);
+    let mut drawn: BTreeMap<&str, Vec<Namesake>> = BTreeMap::new();
+    for (name, _) in supplied {
+        drawn.entry(name).or_insert_with(|| {
+            let named = axes_named(doc, name).into_iter().filter(|(_, layer, _)| axis_status(layer) == Some(status));
+            named.map(|(h, layer, axis)| Namesake { axis: (h, axis), layer, id: id_of(h) }).collect()
+        });
+    }
+    let mut revised: BTreeMap<usize, (Handle, Alignment)> = BTreeMap::new();
+    let is_revised = |revised: &BTreeMap<usize, (Handle, Alignment)>, namesake: &Namesake| revised.values().any(|(h, _)| *h == namesake.axis.0);
+    for (i, (name, id)) in supplied.iter().enumerate() {
+        let same = drawn[name].iter().filter(|n| n.id.as_deref() == *id && !is_revised(&revised, n)).map(|n| n.axis.clone()).collect();
+        if let Some(axis) = the_only_one(same, name)? {
+            revised.insert(i, axis);
+        }
+    }
+    for (i, (name, _)) in supplied.iter().enumerate() {
+        let unmatched: Vec<usize> = (0..supplied.len()).filter(|j| supplied[*j].0 == *name && !revised.contains_key(j)).collect();
+        if let ([only], true) = (drawn[name].as_slice(), unmatched == [i]) {
+            if only.id.is_none() && !is_revised(&revised, only) {
+                revised.insert(i, only.axis.clone());
+            }
+        }
+    }
+    Ok(supplied.iter().enumerate().map(|(i, (name, _))| match revised.get(&i) {
+        Some((h, axis)) => Supplied::Again(*h, axis.clone()),
+        None if drawn[name].is_empty() => Supplied::New,
+        None => {
+            let left: Vec<&Namesake> = drawn[name].iter().filter(|n| !is_revised(&revised, n)).collect();
+            let layers: BTreeSet<&str> = left.iter().map(|n| n.layer.as_str()).collect();
+            Supplied::BesideNamesakes {
+                standing: left.iter().map(|n| super::api::handle_text(n.axis.0)).collect::<Vec<_>>().join(", "),
+                layers: layers.into_iter().collect::<Vec<_>>().join(", "),
+            }
+        }
+    }).collect())
 }
 
 fn axis_status(layer: &str) -> Option<crate::nlcs::Status> {
