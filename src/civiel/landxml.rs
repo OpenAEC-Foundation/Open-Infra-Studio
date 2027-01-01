@@ -1777,6 +1777,48 @@ mod tests {
         });
     }
 
+    #[test]
+    fn a_terrain_of_points_from_another_system_does_not_go_out_in_the_project_system() {
+        use crate::bridge::{replacement_test_host::Drawing, with_command_context, with_selection_at_the_start, Target};
+        use super::super::{levering::Choice, terrein::{self, TinSource}};
+        crate::settings::with_test_file(|| {
+            let folder = std::env::temp_dir().join(format!("terrain-of-another-system-{}", std::process::id()));
+            std::fs::create_dir_all(&folder).unwrap();
+            let (survey, exported) = (folder.join("survey.xml"), folder.join("exported.xml"));
+            let points = [(0, 0), (0, 20), (10, 20), (10, 0)].map(|(n, e)| format!("<CgPoint name=\"{n}-{e}\">{} {} 10</CgPoint>", 5_700_050 + n, 420_000 + e)).concat();
+            std::fs::write(&survey, format!("<LandXML><Units><Metric linearUnit=\"meter\"/></Units><CoordinateSystem epsgCode=\"25833\"/><CgPoints>{points}</CgPoints></LandXML>")).unwrap();
+            let drawing = std::sync::Arc::new(Drawing::new(ocs_plugin_api::host::codec::CadDocument::new(), false));
+            let options = super::super::CivielOptions { point_labels: false, max_edge: 0.0, ..Default::default() };
+            let run = |site: Option<&Site>, selected: Vec<Handle>, command: &dyn Fn() -> Result<String, String>| {
+                let target = Target { sender: drawing.clone(), tab_id: 143_520, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+                with_selection_at_the_start(Some(selected), || with_command_context(target, site.cloned(), None, command))
+            };
+            let mut site = Site { crs: "EPSG:25832".into(), ..Default::default() };
+            site.set_origin(420_000.0, 5_700_000.0).unwrap();
+            site.absolute = true;
+            run(None, Vec::new(), &|| import(&survey, &options, &Choice::Default, &[], &|_| {})).unwrap();
+            run(Some(&site), Vec::new(), &|| terrein::create(&options, TinSource::Points, false, &Choice::Default, &|_| {})).unwrap();
+            let terrain: Vec<Handle> = drawing.doc.lock().unwrap().model_space_entities().filter(|e| matches!(e, EntityType::Mesh(_))).map(|e| e.common().handle).collect();
+            let export_it = |moved_into: Option<&'static str>| run(Some(&site), terrain.clone(), &|| export(&options, Some(exported.clone()), false, moved_into, &|_| {}));
+            let states_a_system = || std::fs::read_to_string(&exported).unwrap().contains("<CoordinateSystem");
+
+            assert!(export_it(None).unwrap().contains("EPSG:25833"));
+            assert!(!states_a_system());
+            assert!(export_it(Some("EPSG:25832")).is_err());
+
+            for e in drawing.doc.lock().unwrap().entities_mut() {
+                if let EntityType::Mesh(mesh) = e {
+                    mesh.vertices.iter_mut().for_each(|v| v.x += 0.01);
+                }
+            }
+            assert!(export_it(None).unwrap().contains("STELSEL=EPSG:25832"));
+            assert!(!states_a_system());
+            export_it(Some("EPSG:25832")).unwrap();
+            assert!(states_a_system());
+            std::fs::remove_dir_all(&folder).unwrap();
+        });
+    }
+
     const SITE: &str = include_str!("../../tests/fixtures/landxml/site.xml");
 
     #[test]
