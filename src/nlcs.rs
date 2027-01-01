@@ -49,6 +49,8 @@ impl Status {
     }
 }
 
+pub(crate) const DESCRIBES_AN_OBJECT: &str = "NLCS object ";
+
 pub fn group_name(code: &str) -> &'static str {
     GROUPS.lines().skip(1).find_map(|l| l.split_once('\t').filter(|(c, _)| *c == code).map(|(_, d)| d.trim())).unwrap_or("")
 }
@@ -478,6 +480,8 @@ fn bgt_rules() -> &'static Vec<BgtRule> {
             .collect()
     })
 }
+
+pub(crate) const BGT_SYMBOLS: &str = "BGT";
 
 pub(crate) fn bgt_block(symbol: u32) -> Option<&'static str> {
     bgt_rules().iter().find(|r| r.symbol == Some(symbol))?.block

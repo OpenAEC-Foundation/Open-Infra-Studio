@@ -46,6 +46,7 @@ mod words;
 mod read_back;
 pub mod nlcs;
 mod object_data;
+mod pen;
 pub mod nlcs_check;
 pub mod output;
 pub mod profielkader;
@@ -1156,11 +1157,8 @@ fn base_data(host: &mut dyn HostApi, verb: &str, arg: &str) {
                 basisdata::klic(&site, std::path::Path::new(&arg), &klic)
             }
             _ => {
-                let mut info = tekenblad::SheetInfo::default();
-                if !arg.is_empty() {
-                    info.subject = arg.clone();
-                }
-                tekenblad::draw(&site, &opt, &info, tekenblad::legend_source().as_ref())
+                let info = tekenblad::SheetInfo { subject: arg.clone(), ..Default::default() };
+                tekenblad::draw(&site, &opt, info, tekenblad::source_of_a_small_drawing().as_ref(), None)
             }
         });
         match result {

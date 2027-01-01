@@ -593,7 +593,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd { name: "GIS_Q_OSM", doc: "Import OpenStreetMap vectors of the project area.", args: &[] },
     Cmd { name: "GIS_Q_OSM_MAP", doc: "Import the OpenStreetMap map of the project area as an image.", args: &[] },
     Cmd { name: "GIS_Q_SATELLITE", doc: "Import a satellite image of the project area.", args: &[] },
-    Cmd { name: "GIS_SHEET", doc: "Draw a title block (tekenblad) around the project area.", args: &[w("subject", Ty::Text, "Subject in the title block")] },
+    Cmd { name: "GIS_SHEET", doc: "Make or update the drawing sheet (tekenblad) of the project area: a layout with a window on the map, a legend and a title block.", args: &[w("subject", Ty::Text, "Subject in the title block")] },
     Cmd { name: "GIS_CONTOURS", doc: "Contour lines from AHN in the project area.", args: &[] },
     Cmd { name: "GIS_SPOT_HEIGHTS", doc: "Spot heights from AHN in the project area.", args: &[] },
     Cmd { name: "GIS_POINT_CLOUD", doc: "The AHN point cloud of the project area. By default, skips points marked as noise (7 and 18).", args: &[k("classes", "KLASSEN", Ty::Text, "Class numbers such as 2;9 or ALL for all classes"), k("edition", "EDITIE", Ty::Choice(&["NIEUWSTE", "AHN5", "AHN4"]), "AHN5 or AHN4: only this edition, or stop. NIEUWSTE: the newest available, named in the answer. Empty: the choice on the AHN page, at first NIEUWSTE")] },
