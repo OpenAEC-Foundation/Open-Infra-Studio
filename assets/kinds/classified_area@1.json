@@ -1,0 +1,16 @@
+{
+  "kind": "classified_area",
+  "revision": 1,
+  "name": {"en": "Classified area", "nl": "Gebied met een klasse"},
+  "shape": "area",
+  "subject": "landcover",
+  "properties": {
+    "class": {"type": "text", "name": {"en": "Class", "nl": "Klasse"}, "words": [["class", "klasse", "code", "unit", "eenheid", "category", "categorie", "landuse", "landgebruik", "landcover", "bodemtype"]], "against": ["description", "omschrijving"]},
+    "description": {"type": "text", "name": {"en": "Description", "nl": "Omschrijving"}, "words": [["description", "omschrijving", "beschrijving", "summary", "name", "naam", "legend", "legenda"]]}
+  },
+  "plan": [{"recipe": "label", "text": "{class}"}],
+  "section": {"recipe": "mark", "base": "existing_ground"},
+  "count": [{"rule": "count", "by": ["class", "status"]}, {"rule": "area", "by": ["class", "status"]}],
+  "ifc": {"class": "IfcGeographicElement", "predefined": "USERDEFINED", "body": "mark"},
+  "cut_at_area": true
+}

@@ -169,6 +169,19 @@ fn bracketed(text: &str) -> impl Iterator<Item = &str> {
     [('(', ')'), ('[', ']')].into_iter().flat_map(move |(opens, closes)| text.split(opens).skip(1).filter_map(move |rest| Some(rest.split_once(closes)?.0.trim())))
 }
 
+fn closed_brackets(text: &str) -> bool {
+    let mut expected = Vec::new();
+    for c in text.chars() {
+        match c {
+            '(' => expected.push(')'),
+            '[' => expected.push(']'),
+            ')' | ']' if expected.pop() != Some(c) => return false,
+            _ => {}
+        }
+    }
+    expected.is_empty()
+}
+
 fn one_of(found: Vec<Unit>) -> Option<Unit> {
     let mut found = found.into_iter();
     let first = found.next()?;
@@ -177,10 +190,13 @@ fn one_of(found: Vec<Unit>) -> Option<Unit> {
 
 pub fn unit(field: &Field, property: &Property) -> Option<(Unit, String)> {
     let named_so = |word: &str| Unit::known(word).filter(|unit| property.reads(unit)).or_else(|| one_of(units::named(word).into_iter().filter(|unit| property.reads(unit)).collect()));
-    let parts = tokens(&field.name);
-    let named = parts.last().filter(|last| parts.len() > 1 && !(last.as_str() == "in" && property.quantity == Some(crate::things::kinds::Quantity::Elevation))).and_then(|last| Some((last, named_so(last)?)))
+    let name = field.name.trim();
+    let parts = tokens(name);
+    let possibly_cut = name.chars().count() == 10 && !name.ends_with([')', ']']);
+    let named = parts.last().filter(|last| parts.len() > 1 && !possibly_cut && closed_brackets(name)
+        && !(last.as_str() == "in" && property.quantity == Some(crate::things::kinds::Quantity::Elevation))).and_then(|last| Some((last, named_so(last)?)))
         .map(|(word, unit)| (unit, format!("{} «_{word}»", tr("de veldnaam eindigt op", "the field name ends in"))));
-    let written = [&field.alias, &field.description].into_iter().flatten().filter_map(|text| {
+    let written = [&field.alias, &field.description].into_iter().flatten().filter(|text| closed_brackets(text)).filter_map(|text| {
         let spelled = || tokens(text).iter().filter(|word| word.chars().count() > 2).find_map(|word| named_so(word));
         let unit = bracketed(text).find_map(named_so).or_else(spelled)?;
         Some((unit, format!("{} «{}»", tr("de leverancier schrijft", "the supplier writes"), text.chars().take(60).collect::<String>())))
