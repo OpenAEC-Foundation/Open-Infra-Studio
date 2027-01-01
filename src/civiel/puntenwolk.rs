@@ -1157,6 +1157,50 @@ mod tests {
     }
 
     #[test]
+    fn two_waters_keep_their_own_level_wherever_the_bank_between_them_falls() {
+        use crate::bridge::replacement_test_host::Drawing;
+        use crate::civiel::grading::{volume_tin, DesignPick, VolumeRequest};
+        use ocs_plugin_api::host::codec::CadDocument;
+
+        const SPACING: f64 = 0.25;
+        for (tab, shift) in [(208_249, 0.249), (208_250, 0.250)] {
+            let file = std::env::temp_dir().join(format!("two-waters-{}-{tab}.las", std::process::id()));
+            let mut survey = las::Writer::from_path(&file, las::Header::default()).unwrap();
+            for (column, row) in (0..=80).flat_map(|column| (-4..=84).map(move |row| (column, row))) {
+                let bank = (38..=42).contains(&column);
+                if !bank && !(0..=80).contains(&row) { continue; }
+                let (z, class) = if bank { (4.0, 2) } else { (if column < 38 { 1.0 } else { 3.0 }, 9) };
+                let (x, y) = (f64::from(column) * SPACING + shift, f64::from(row) * SPACING);
+                survey.write_point(las::Point { x, y, z, classification: las::point::Classification::new(class).unwrap(), ..Default::default() }).unwrap();
+            }
+            survey.close().unwrap();
+
+            let drawing = std::sync::Arc::new(Drawing::new(CadDocument::new(), false));
+            let target = bridge::Target { sender: drawing.clone(), tab_id: tab, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+            let mut made = Default::default();
+            crate::settings::with_test_file(|| made = bridge::with_command_context(target, None, None, || {
+                let asked = Args::parse(&format!("BESTAND={} CEL=0.2 GEBIED={shift},0;{},20", file.display(), shift + 20.0));
+                create_tin(&CivielOptions::default(), &TinVraag::from_args(&asked).unwrap(), &super::super::levering::Choice::Default, &|_| {}).unwrap();
+                let level = CivielOptions { level: 2.0, ..Default::default() };
+                let request = VolumeRequest { design: DesignPick::Level, ground: None, loose: 1.0, compaction: 1.0, bands: 0, compare: false };
+                api::take();
+                volume_tin(&level, request, &|_| {}).unwrap();
+                api::take()
+            }));
+            std::fs::remove_file(&file).unwrap();
+
+            let drawn = drawing.doc.lock().unwrap();
+            let everything = drawn.model_space_entities().map(|entity| entity.common().handle).collect();
+            let terrain = terrein::Tin::from_document_with(&drawn, &everything).unwrap().unwrap();
+            let levels = [5.0, 15.0].map(|x| terrain.height([x + shift, 10.0]).unwrap());
+            assert!((levels[0] - 1.0).abs() < 0.001 && (levels[1] - 3.0).abs() < 0.001, "{shift}: {levels:?}");
+            let volume = |name: &str| made.get(name).and_then(serde_json::Value::as_f64).unwrap();
+            let (cut, fill) = (volume("afgraven_m3"), volume("ophogen_m3"));
+            assert!((cut - 235.833).abs() < 0.001 && (fill - 185.833).abs() < 0.001, "{shift}: cut {cut}, fill {fill}");
+        }
+    }
+
+    #[test]
     fn a_tin_from_the_unclassified_test_scan() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/puntenwolk/onbewerkt.las");
         let k = Klassen::from_args(&Args::parse("")).unwrap();
