@@ -61,7 +61,11 @@ impl Target {
         }
     }
 
-    fn is_closed(&self) -> bool {
+    pub(crate) fn file_name(&self) -> Option<String> {
+        Some(self.doc_path.as_ref()?.file_name()?.to_string_lossy().into_owned())
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
         CLOSED_WHILE_WORKING.lock().unwrap().contains(&self.opened())
     }
 }
@@ -680,12 +684,16 @@ pub(crate) fn site_of_drawing(doc: &ocs_plugin_api::host::codec::CadDocument) ->
     crate::things::journal::records_in(doc, SITE_DICT).into_iter().find(|(name, _)| name == SITE_RECORD).and_then(|(_, entries)| stored_site(entries))
 }
 
+fn in_its_folder(drawing: PathBuf) -> PathBuf {
+    std::path::absolute(&drawing).unwrap_or(drawing)
+}
+
 pub fn attach(host: &mut dyn HostApi) {
     asking::the_host_waits_for_this_thread(true);
     let Some(sender) = host.plugin_request_sender() else { return };
     let tab_id = host.tab_id();
     let stored = host.read_xrecord(SITE_DICT, SITE_RECORD).ok().and_then(stored_site);
-    let doc_path = host.document_path(tab_id);
+    let doc_path = host.document_path(tab_id).map(in_its_folder);
     while let Some((_, notification)) = host.try_recv_notification() {
         match LISTENER.get() {
             Some(now) => {
@@ -760,7 +768,7 @@ fn front(host: &mut dyn HostApi) {
     if shared().lock().unwrap().target.as_ref().is_some_and(|t| t.tab_id == tab_id) {
         return;
     }
-    let doc_path = host.document_path(tab_id);
+    let doc_path = host.document_path(tab_id).map(in_its_folder);
     let unit_factor = units_told(host, tab_id).unwrap_or(1.0);
     let mut s = shared().lock().unwrap();
     let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| Arc::new(DrawingSender::new(sender, tab_id))).clone();
@@ -1064,6 +1072,10 @@ fn check_project_before_writing() -> Result<(), String> {
         return Err(crate::sources::window::changed_place().into());
     }
     Ok(())
+}
+
+pub(crate) fn in_front() -> Option<Target> {
+    shared().lock().unwrap().target.clone()
 }
 
 pub(crate) fn active_project() -> Result<(Target, Option<Site>), String> {
@@ -5611,6 +5623,10 @@ pub fn execute(command: &str) -> Result<(), String> {
     }
 }
 
+pub(crate) fn panel_updated(panel: &str, values: HashMap<String, ocs_plugin_api::dialog::DialogValue>) -> bool {
+    matches!(request(PluginRequest::UpdatePanel { panel_id: panel.into(), values }), Ok(PluginResponse::PanelUpdated(true)))
+}
+
 pub fn zoom_extents() {
     let _ = zoom_keeping_selection("ZOOMEXTENTS");
 }
@@ -5762,7 +5778,7 @@ fn recorded_folder() -> Option<String> {
 pub fn image_dir() -> PathBuf {
     let Some(t) = target() else { return waiting_pictures() };
     let path = match request_on(&t, PluginRequest::DocumentPath { tab_id: t.tab_id }) {
-        Ok(PluginResponse::DocumentPath(path)) => path.map(PathBuf::from),
+        Ok(PluginResponse::DocumentPath(path)) => path.map(PathBuf::from).map(in_its_folder),
         _ => t.doc_path,
     };
     let Some(path) = path else { return waiting_pictures() };

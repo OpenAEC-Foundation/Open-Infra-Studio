@@ -26,6 +26,11 @@ use crate::things::record::{Reason, Status};
 
 const CHECKED: u64 = 5000;
 pub(super) const SAMPLE: u64 = CHECKED;
+const SAMPLE_OF_A_FILE: u64 = 20_000;
+
+fn sampled(form: &Form) -> u64 {
+    if form.technique == "file" { SAMPLE_OF_A_FILE } else { SAMPLE }
+}
 
 pub fn crs_name(code: &str) -> String {
     match crate::gis::crs::known(code) {
@@ -1126,7 +1131,8 @@ fn answer_draft(id: &str, args: &Args) -> Result<Json, Failed> {
     let (Some(claim), Some(value)) = (args.str("QUESTION"), args.str("ANSWER")) else {
         return Err(failed(format!("GIS_FORM_SAVE FORM={id} QUESTION=… ANSWER=…")));
     };
-    let (form, path) = store::answer_draft(id, claim, value).map_err(failed)?;
+    let in_a_saved_source = value == "no" && claim.contains(".missing.") && store::draft_at(id).is_err();
+    let (form, path) = if in_a_saved_source { store::keep_as_measured(id, claim) } else { store::answer_draft(id, claim, value) }.map_err(failed)?;
     Ok(json!({
         "form": id, "personal": true, "file": path, "questions": form.questions,
         "meaning": form.meaning, "notice": form.terms_note(), "summary": super::personal::summary(&form),
@@ -1523,10 +1529,10 @@ fn keyed_as(spot: &recognise::Spot) -> Result<form::Key, String> {
     Ok(techniques::find(spot.technique)?.key().unwrap_or_else(|| form::Key { name: recognise::KEY_NAME.into(), place: form::KeyIn::Query, origins: Vec::new() }))
 }
 
-fn needs_key(spot: Option<recognise::Spot>, refusal: Option<String>) -> Failed {
+fn needs_key(address: &str, spot: Option<recognise::Spot>, refusal: Option<String>) -> Failed {
     let technique = spot.as_ref().map(|s| s.technique);
     Failed {
-        message: Found::NeedsKey { spot, refusal }.says(),
+        message: if store::key_was_refused_at(address) { format!("{} {}", recognise::key_refused(), refusal.unwrap_or_default()).trim_end().to_owned() } else { Found::NeedsKey { spot, refusal }.says() },
         data: json!({"found": "needs_key", "technique": technique, "next": tr("Vraag de gebruiker de sleutel in te vullen op het paneel Bronnen (GIS_SOURCE); geef daarna dezelfde opdracht opnieuw. Vraag niet om de sleutel zelf.", "Ask the person to fill in the key on the Sources panel (GIS_SOURCE); then give the same command again. Do not ask for the key itself.")}),
     }
 }
@@ -1553,7 +1559,7 @@ pub(super) fn column_sample(form: &Form, sample: &Sample, field: &str) -> Result
     let described = server.describe().map_err(|f| f.says())?;
     let column = described.fields.into_iter().find(|f| f.name == field).unwrap_or_else(|| Field { name: field.into(), ..Field::default() });
     let delivery = fetched(Request { form: &source, layer: &layer.name, together: &Together::default(), area,
-        key: key.as_deref(), most: Some(SAMPLE), large: true, cancelled: &|| false, progress: &|_| {} }).map_err(|f| f.says())?;
+        key: key.as_deref(), most: Some(sampled(&source)), large: true, cancelled: &|| false, progress: &|_| {} }).map_err(|f| f.says())?;
     if let Some(why) = delivery.nothing_here() { return Err(why.to_string()); }
     Ok((column, delivery.features))
 }
@@ -1574,7 +1580,7 @@ pub(super) fn refused_at(spot: &recognise::Spot, fault: Fault) -> Failed {
         fault => return failed(fault),
     };
     store::ask_for_key(&spot.url);
-    needs_key(Some(spot.clone()), Some(says))
+    needs_key(&spot.url, Some(spot.clone()), Some(says))
 }
 
 fn find(address: &str, search: Option<&str>, here: Option<Area>, by_a_person: bool) -> Result<Json, Failed> {
@@ -1583,7 +1589,7 @@ fn find(address: &str, search: Option<&str>, here: Option<Area>, by_a_person: bo
     let found = recognise::recognise(&caller, address);
     let spot = match &found {
         Found::Recognised(spot) => spot.clone(),
-        Found::NeedsKey { spot, refusal } => return Err(needs_key(spot.clone(), refusal.clone())),
+        Found::NeedsKey { spot, refusal } => return Err(needs_key(address, spot.clone(), refusal.clone())),
         Found::Choose(spots) => {
             return Err(Failed { message: found.says(), data: json!({"found": "choose", "addresses": spots.iter().map(|s| json!({"url": s.url, "technique": s.technique, "layer": s.layer})).collect::<Vec<_>>()}) });
         }
@@ -2132,7 +2138,7 @@ pub fn resume_sample(form: &Form, area: Area, cancelled: &dyn Fn() -> bool) -> R
     let mut copy = super::draft_copy::Draft::continuing(form);
     let layer = &form.layers.first().ok_or_else(|| tr("Kies eerst een laag.", "Choose a layer first.").to_owned())?.name;
     let key = store::key_for(form).released();
-    let delivery = fetched(Request { form, layer, together: &Together::default(), area: area.clone(), key: key.as_deref(), most: Some(SAMPLE), large: true, cancelled, progress: &|_| {} }).map_err(Fault::message)?;
+    let delivery = fetched(Request { form, layer, together: &Together::default(), area: area.clone(), key: key.as_deref(), most: Some(sampled(form)), large: true, cancelled, progress: &|_| {} }).map_err(Fault::message)?;
     if let Some(copy) = &mut copy {
         copy.named(form, &area, if delivery.complete { Some(delivery.features.len() as u64) } else { delivery.count });
     }
@@ -2144,7 +2150,7 @@ pub(super) struct Preview {
     pub total: Option<u64>,
     pub rows: Vec<Json>,
     pub crs: String,
-    pub left_out: Option<String>,
+    pub left_out: Vec<String>,
     pub much: Option<u64>,
 }
 
@@ -2277,9 +2283,9 @@ pub(super) fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, can
         Some(area) => area,
         None => here.clone().or_else(|| around(described.objects_in)).or_else(|| middle_of(described.extent)).ok_or_else(|| failed(tr("Geen gebied: geef AREA=…, of zet de locatie van de tekening.", "No area: give AREA=…, or set the drawing's location.")))?,
     };
-    let mut delivery = with_a_key_once_refused(&spot, &mut form, |form, key| fetched(Request { form, layer: &layer_name, together: &Together::default(), area: area.clone(), key, most: Some(SAMPLE), large: true, cancelled, progress: &|_| {} })).map_err(|fault| refused_at(&spot, fault))?;
+    let mut delivery = with_a_key_once_refused(&spot, &mut form, |form, key| fetched(Request { form, layer: &layer_name, together: &Together::default(), area: area.clone(), key, most: Some(sampled(form)), large: true, cancelled, progress: &|_| {} })).map_err(|fault| refused_at(&spot, fault))?;
     let key = store::key_at(&spot.url);
-    if let Some((grid, sharper)) = draft::written_sharper(Request { form: &form, layer: &layer_name, together: &Together::default(), area: area.clone(), key: key.as_deref(), most: Some(SAMPLE), large: true, cancelled, progress: &|_| {} }, &delivery) {
+    if let Some((grid, sharper)) = draft::written_sharper(Request { form: &form, layer: &layer_name, together: &Together::default(), area: area.clone(), key: key.as_deref(), most: Some(sampled(&form)), large: true, cancelled, progress: &|_| {} }, &delivery) {
         form.request_crs = Some(grid);
         delivery = sharper;
     }
@@ -2308,7 +2314,7 @@ pub(super) fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, can
             seen.into_iter().map(|s| Evidence::words(s, "layer")).collect()));
     }
     let whole = delivery.complete && delivery.count.is_none_or(|n| n <= delivery.features.len() as u64);
-    let left_out = delivery.rows_left_out();
+    let left_out = delivery.rows_left_out_in_full();
     let mut d = Drafted { form, described, sample: delivery.features, area, count: delivery.count };
     propose_meaning(&mut d, &kind, whole);
     let Drafted { mut form, described, sample, area, count } = d;

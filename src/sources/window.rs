@@ -16,7 +16,12 @@ use super::{
     form::{Delivery, Form},
     forms, personal, recognise, store,
 };
-use crate::{bridge, civiel::api::Args, gis::site::Site, lang::tr};
+use crate::{
+    bridge,
+    civiel::api::Args,
+    gis::site::Site,
+    lang::{tr, tr_format},
+};
 use ocs_plugin_api::dialog::{
     ControlWidth, DialogActionResponse as Act, DialogControl as Control, DialogDef, DialogEvent, DialogResponse, DialogRow, DialogValue as Value,
     TextStyle, VerticalAlign,
@@ -75,6 +80,7 @@ struct Input {
 struct Window {
     target: bridge::Target,
     changed: bool,
+    interrupted: bool,
     failure: Option<String>,
     site: Option<Site>,
     kinds: Vec<(String, String)>,
@@ -92,10 +98,72 @@ struct Window {
     page: usize,
 }
 
+struct Opened(Option<Window>);
+
+static INTERRUPTED: Mutex<Option<Window>> = Mutex::new(None);
+
+impl Drop for Opened {
+    fn drop(&mut self) {
+        let Some(window) = self.0.take() else { return };
+        *INTERRUPTED.lock().unwrap() = Some(window);
+        std::thread::spawn(|| carry_on(true));
+    }
+}
+
+fn interrupted_in() -> Option<bridge::Target> {
+    INTERRUPTED.lock().unwrap().as_ref().map(|window| window.target.clone())
+}
+
+fn carry_on(behind_the_other_command: bool) {
+    let Some((own, front)) = interrupted_in().zip(bridge::in_front()) else { return };
+    let here = own.opened() == front.opened();
+    let values = HashMap::from([("notice".into(), Value::Text(if own.is_closed() { its_drawing_is_closed().into() } else { belongs_to(&own) }))]);
+    bridge::with_command_context(front, None, None, || {
+        let shown = (behind_the_other_command || !here) && bridge::panel_updated(title(), values);
+        if interrupted_in().is_none_or(|window| window.opened() != own.opened()) {
+            return;
+        }
+        if here && (shown || !behind_the_other_command) {
+            let _ = bridge::execute("GIS_FORM_DRAFT");
+        }
+    });
+}
+
+pub(crate) fn another_drawing_in_front() {
+    if interrupted_in().is_some() {
+        std::thread::spawn(|| carry_on(false));
+    }
+}
+
+fn its_drawing_is_closed() -> &'static str {
+    tr(
+        "De tekening van dit venster is gesloten. Open die tekening en kies Bron toevoegen. Je bron staat daar onder eerder begonnen bronnen.",
+        "The drawing of this window was closed. Open that drawing and choose Add a source. Your source is listed there as unfinished.",
+    )
+}
+
+fn belongs_to(own: &bridge::Target) -> String {
+    match own.file_name() {
+        Some(name) => tr_format!(
+            "Dit venster hoort bij {name}. Ga terug naar die tekening en kies opnieuw. Je antwoorden blijven bewaard.",
+            "This window belongs to {name}. Go back to that drawing and choose again. Your answers are kept."
+        ),
+        None => tr(
+            "Dit venster hoort bij een andere tekening. Ga terug naar die tekening en kies opnieuw. Je antwoorden blijven bewaard.",
+            "This window belongs to another drawing. Go back to that drawing and choose again. Your answers are kept.",
+        )
+        .into(),
+    }
+}
+
 pub fn open(host: &mut dyn HostApi) {
     let Ok((target, site)) = bridge::active_project() else {
         return bridge::error(tr("De actieve tekening is nu niet te lezen.", "Cannot read the active drawing right now."));
     };
+    let interrupted = INTERRUPTED.lock().unwrap().take();
+    if let Some(window) = interrupted.filter(|window| window.target.opened() == target.opened()) {
+        return bridge::start_interactive(host, Box::new(Opened(Some(Window { interrupted: true, ..window }))));
+    }
     let mut drafts = store::listed()
         .into_iter()
         .filter_map(|(entry, form)| {
@@ -108,10 +176,11 @@ pub fn open(host: &mut dyn HostApi) {
     drafts.sort_by_cached_key(|(id, _)| std::cmp::Reverse(store::path_of(id).ok().and_then(|path| path.metadata().ok()?.modified().ok())));
     bridge::start_interactive(
         host,
-        Box::new(Window {
+        Box::new(Opened(Some(Window {
             site,
             target,
             changed: false,
+            interrupted: false,
             failure: None,
             kinds: questions::kinds(),
             drafts,
@@ -126,7 +195,7 @@ pub fn open(host: &mut dyn HostApi) {
             large: false,
             omitted: false,
             page: 0,
-        }),
+        }))),
     );
 }
 
@@ -294,6 +363,7 @@ impl Window {
 
     fn action(&mut self, event: DialogEvent) -> Result<Act, String> {
         let values = &event.current_values;
+        self.interrupted = false;
 
         if self.failure.take().is_some() {
             return Ok(self.replace());
@@ -303,13 +373,16 @@ impl Window {
             if self.session.is_none() && self.loading.is_none() {
                 self.input.read(values);
             }
+            if bridge::in_front().is_none_or(|front| front.opened() != self.target.opened()) {
+                return Ok(notice(belongs_to(&self.target)));
+            }
             let Ok((target, site)) = bridge::active_project() else {
                 return Ok(notice(tr(
-                    "Open Bron toevoegen opnieuw in de gewenste tekening.",
-                    "Reopen Add a source in the drawing you want to use.",
+                    "De tekening is nu niet te lezen. Wacht even en kies opnieuw.",
+                    "The drawing cannot be read right now. Wait a moment and choose again.",
                 )));
             };
-            if self.target.opened() != target.opened() || self.site != site || self.target.unit_factor != target.unit_factor {
+            if self.site != site || self.target.unit_factor != target.unit_factor {
                 self.site = site;
                 self.target = target;
                 self.loading = None;
@@ -492,6 +565,9 @@ fn problem(why: &str) -> String {
     if recognise::is_about_a_key_in_the_address(why) {
         return why.into();
     }
+    if why.starts_with(recognise::key_refused()) {
+        return tr("De leverancier weigert je sleutel. Er is niets toegevoegd. Controleer de sleutel en vul hem opnieuw in op het paneel Objecten. We sturen hem mee onder de naam «token». Vraag de leverancier of dat klopt.", "The supplier refuses your key. Nothing was added. Check the key and enter it again in the Objects panel. We send it under the name “token”. Ask the supplier whether that is right.").into();
+    }
     if why.contains("KIND=") {
         return tr("Ga terug en kies wat je wilt tekenen.", "Go back and choose what you want to draw.").into();
     }
@@ -579,7 +655,36 @@ impl Input {
     }
 }
 
-impl InteractiveCommand for Window {
+impl Window {
+    fn answered(mut self, response: DialogResponse) -> CommandStep {
+        let DialogResponse::Submitted(_) = response else { return CommandStep::Done };
+        if self.site.is_none() {
+            return CommandStep::Dispatch("GIS_SITE".into());
+        }
+        let Some(form) = self.draw.take() else { return CommandStep::Done };
+        match bridge::active_project() {
+            Ok((target, Some(site)))
+                if self.target.opened() == target.opened()
+                    && self.site.as_ref() == Some(&site)
+                    && self.target.unit_factor == target.unit_factor =>
+            {
+                let best = self.session.as_ref().and_then(|s| s.sample.picture.as_ref()).and_then(|p| p.best);
+                let resolution = best.filter(|v| picture::pitch(*v) != self.resolution).and_then(|_| picture::metres(&self.resolution));
+                bridge::with_command_context(target.clone(), Some(site.clone()), None, || {
+                    bridge::push_info(tr(
+                        "De bron is opgeslagen. We tekenen nu de gegevens in het projectgebied…",
+                        "Source saved. Drawing the data in the project area…",
+                    ));
+                    crate::things::add_source(target, site, form, resolution, self.large)
+                });
+            }
+            _ => bridge::error(changed_place()),
+        }
+        CommandStep::Done
+    }
+}
+
+impl InteractiveCommand for Opened {
     fn prompt(&self) -> String {
         title().into()
     }
@@ -587,43 +692,19 @@ impl InteractiveCommand for Window {
         CommandStep::Done
     }
     fn modal_dialog(&self) -> Option<DialogDef> {
-        Some(self.layout())
+        self.0.as_ref().map(Window::layout)
     }
     fn on_dialog_response(&mut self, response: DialogResponse) -> CommandStep {
-        if let DialogResponse::Submitted(_) = response {
-            if self.site.is_none() {
-                return CommandStep::Dispatch("GIS_SITE".into());
-            }
-            if let Some(form) = self.draw.take() {
-                match bridge::active_project() {
-                    Ok((target, Some(site)))
-                        if self.target.opened() == target.opened()
-                            && self.site.as_ref() == Some(&site)
-                            && self.target.unit_factor == target.unit_factor =>
-                    {
-                        let best = self.session.as_ref().and_then(|s| s.sample.picture.as_ref()).and_then(|p| p.best);
-                        let resolution = best.filter(|v| picture::pitch(*v) != self.resolution).and_then(|_| picture::metres(&self.resolution));
-                        bridge::with_command_context(target.clone(), Some(site.clone()), None, || {
-                            bridge::push_info(tr(
-                                "De bron is opgeslagen. We tekenen nu de gegevens in het projectgebied…",
-                                "Source saved. Drawing the data in the project area…",
-                            ));
-                            crate::things::add_source(target, site, form, resolution, self.large)
-                        });
-                    }
-                    _ => bridge::error(changed_place()),
-                }
-            }
-        }
-        CommandStep::Done
+        self.0.take().map_or(CommandStep::Done, |window| window.answered(response))
     }
     fn on_dialog_action(&mut self, event: DialogEvent) -> Act {
-        self.action(event).unwrap_or_else(|mut why| {
-            if let Some(key) = self.session.as_ref().and_then(|s| store::key_for(&s.form).released()).filter(|v| !v.is_empty()) {
+        let Some(window) = &mut self.0 else { return Act::None };
+        window.action(event).unwrap_or_else(|mut why| {
+            if let Some(key) = window.session.as_ref().and_then(|s| store::key_for(&s.form).released()).filter(|v| !v.is_empty()) {
                 why = why.replace(&key, tr("je sleutel", "your key"));
             }
-            self.failure = Some(why);
-            self.replace()
+            window.failure = Some(why);
+            window.replace()
         })
     }
 }
@@ -652,6 +733,21 @@ pub(crate) fn still_here() -> bool {
     bridge::target().zip(bridge::site()).is_some_and(|(target, site)| current(&target, &site))
 }
 
+pub(crate) fn told_to_both_drawings(outcome: Result<String, String>) {
+    let Some(own) = bridge::target() else { return };
+    let called = own.file_name().unwrap_or_else(|| tr("de tekening waarvoor je hem koos", "the drawing you chose it for").into());
+    let says = outcome.unwrap_or_else(|_| {
+        tr_format!(
+            "De bron is opgeslagen, maar niet getekend: tijdens het ophalen veranderde de tekening of de projectlocatie. Ga terug naar {called} en kies de bron in het paneel Objecten.",
+            "The source was saved, but not drawn: the drawing or project location changed while it was being fetched. Go back to {called} and choose the source in the Objects panel."
+        )
+    });
+    own.post_info(&says);
+    if let Some(front) = bridge::in_front().filter(|front| front.opened() != own.opened()) {
+        front.post_info(&format!("{called} · {says}"));
+    }
+}
+
 pub(crate) fn failed_drawing(waits_for_a_yes: Option<String>) -> String {
     if let Some(why) = waits_for_a_yes {
         return format!(
@@ -678,11 +774,16 @@ impl Added {
     }
 
     pub fn drawn(&self, count: Option<u64>, missing: &[String]) -> String {
-        let missing: String = missing.iter().map(|why| format!(" {}.", why.trim_end_matches('.'))).collect();
+        let mut missing: String = missing.iter().map(|why| format!(" {}.", why.trim_end_matches('.'))).collect();
+        if !missing.is_empty() && count != Some(0) {
+            missing.push_str(tr(" Dit blijft te lezen in het paneel Objecten.", " You can read this again in the Objects panel."));
+        }
         if count == Some(0) {
             return format!("{} · {}{missing}", self.name, tr("Geen nieuwe objecten in het projectgebied.", "No new objects in the project area."));
         }
-        let _ = crate::things::present::zoom_to(self.area);
+        if still_here() {
+            let _ = crate::things::present::zoom_to(self.area);
+        }
         let what = match count {
             None => tr("Getekend uit", "Drawn from").to_string(),
             Some(n) => {

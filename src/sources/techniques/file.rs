@@ -1112,7 +1112,7 @@ impl Nowhere {
     pub fn see(&mut self, server: &Server, feature: &Json, line: Option<usize>) {
         let Row { identifier, called } = Row::of(server, feature, line);
         self.rows += 1;
-        if self.first.len() < meaning::NAMED_AT_MOST {
+        if self.first.len() < meaning::LISTED_AT_MOST {
             self.first.extend(called);
         }
         match identifier {

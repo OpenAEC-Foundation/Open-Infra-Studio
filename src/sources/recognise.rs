@@ -154,6 +154,10 @@ pub(super) fn is_about_a_key_in_the_address(why: &str) -> bool {
     [key_the_panel_can_send(), key_only_in_the_address()].contains(&why)
 }
 
+pub(super) fn key_refused() -> &'static str {
+    tr("De leverancier weigert de bewaarde sleutel. Controleer hem en vul hem opnieuw in op het paneel Objecten.", "The supplier refuses the saved key. Check it and enter it again on the Objects panel.")
+}
+
 fn refused(error: http::Error) -> Found {
     match error.status {
         _ if error.withheld => Found::Elsewhere(error.in_plain_words()),

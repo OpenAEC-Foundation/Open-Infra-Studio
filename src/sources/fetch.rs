@@ -327,16 +327,24 @@ impl Delivery {
     }
 
     pub fn rows_left_out(&self) -> Option<String> {
+        let said = self.rows_naming(meaning::some_of);
+        (!said.is_empty()).then(|| format!("{}: {}.", tr("Niet in de tekening", "Not in the drawing"), said.join(", ")))
+    }
+
+    pub fn rows_left_out_in_full(&self) -> Vec<String> {
+        self.rows_naming(meaning::listed_of).into_iter().map(|said| format!("{}: {said}.", tr("Niet in de tekening", "Not in the drawing"))).collect()
+    }
+
+    fn rows_naming(&self, named: fn(&[String], usize) -> String) -> Vec<String> {
         let nowhere = self.notes.iter().filter_map(|note| if let Note::WithoutPosition { rows, called, .. } = note { Some(LeftOutRows { rows: *rows, called: called.clone() }) } else { None }).reduce(LeftOutRows::and).unwrap_or_default();
         let counted = |left: LeftOutRows, one: &str, more: &str| (left.rows > 0).then(|| {
-            let which = if left.called.is_empty() { String::new() } else { format!(" ({})", meaning::some_of(&left.called, left.rows as usize)) };
+            let which = if left.called.is_empty() { String::new() } else { format!(" ({})", named(&left.called, left.rows as usize)) };
             format!("{} {}{which}", left.rows, if left.rows == 1 { one } else { more })
         });
-        let said: Vec<String> = [
+        [
             counted(nowhere, tr("rij zonder bruikbare coördinaten", "row without usable coordinates"), tr("rijen zonder bruikbare coördinaten", "rows without usable coordinates")),
             counted(self.outside.clone().unwrap_or_default(), tr("rij buiten het projectgebied", "row outside the project area"), tr("rijen buiten het projectgebied", "rows outside the project area")),
-        ].into_iter().flatten().collect();
-        (!said.is_empty()).then(|| format!("{}: {}.", tr("Niet in de tekening", "Not in the drawing"), said.join(", ")))
+        ].into_iter().flatten().collect()
     }
 
     pub fn two_shapes(&self) -> Option<String> {
@@ -468,7 +476,7 @@ pub struct LeftOutRows {
 impl LeftOutRows {
     pub fn see(&mut self, called: impl FnOnce() -> Option<String>) {
         self.rows += 1;
-        if self.called.len() < meaning::NAMED_AT_MOST {
+        if self.called.len() < meaning::LISTED_AT_MOST {
             self.called.extend(called());
         }
     }
@@ -2589,7 +2597,7 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         notes.push(Note::NothingHere { covers, beside, filtered, left_out, more });
         notes.extend(unseen.then_some(Note::EnclosingAreaUnseen));
     }
-    let read_once = boxes.len() == 1 && run.splits == 0 && run.short.is_empty();
+    let read_once = boxes.len() == 1 && run.splits == 0 && run.short.iter().all(|short| matches!(short, Short::Limit { .. }));
     let outside = session.outside().filter(|_| read_once).map(|outside| outside.and(LeftOutRows { rows: beside as u64, called: Vec::new() }));
     let asked = Asked {
         area: request.area,

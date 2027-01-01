@@ -5,7 +5,7 @@ use serde_json::{json, Map, Value as Json};
 
 use crate::datum::Datum;
 use crate::gis::crs;
-use crate::lang::tr;
+use crate::lang::{tr, tr_format};
 use crate::sources::apart;
 use crate::sources::form::{self, Check, Direction, Expectation, Form, LineStart, Meaning, Missing, PropertySource, Sign, StartAt, StatusSource, Zero};
 
@@ -95,6 +95,58 @@ pub struct Outcome {
     pub no_start: BTreeMap<usize, NoStart>,
     pub repeated: BTreeSet<String>,
     pub without_area: Vec<WithoutArea>,
+    pub markers: Vec<Marker>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Marker {
+    form: String,
+    property: String,
+    field: String,
+    value: f32,
+    rows: usize,
+}
+
+impl Marker {
+    fn says(&self, kind: &Kind) -> String {
+        let Marker { form, property, field, value, rows } = self;
+        let title = draft::property_name(kind, property);
+        let objects = if *rows == 1 { tr("object", "object") } else { tr("objecten", "objects") };
+        tr_format!(
+            "{title} onbekend bij {rows} {objects}: «{field}» is daar {value}, en dat betekent meestal niet gemeten. Is het een echte meting, geef dan >GIS_FORM_SAVE FORM={form} QUESTION=properties.{property}.missing.{value} ANSWER=no en werk de bron bij.",
+            "{title} unknown for {rows} {objects}: «{field}» is {value} there, which usually means not measured. If it is a real measurement, give >GIS_FORM_SAVE FORM={form} QUESTION=properties.{property}.missing.{value} ANSWER=no and update the source."
+        )
+    }
+}
+
+fn with_its_markers_missing(form: &Form, meaning: &Meaning, features: &[Json]) -> (Meaning, Vec<Marker>) {
+    let (mut meaning, mut found) = (meaning.clone(), Vec::new());
+    for (name, source) in meaning.properties.iter_mut().filter(|(_, source)| source.unit.is_some() && source.classes.is_empty()) {
+        let Some(field) = source.from.clone() else { continue };
+        let written: Vec<(&Json, f32)> = features.iter().filter_map(|feature| {
+            let raw = &feature["properties"][&field];
+            let plain = source.decimal.zip(raw.as_str()).and_then(|(decimal, text)| decimal.plain(text)).map(Json::from);
+            Some((raw, figures(plain.as_ref().unwrap_or(raw))?.0 as f32))
+        }).collect();
+        let numbers: Vec<f32> = written.iter().map(|(_, number)| *number).collect();
+        for (value, _) in crate::gis::terrain::likely_empty(&numbers) {
+            if value == 0.0 || source.measured.iter().any(|measured| *measured as f32 == value) {
+                continue;
+            }
+            let explained = |raw: &Json| source.missing.iter().filter_map(Missing::marker).any(|marker| same(marker, raw));
+            let unexplained: Vec<&Json> = written.iter().filter(|(raw, number)| *number == value && !explained(raw)).map(|(raw, _)| *raw).collect();
+            if unexplained.is_empty() {
+                continue;
+            }
+            found.push(Marker { form: form.id.clone(), property: name.clone(), field: field.clone(), value, rows: unexplained.len() });
+            for raw in unexplained {
+                if !source.missing.iter().filter_map(Missing::marker).any(|marker| marker == raw) {
+                    source.missing.push(Missing::Value(raw.clone()));
+                }
+            }
+        }
+    }
+    (meaning, found)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -126,12 +178,29 @@ pub fn named_or_row(identifier: Option<&str>, row: usize) -> String {
 
 pub const NAMED_AT_MOST: usize = 5;
 
+pub const LISTED_AT_MOST: usize = 200;
+
 pub fn some_of(names: &[String], all: usize) -> String {
-    let named = names.iter().take(NAMED_AT_MOST).cloned().collect::<Vec<_>>().join(", ");
-    match all.saturating_sub(names.len().min(NAMED_AT_MOST)) {
+    named_up_to(NAMED_AT_MOST, names, all)
+}
+
+pub fn listed_of(names: &[String], all: usize) -> String {
+    named_up_to(LISTED_AT_MOST, names, all)
+}
+
+fn named_up_to(most: usize, names: &[String], all: usize) -> String {
+    let named = names.iter().take(most).cloned().collect::<Vec<_>>().join(", ");
+    match all.saturating_sub(names.len().min(most)) {
         0 => named,
         more => format!("{named}, +{more}"),
     }
+}
+
+pub fn in_short(line: &str) -> String {
+    const SHORT: usize = 150;
+    let Some((end, _)) = line.char_indices().nth(SHORT) else { return line.to_owned() };
+    let cut = line[..end].rfind(' ').unwrap_or(end);
+    format!("{}…", line[..cut].trim_end_matches([',', ' ']))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -167,6 +236,20 @@ impl Refused {
 
 impl Outcome {
     pub fn left_unknown(&self, kinds: &Kinds) -> Vec<String> {
+        self.unknown_naming(NAMED_AT_MOST, kinds)
+    }
+
+    pub fn left_out_in_full(&self, kinds: &Kinds) -> Vec<String> {
+        let mut causes: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        for refused in &self.refused {
+            let word = refused.word.as_ref().map_or_else(String::new, |word| format!(" («{word}»)"));
+            causes.entry(&refused.cause).or_default().push(format!("{}{word}", refused.called()));
+        }
+        let refused = causes.into_iter().map(|(cause, called)| format!("{} {}, {cause}: {}.", called.len(), tr("niet geplaatst", "not placed"), listed_of(&called, called.len())));
+        refused.chain(self.unknown_naming(LISTED_AT_MOST, kinds)).collect()
+    }
+
+    fn unknown_naming(&self, most: usize, kinds: &Kinds) -> Vec<String> {
         let Some(kind) = self.things.first().and_then(|thing| kinds.get(&thing.kind)) else { return Vec::new() };
         self.unmapped.iter().chain(&self.unreadable).map(|(name, written)| {
             let title = match name.as_str() {
@@ -178,8 +261,8 @@ impl Outcome {
             words.sort_by(|a, b| b.1.cmp(a.1));
             let words: Vec<String> = words.into_iter().map(|(word, count)| format!("«{word}» ×{count}")).collect();
             let count: usize = written.values().sum();
-            format!("{title} {} {count} {}: {}.", tr("onbekend bij", "unknown for"), if count == 1 { tr("object", "object") } else { tr("objecten", "objects") }, some_of(&words, words.len()))
-        }).collect()
+            format!("{title} {} {count} {}: {}.", tr("onbekend bij", "unknown for"), if count == 1 { tr("object", "object") } else { tr("objecten", "objects") }, named_up_to(most, &words, words.len()))
+        }).chain(self.markers.iter().map(|marker| marker.says(kind))).collect()
     }
 
     pub fn left_without_area(&self) -> Vec<String> {
@@ -982,7 +1065,9 @@ pub fn objects(form: &Form, layer: &str, kinds: &Kinds, features: &[Json]) -> Re
     if let Some((kind, name)) = meaning.kinds_named().filter_map(|kind| kinds.get(kind)).find_map(|kind| Some((kind, meaning.properties.keys().find(|name| kind.property(name).is_none())?))) {
         return Err(format!("{} · {} {name}, {} {}", form.key(), tr("het formulier leest", "the form reads"), tr("maar die eigenschap staat niet in", "but that property is not in"), kind.id()));
     }
-    let mut outcome = Outcome { unproven: unproven.iter().cloned().collect(), ..Outcome::default() };
+    let read_here = form.personal.then(|| with_its_markers_missing(form, meaning, features));
+    let (meaning, markers) = read_here.as_ref().map_or((meaning, Vec::new()), |(meaning, markers)| (meaning, markers.clone()));
+    let mut outcome = Outcome { unproven: unproven.iter().cloned().collect(), markers, ..Outcome::default() };
     let mut seen = BTreeSet::new();
     let mut alike = BTreeSet::new();
     for (row, feature) in features.iter().enumerate() {

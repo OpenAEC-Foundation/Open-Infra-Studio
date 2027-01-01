@@ -299,6 +299,14 @@ pub(super) fn answer_draft(id: &str, claim: &str, value: &str) -> Result<(Form, 
     Ok((form, path))
 }
 
+pub(super) fn keep_as_measured(id: &str, claim: &str) -> Result<(Form, PathBuf), String> {
+    let mut form = open_finished(id)?;
+    if !form.personal { return Err(format!("{id} · {}", tr("geen eigen bron met deze naam", "no own source with this name"))); }
+    super::personal::keep_as_measured(&mut form, claim)?;
+    let text = serde_json::to_string_pretty(&form).map_err(|e| e.to_string())?;
+    save(&form, &text).map(|saved| (saved.form, saved.path))
+}
+
 pub(super) fn draft_at(id: &str) -> Result<(Form, PathBuf), String> {
     let path = file(id, false)?;
     let text = std::fs::read_to_string(&path).map_err(|_| format!("{id} · {}", tr("geen concept, begin met GIS_FORM_DRAFT", "no draft, start with GIS_FORM_DRAFT")))?;
@@ -612,6 +620,11 @@ pub fn ask_for_key(address: &str) {
         }
         crate::panel::asks();
     }
+}
+
+pub fn key_was_refused_at(address: &str) -> bool {
+    let asked_again = service(address).is_some_and(|address| ASKED_FOR.lock().unwrap().iter().any(|asked| steps_shared_within_one_supplier(asked, &address).is_some()));
+    asked_again && key_at(address).is_some()
 }
 
 pub fn asked_for_keys() -> Vec<String> {

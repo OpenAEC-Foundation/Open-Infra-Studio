@@ -17,7 +17,7 @@ pub(super) fn kinds() -> Vec<(String, String)> {
         .collect();
     list.sort_by_cached_key(|(_, name)| name.to_lowercase());
     let mut choices = vec![
-        (String::new(), tr("Herkennen aan de bron", "Detect from source").into()),
+        (String::new(), tr("Herkennen: kaart, luchtfoto of hoogte", "Detect: map, aerial photo or elevation").into()),
         ("aerial".into(), tr("Luchtfoto", "Aerial photo").into()),
         ("map".into(), tr("Kaart", "Map").into()),
         ("height".into(), tr("Hoogtemodel", "Elevation model").into()),
@@ -39,8 +39,18 @@ pub(super) fn details(s: &Session) -> (Vec<String>, Vec<String>, Vec<String>) {
         omitted.push(format!("{hidden} {}", tr("kolommen weggelaten wegens persoonsgegevens.", "columns omitted for privacy.")));
     }
     let drawn = s.form.layers.first().and_then(|layer| meaning::objects(&s.form, &layer.name, &s.form.kinds, &s.sample.rows).ok());
-    let lost = s.sample.left_out.iter().cloned().chain(drawn.iter().flat_map(|drawn| drawn.left_unknown(&s.form.kinds))).collect();
+    let seen = (s.form.delivery == Delivery::Objects && !s.sample.complete).then(|| only_a_sample(&s.sample));
+    let lost = s.sample.left_out.iter().cloned().chain(drawn.iter().flat_map(|drawn| drawn.left_out_in_full(&s.form.kinds))).chain(seen).collect();
     (lines, lost, omitted)
+}
+
+fn only_a_sample(sample: &sample::Sample) -> String {
+    let seen = sample.count;
+    let of_all = sample.total.filter(|&all| all > seen as u64).map_or_else(String::new, |all| format!(" {} {all}", tr("van", "of")));
+    tr_format!(
+        "We bekeken {seen}{of_all} objecten. Wat er in de rest ontbreekt, staat na het tekenen in het paneel Objecten.",
+        "We looked at {seen}{of_all} objects. What is missing in the rest is listed in the Objects panel after drawing."
+    )
 }
 
 const CHECKBOX_LIMIT: usize = 8;

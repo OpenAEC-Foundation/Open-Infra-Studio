@@ -40,6 +40,7 @@ pub struct Panel {
     typed: String,
     term: usize,
     whole_history: bool,
+    all_left_out: bool,
     show_unknown: bool,
     review: Option<review::Review>,
     busy: Option<String>,
@@ -99,6 +100,7 @@ pub fn made(host: Option<&mut dyn HostApi>, style: TextStyle, text: String) {
 
 pub fn asks() {
     if crate::settings::things() {
+        PANEL.lock().unwrap().message.take_if(|(style, _)| *style == TextStyle::Success);
         redraw(None);
     }
 }
@@ -325,7 +327,7 @@ pub fn notify(host: &mut dyn HostApi, notification: &HostNotification) {
 fn part_of(control: &str) -> Option<Part> {
     let head = control.split(':').next().unwrap_or_default();
     Some(match head {
-        "here" | "zoom" | "remove" | "remove_yes" | "update" | "review_group" | "review_items" | "conflict" | "review_take" | "review_close" | "review_let_go" => Part::Here,
+        "here" | "left_out" | "zoom" | "remove" | "remove_yes" | "update" | "review_group" | "review_items" | "conflict" | "review_take" | "review_close" | "review_let_go" => Part::Here,
         "ask" | "ask_show" => Part::Asked,
         "rows" | "value" | "term" | "as_correction" | "as_design" | "to_source" | "back" | "history" => Part::Thing,
         "section" | "quantities" | "issue" => Part::Views,
@@ -575,6 +577,10 @@ fn decide(panel: &mut Panel, control: &str, action: &str, value: &Option<DialogV
         ("as_correction", "click") if !busy => Next::Set(Layer::Corrected),
         ("as_design", "click") if !busy => Next::Set(Layer::Designed),
         ("to_source", "click") if !busy => Next::ToSource,
+        ("left_out", "click") => {
+            panel.all_left_out = !panel.all_left_out;
+            Next::Redraw
+        }
         ("history", "click") => {
             panel.whole_history = !panel.whole_history;
             Next::Redraw

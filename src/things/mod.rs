@@ -422,16 +422,17 @@ fn source(target: Target, site: Option<Site>, reply: Option<Reply>, a: &Args, ad
                 report["ms"] = json!(begun.elapsed().as_millis() as u64);
                 let held_because = place::held_because(&report);
                 let says = match &added {
-                    Some(_) if held_because.is_some() && crate::sources::window::still_here() => crate::sources::window::failed_drawing(held_because),
-                    Some(added) if crate::sources::window::still_here() => added.drawn(report["placed"].as_u64(), &[place::missing_from_the_drawing(&report), place::said_of_the_file(&report)].concat()),
-                    Some(_) => String::new(),
+                    Some(_) if held_because.is_some() => crate::sources::window::failed_drawing(held_because),
+                    Some(added) => added.drawn(report["placed"].as_u64(), &[place::missing_from_the_drawing(&report), place::said_of_the_file(&report)].concat()),
                     None => place::says(&report),
                 };
                 report["says"] = json!(says);
                 Ok((report, says))
             });
             drop(placing);
-            if added.is_some() && !crate::sources::window::still_here() { return; }
+            if added.is_some() && !crate::sources::window::still_here() {
+                return crate::sources::window::told_to_both_drawings(outcome.map(|(_, says)| says));
+            }
             answer(outcome.map_err(|why| if added.is_some() { crate::sources::window::failed_drawing(how_large) } else { why }));
         });
     });

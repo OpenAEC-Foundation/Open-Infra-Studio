@@ -141,3 +141,43 @@ fn a_standard_egg_shaped_sewer_has_the_area_of_the_design_tables() {
     let in_the_tables = 4.594 * 0.3 * 0.3;
     assert!((area / in_the_tables - 1.0).abs() < 0.005, "{area} m2, {in_the_tables} m2 in the tables");
 }
+
+#[test]
+fn a_marker_for_not_measured_never_becomes_a_level_unless_the_person_said_it_was_measured() {
+    let kinds = Kinds::shipped().unwrap();
+    let levels = |measured: &[f64]| {
+        let mut source = serde_json::json!({"from": "BOB", "unit": "m", "datum": "EPSG:5709"});
+        if !measured.is_empty() {
+            source["measured"] = serde_json::json!(measured);
+        }
+        let form = serde_json::json!({
+            "form": 1, "id": "own-manholes", "revision": 1, "personal": true, "own_file": true,
+            "name": {"en": "Own manholes"}, "provider": "Own file", "subject": "utilities", "attribution": "",
+            "technique": "file", "url": "own-manholes.csv", "layers": [{"name": "own-manholes"}],
+            "request_crs": "EPSG:28992", "axis_order": "auto", "limits": {}, "delivery": "objects",
+            "meaning": {
+                "kind": "manhole", "identifier": ["Putnummer"], "identity": "unknown", "complete": "unknown",
+                "status": {"all": "existing"}, "properties": {"invert_level": source}
+            }
+        });
+        let form = Form::parse(&form.to_string(), &kinds).unwrap_or_else(|e| panic!("{e:?}"));
+        let features: Vec<Json> = [("P1", "-0.75"), ("P2", "0"), ("P3", "-9999")].iter().enumerate().map(|(row, (id, level))| serde_json::json!({
+            "type": "Feature", "properties": {"Putnummer": id, "BOB": level},
+            "geometry": {"type": "Point", "coordinates": [104800.0 + 4.0 * row as f64, 424800.0]}
+        })).collect();
+        meaning::objects(&form, "own-manholes", &kinds, &features).unwrap()
+    };
+    let nap = |outcome: &Outcome, id: &str| match &one(outcome, id).properties["invert_level"] {
+        Value::Elevation(level) => level.in_datum(Datum::known(5709)),
+        _ => None,
+    };
+
+    let unsaid = levels(&[]);
+    assert_eq!([nap(&unsaid, "P1"), nap(&unsaid, "P2"), nap(&unsaid, "P3")], [Some(-0.75), Some(0.0), None]);
+    let said = unsaid.left_unknown(&kinds).join(" ");
+    assert!(said.contains("BOB") && said.contains("-9999"), "{said}");
+
+    let confirmed = levels(&[-9999.0]);
+    assert_eq!(nap(&confirmed, "P3"), Some(-9999.0));
+    assert!(confirmed.left_unknown(&kinds).is_empty());
+}

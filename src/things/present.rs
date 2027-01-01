@@ -26,6 +26,7 @@ pub struct Present {
     pub deliveries: Vec<Uuid>,
     pub changed: Vec<String>,
     pub bbox: Option<[f64; 4]>,
+    pub left_out: BTreeMap<String, Vec<String>>,
     things: Vec<Uuid>,
     handles: Vec<Handle>,
 }
@@ -123,6 +124,14 @@ pub fn named(mut found: BTreeMap<String, Present>, kinds: &Kinds) -> Result<Vec<
         present.deliveries.push(d);
         if !header.complete {
             present.incomplete += 1;
+        }
+        if !header.left_out.is_empty() {
+            let lines = present.left_out.entry(header.time.clone()).or_default();
+            for line in &header.left_out {
+                if !lines.contains(line) {
+                    lines.push(line.clone());
+                }
+            }
         }
         if present.when.as_ref().is_none_or(|w| *w < header.time) {
             present.attribution = header.credit();

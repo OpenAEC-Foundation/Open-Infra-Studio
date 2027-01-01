@@ -701,6 +701,10 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         let omitted = crate::sources::personal::omit_addresses(&request.form, layer, &mut delivery.features);
         if !omitted.is_empty() { report["omitted_values"] = json!(omitted); }
         let outcome = meaning::objects(&request.form, layer, &request.form.kinds, &delivery.features)?;
+        let mut left_out: Vec<String> = Vec::new();
+        if request.form.personal {
+            left_out.extend(delivery.rows_left_out_in_full().into_iter().chain(outcome.left_out_in_full(&request.form.kinds)));
+        }
         report["measured_series"] = json!(measured.lines());
         report["without_area"] = json!(outcome.left_without_area());
         if request.form.personal {
@@ -863,7 +867,11 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             "missing": missing,
         });
         let area = serde_json::to_string(&request.area).unwrap_or_default();
+        if request.form.personal {
+            left_out.extend(said_of_the_file(&json!({"layers": [&report]})).into_iter().filter(|said| report["without_position"] != json!(said)));
+        }
         let header = originals::Header {
+            left_out,
             form: form_id.clone(),
             address: request.form.url.clone(),
             area: area.clone(),

@@ -1,6 +1,5 @@
 use super::*;
-use crate::lang::tr_format;
-
+use crate::sources::meaning;
 const FACTS_HEIGHT: usize = 216;
 const LOST_AT_MOST: usize = 4;
 
@@ -52,15 +51,27 @@ fn facts(fields: &mut Vec<Control>, mut all: Vec<String>, page: usize) {
     }
 }
 
+fn in_parts(line: String) -> Vec<String> {
+    const PART: usize = 420;
+    let mut parts = vec![String::new()];
+    for word in line.split_inclusive(", ") {
+        if parts.last().is_some_and(|part| !part.is_empty() && part.chars().count() + word.chars().count() > PART) {
+            parts.push(String::new());
+        }
+        parts.last_mut().unwrap().push_str(word);
+    }
+    parts
+}
+
 fn not_taken_over(fields: &mut Vec<Control>, lost: &[String], unused: &[String], further: usize) {
     if lost.is_empty() && unused.is_empty() {
         return;
     }
     fields.push(Control::StyledText { text: tr("Niet overgenomen", "Not taken over").into(), style: TextStyle::Strong, align_h: None });
     let warning = |text: String| Control::StyledText { text, style: TextStyle::Warning, align_h: None };
-    fields.extend(lost.iter().cloned().map(warning));
+    fields.extend(lost.iter().take(LOST_AT_MOST).map(|line| warning(meaning::in_short(line))));
     if further > 0 {
-        fields.push(button("omitted", &format!("{} ({further})", tr("Bekijk de rest", "See the rest"))));
+        fields.push(button("omitted", &format!("{} ({further})", tr("Bekijk alles", "See all"))));
         return;
     }
     let title = tr("Niet gebruikt", "Not used");
@@ -95,7 +106,21 @@ fn dialog() -> DialogDef {
 
 impl Window {
     pub(super) fn layout(&self) -> DialogDef {
-        level(self.contents())
+        let mut contents = self.contents();
+        if self.interrupted {
+            let notice = contents.rows.iter_mut().flat_map(|row| &mut row.controls).find_map(|control| match control {
+                Control::Label { id, text, .. } if id == "notice" => Some(text),
+                _ => None,
+            });
+            if let Some(text) = notice {
+                *text = tr(
+                    "Een andere opdracht had dit venster onderbroken. Je antwoorden staan er nog. Ga hier verder.",
+                    "Another command interrupted this window. Your answers are still here. Carry on from here.",
+                )
+                .into();
+            }
+        }
+        level(contents)
     }
 
     fn contents(&self) -> DialogDef {
@@ -282,10 +307,11 @@ impl Window {
                 text.push('\n');
                 text.push_str(&terms);
             }
-            let (summary, mut lost, unused) = questions::details(s);
-            let mut omitted = lost.split_off(lost.len().min(LOST_AT_MOST));
-            let further = if omitted.is_empty() { 0 } else { omitted.len() + unused.len() };
-            omitted.extend(unused);
+            let (summary, lost, unused) = questions::details(s);
+            let all_shown = lost.len() <= LOST_AT_MOST && lost.iter().all(|line| meaning::in_short(line) == *line);
+            let further = if all_shown { 0 } else { lost.len() + unused.len() };
+            let listed = lost.iter().filter(|_| !all_shown).cloned().flat_map(in_parts);
+            let omitted: Vec<String> = listed.chain(unused).collect();
             if self.omitted {
                 fields.push(button("omitted", tr("Terug naar overzicht", "Back to summary")));
                 facts(&mut fields, omitted, self.page);

@@ -116,6 +116,7 @@ struct Group {
     for_the_project: Vec<(Vec<Area>, String)>,
     items: Vec<Item>,
     to_another_reference: bool,
+    left_out: Vec<String>,
 }
 
 impl Group {
@@ -1070,6 +1071,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
             if form.personal {
                 notes.extend(outcome.left_unknown(&form.kinds).into_iter().map(|said| format!("{form_id}: {said}")));
             }
+            let left_out = if form.personal { outcome.left_out_in_full(&form.kinds) } else { Vec::new() };
             let unplaced = without_position.iter().map(|id| (id.as_str(), tr("zonder positie", "without a position")));
             let unreadable: HashMap<&str, &str> = unplaced.chain(outcome.refused.iter().filter_map(|r| Some((r.identifier.as_deref()?, r.reason.as_str())))).collect();
             let left_ids: Vec<Option<String>> = left.iter().map(|f| meaning::identifier_of(&form, layer, f)).collect();
@@ -1367,7 +1369,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 warnings.insert(format!("{form_id} · {}", tr("Dit bestand heeft een eerdere wijzigingsdatum dan het bestand waarmee deze objecten zijn bijgewerkt. Controleer de versie voordat je wijzigingen overneemt.", "This file has an earlier modification time than the file used for these objects. Check the version before taking changes.")));
             }
             let features = kept_features.into_iter().map(|feature| form.only_what_is_read(layer, feature)).collect();
-            Ok(Some(Group { form, file, file_modified, layer: layer.clone(), crs: crs_new, position, areas, at, updated, complete, features, things: outcome.things, shapes, bounds, bounds_of_new, for_the_project, items, to_another_reference: to_another_reference.is_some() }))
+            Ok(Some(Group { form, file, file_modified, layer: layer.clone(), crs: crs_new, position, areas, at, updated, complete, features, things: outcome.things, shapes, bounds, bounds_of_new, for_the_project, items, to_another_reference: to_another_reference.is_some(), left_out }))
         })();
         if cancelled() {
             return Err(place::cancelled_text());
@@ -2417,6 +2419,7 @@ fn take_over(first: &FirstLook<Option<Look>>, a: &Args) -> Result<(Json, String)
             said: originals::Said::of(g.form.meaning(&g.layer)),
             layer: g.layer.clone(),
             file_modified: g.file_modified,
+            left_out: g.left_out.clone(),
             project_area: g.for_the_project.iter().find(|(areas, _)| areas == bounds).map(|(_, project)| project.clone()).unwrap_or_default(),
         };
         puts.push((store.clone(), originals::header(&header)));
@@ -2592,7 +2595,7 @@ fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
             continue;
         }
         let feature = form.only_what_is_read(&layer, feature);
-        let g = Group { form: form.clone(), file: None, file_modified: header.file_modified, layer, crs, position: header.position.clone(), areas: areas_of(&header.area), bounds: HashMap::new(), bounds_of_new: HashMap::new(), for_the_project: Vec::new(), at: header.time.clone(), updated: Some(header.updated.clone()).filter(|u| !u.is_empty()), complete: header.complete, features: vec![feature], things: vec![thing], shapes: vec![shape], items: Vec::new(), to_another_reference: false };
+        let g = Group { form: form.clone(), file: None, file_modified: header.file_modified, layer, crs, position: header.position.clone(), areas: areas_of(&header.area), bounds: HashMap::new(), bounds_of_new: HashMap::new(), for_the_project: Vec::new(), at: header.time.clone(), updated: Some(header.updated.clone()).filter(|u| !u.is_empty()), complete: header.complete, features: vec![feature], things: vec![thing], shapes: vec![shape], items: Vec::new(), to_another_reference: false, left_out: Vec::new() };
         let mut origin = origin_of(&g, 0, delivery, row as usize);
         origin.form = header.form.clone();
         let mut w = placed_new(&here, &g, 0, t.id, origin, &looks, &Borders::new(&site, here.unit_factor), view)?;

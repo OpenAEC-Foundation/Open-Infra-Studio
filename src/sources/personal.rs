@@ -382,6 +382,15 @@ pub(crate) fn answer(form: &mut Form, claim: &str, value: &str) -> Result<(), St
     answer_choice(form, claim, value)
 }
 
+pub(super) fn keep_as_measured(form: &mut Form, claim: &str) -> Result<(), String> {
+    let (name, marker) = claim.strip_prefix("properties.").and_then(|s| s.split_once(".missing.")).ok_or_else(invalid)?;
+    let marker = marker.parse::<f64>().ok().filter(|z| z.is_finite()).ok_or_else(invalid)?;
+    let source = form.meaning.as_mut().and_then(|m| m.properties.get_mut(name)).ok_or_else(invalid)?;
+    source.missing.retain(|missing| !missing.marker().is_some_and(|said| meaning::number(said) == Some(marker)));
+    if !source.measured.contains(&marker) { source.measured.push(marker); }
+    Ok(())
+}
+
 fn answer_choice(form: &mut Form, claim: &str, value: &str) -> Result<(), String> {
     let choosing = form.questions.iter().any(picks_field) || value.starts_with("field:");
     let mut unit = choosing;
@@ -571,7 +580,7 @@ fn apply(form: &mut Form, claim: &str, value: &str) -> Result<(), String> {
             }
             _ if part.starts_with("missing.") => {
                 let marker = part[8..].parse::<f64>().map_err(|_| invalid())?;
-                if value != "no" { source.missing.push(form::Missing::Value(marker.into())); }
+                if value == "no" { source.measured.push(marker); } else { source.missing.push(form::Missing::Value(marker.into())); }
             }
             _ if part.starts_with("map.") => {
                 if !omit { source.map.insert(part[4..].into(), value.into()); }

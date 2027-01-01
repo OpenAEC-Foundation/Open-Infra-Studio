@@ -14,7 +14,7 @@ pub(super) struct Sample {
     pub count: usize,
     pub complete: bool,
     pub total: Option<u64>,
-    pub left_out: Option<String>,
+    pub left_out: Vec<String>,
     pub much: Option<u64>,
     pub visible: usize,
     pub picture: Option<picture::Picture>,
@@ -239,7 +239,7 @@ impl Session {
             if form.delivery == Delivery::Objects {
                 let (delivery, much) = forms::resume_sample(&form, area, cancelled)?;
                 complete = delivery.complete;
-                preview = forms::Preview { left_out: delivery.rows_left_out(), total: delivery.count, rows: delivery.features, crs: delivery.crs, much };
+                preview = forms::Preview { left_out: delivery.rows_left_out_in_full(), total: delivery.count, rows: delivery.features, crs: delivery.crs, much };
             }
             form
         } else {
