@@ -343,7 +343,7 @@ mod tests {
         assert!(parse("ITEM=zitbank WIDTH=NaN").is_err());
         assert!(parse("ITEM=zitbank TYPO=2").is_err());
         let p =
-            parse("ITEM=opsluitband-150x250 DISCIPLINE=IN AT=100,200 ROTATION=90 PATH=100,200;100,205").unwrap();
+            parse("ITEM=opsluitband-150x250 DISCIPLINE=WE AT=100,200 ROTATION=90 PATH=100,200;100,205").unwrap();
         assert!((p.path[1][0] - 5.).abs() < 1e-8);
         assert!(p.path[1][1].abs() < 1e-8);
     }
