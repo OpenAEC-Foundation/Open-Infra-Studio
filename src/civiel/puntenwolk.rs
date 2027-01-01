@@ -9,7 +9,7 @@ mod boundary;
 pub mod dunnen;
 pub mod grondfilter;
 
-use std::cell::{Ref, RefCell};
+use std::cell::{OnceCell, Ref, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -40,6 +40,17 @@ impl Invoer {
             return Invoer::file(b);
         }
         AskedEdition::named(args.str("EDITIE")).map(Invoer::Ahn)
+    }
+
+    pub fn refuse_an_edition_without_points(command: &str, args: &Args) -> Result<(), String> {
+        if args.str("EDITIE").is_none() {
+            return Ok(());
+        }
+        let works = args.line_with(command, "BRON", "PUNTENWOLK", &["LAAG", "ROLLEN", "CODETABEL"]);
+        Err(trf!(
+            "EDITIE kiest een AHN-puntenwolk, en deze opdracht gebruikt die niet. Er is niets getekend. Geef: {works}",
+            "EDITIE chooses an AHN point cloud, and this command does not use one. Nothing was drawn. Enter: {works}"
+        ))
     }
 
     pub fn file(p: &str) -> Result<Invoer, String> {
@@ -168,9 +179,11 @@ pub struct Bron {
     site: Option<Site>,
     f: f64,
     to_site: Option<crs::Transformer>,
+    from_site: OnceCell<Option<crs::Transformer>>,
     height_unit: crs::HeightUnit,
     copc: bool,
     answers: RefCell<TileAnswers>,
+    beyond: RefCell<TileAnswers>,
     read: RefCell<Editions>,
     used: RefCell<Editions>,
 }
@@ -184,7 +197,7 @@ impl Bron {
                     return Err(tr("de AHN-puntenwolk is alleen beschikbaar in Nederland; geef BESTAND=<las/laz/e57/ply/pts/xyz>", "the AHN point cloud covers the Netherlands only; give BESTAND=<las/laz/e57/ply/pts/xyz>").into());
                 }
                 let to = transformer("EPSG:28992", &site.crs)?;
-                Ok(Bron { invoer: invoer.clone(), crs: "EPSG:28992".into(), crs_from: "AHN", site: Some(site), f: ctx.f, to_site: to, height_unit: crs::HeightUnit::METRE, copc: true, answers: RefCell::default(), read: RefCell::default(), used: RefCell::default() })
+                Ok(Bron { invoer: invoer.clone(), crs: "EPSG:28992".into(), crs_from: "AHN", site: Some(site), f: ctx.f, to_site: to, from_site: OnceCell::new(), height_unit: crs::HeightUnit::METRE, copc: true, answers: RefCell::default(), beyond: RefCell::default(), read: RefCell::default(), used: RefCell::default() })
             }
             Invoer::Bestand(path) => {
                 let copc = pointcloud::is_copc(path);
@@ -194,9 +207,9 @@ impl Bron {
                         let (crs, from) = crate::gis::rasterbestand::point_file_crs(site, path, given, ctx.opt.typed.as_deref())?;
                         let to = transformer(&crs, &site.crs)?;
                         let height_unit = pointcloud::height_unit(path, site, &crs);
-                        Ok(Bron { invoer: invoer.clone(), crs, crs_from: from, site: Some(site.clone()), f: ctx.f, to_site: to, height_unit, copc, answers: RefCell::default(), read: RefCell::default(), used: RefCell::default() })
+                        Ok(Bron { invoer: invoer.clone(), crs, crs_from: from, site: Some(site.clone()), f: ctx.f, to_site: to, from_site: OnceCell::new(), height_unit, copc, answers: RefCell::default(), beyond: RefCell::default(), read: RefCell::default(), used: RefCell::default() })
                     }
-                    None => Ok(Bron { invoer: invoer.clone(), crs: String::new(), crs_from: "", site: None, f: ctx.f, to_site: None, height_unit: crs::HeightUnit::METRE, copc, answers: RefCell::default(), read: RefCell::default(), used: RefCell::default() }),
+                    None => Ok(Bron { invoer: invoer.clone(), crs: String::new(), crs_from: "", site: None, f: ctx.f, to_site: None, from_site: OnceCell::new(), height_unit: crs::HeightUnit::METRE, copc, answers: RefCell::default(), beyond: RefCell::default(), read: RefCell::default(), used: RefCell::default() }),
                 }
             }
         }
@@ -228,11 +241,33 @@ impl Bron {
         let a = site.from_drawing([r[0], r[1]], self.f);
         let b = site.from_drawing([r[2], r[3]], self.f);
         let bb = [a[0], a[1], b[0], b[1]];
-        let e = if self.crs.is_empty() || site.crs.eq_ignore_ascii_case(&self.crs) { bb } else { crate::gis::site::envelope(bb, &crs::Transformer::new(&site.crs, &self.crs)?)? };
+        let e = self.from_site(site)?.map_or(Ok(bb), |to| crate::gis::site::envelope(bb, to))?;
         Ok([e[0] - 1.0, e[1] - 1.0, e[2] + 1.0, e[3] + 1.0])
     }
 
-    pub fn stream(&self, rect: Option<[f64; 4]>, spacing: f64, max_tiles: usize, progress: &dyn Fn(String), visit: &mut dyn FnMut(P3, Option<u8>, Option<Edition>) -> bool) -> Result<Pass, String> {
+    fn from_site(&self, site: &Site) -> Result<Option<&crs::Transformer>, String> {
+        if self.from_site.get().is_none() {
+            let _ = self.from_site.set(transformer(&site.crs, &self.crs)?);
+        }
+        Ok(self.from_site.get().and_then(Option::as_ref))
+    }
+
+    fn in_source(&self, ring: &[XY]) -> Result<Vec<XY>, String> {
+        let Some(site) = &self.site else { return Ok(ring.iter().map(|p| p.map(|v| v / self.f)).collect()) };
+        let to = self.from_site(site)?;
+        ring.iter().map(|p| site.from_drawing(*p, self.f)).map(|p| to.map_or(Ok(p), |to| to.apply(p))).collect()
+    }
+
+    fn reach(&self, asked: &[XY]) -> Result<(), String> {
+        let Invoer::Ahn(edition) = self.invoer else { return Ok(()) };
+        if self.beyond.borrow().is_empty() {
+            return Ok(());
+        }
+        let ring = self.in_source(asked)?;
+        self.answers.borrow_mut().reach(&mut self.beyond.borrow_mut(), edition, &|square| covers_part_of(&ring, square))
+    }
+
+    pub fn stream(&self, rect: Option<[f64; 4]>, asked: Option<&[XY]>, spacing: f64, max_tiles: usize, progress: &dyn Fn(String), visit: &mut dyn FnMut(P3, Option<u8>, Option<Edition>) -> bool) -> Result<Pass, String> {
         let sb = rect.map(|r| self.source_bbox(r)).transpose()?;
         let place = self.placing();
         let mut read_any = false;
@@ -248,15 +283,18 @@ impl Bron {
             visit(d, s.class, edition)
         };
         let mut pass = match &self.invoer {
-            Invoer::Ahn(ed) => pointcloud::stream_ahn(sb.ok_or(tr("geen gebied voor de AHN-puntenwolk", "no area for the AHN point cloud"))?, *ed, spacing, max_tiles, progress, &mut |edition, s| {
-                v(s, Some(edition))
-            }),
+            Invoer::Ahn(ed) => {
+                let (rect, sb) = rect.zip(sb).ok_or(tr("geen gebied voor de AHN-puntenwolk", "no area for the AHN point cloud"))?;
+                let ring = self.in_source(asked.unwrap_or(&corners(rect)))?;
+                pointcloud::stream_ahn(sb, &|square| covers_part_of(&ring, square), *ed, spacing, max_tiles, progress, &mut |edition, s| v(s, Some(edition)))
+            }
             Invoer::Bestand(p) => pointcloud::stream_file(p, sb, spacing / crs::plane_unit_in_metres(&self.crs), &self.crs, self.height_unit.metres, progress, &mut |s| v(s, None)),
         }?;
         if read_any {
             api::note_height_unit(&self.height_unit);
         }
         self.answers.borrow_mut().extend(std::mem::take(&mut pass.answers));
+        self.beyond.borrow_mut().extend(std::mem::take(&mut pass.beyond));
         Ok(pass)
     }
 
@@ -331,6 +369,17 @@ impl Bron {
     }
 }
 
+fn corners([x0, y0, x1, y1]: [f64; 4]) -> [XY; 4] {
+    [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+}
+
+fn covers_part_of(ring: &[XY], square: [f64; 4]) -> bool {
+    const HARDLY_M2: f64 = 1e-3;
+    let part: Vec<XY> = crate::gis::vector::clip_ring(ring, square).iter().map(|p| [p[0] - square[0], p[1] - square[1]]).collect();
+    let twice: f64 = part.iter().zip(part.iter().cycle().skip(1)).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum();
+    twice.abs() > HARDLY_M2
+}
+
 fn transformer(from: &str, to: &str) -> Result<Option<crs::Transformer>, String> {
     if from.eq_ignore_ascii_case(to) { Ok(None) } else { crs::Transformer::new(from, to).map(Some) }
 }
@@ -346,7 +395,7 @@ fn area_with(ctx: &Ctx, gebied: &Option<Vec<XY>>, outline: impl Fn(&EntityType) 
             2 => {
                 let (x0, x1) = (d[0][0].min(d[1][0]), d[0][0].max(d[1][0]));
                 let (y0, y1) = (d[0][1].min(d[1][1]), d[0][1].max(d[1][1]));
-                Ok(Some(vec![[x0, y0], [x1, y0], [x1, y1], [x0, y1]]))
+                Ok(Some(corners([x0, y0, x1, y1]).to_vec()))
             }
             n if n >= 3 => Ok(Some(d)),
             _ => Err(tr("GEBIED: twee hoeken x,y;x,y of een veelhoek x,y;x,y;x,y;…", "GEBIED: two corners x,y;x,y or a polygon x,y;x,y;x,y;…").into()),
@@ -462,6 +511,7 @@ pub struct Grond {
 fn ground_points(
     bron: &Bron,
     rect: Option<[f64; 4]>,
+    asked: Option<&[XY]>,
     boundary: Option<&Boundary>,
     klassen: &Klassen,
     cell: f64,
@@ -473,7 +523,7 @@ fn ground_points(
     let mut grid = CellGrid::new(cell * f, MAX_CELLS, klassen.filter(0));
     let mut classes = ClassCounts::default();
     let (mut read, mut class2) = (0u64, 0u64);
-    let pass = bron.stream(rect, cell / 2.0, max_tiles, progress, &mut |p, c, edition| {
+    let pass = bron.stream(rect, asked, cell / 2.0, max_tiles, progress, &mut |p, c, edition| {
         let inside = boundary.is_none_or(|b| b.includes(p));
         if !inside && !boundary.is_some_and(|b| b.near(p)) {
             return true;
@@ -525,13 +575,13 @@ pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::leve
     };
     let margin = v.gat.max(3.0 * cel) * f;
     let coordinates = |p| if v.gebied.is_some() { ctx.from_drawing(p) } else { p };
-    let boundary = polygon.map(|ring| Boundary::new(ring, margin, f, coordinates)).transpose()?;
+    let boundary = polygon.clone().map(|ring| Boundary::new(ring, margin, f, coordinates)).transpose()?;
     let read_rect = match (rect, &boundary) {
         (Some([x, y, u, v]), Some(_)) => Some([x - margin, y - margin, u + margin, v + margin]),
         _ => rect,
     };
     progress(trf!("{} lezen…", "Reading {}…", bron.label()));
-    let g = ground_points(&bron, read_rect, boundary.as_ref(), &v.klassen, cel, &v.smrf, 64, progress)?;
+    let g = ground_points(&bron, read_rect, polygon.as_deref(), boundary.as_ref(), &v.klassen, cel, &v.smrf, 64, progress)?;
     let counts = g.classes.report(&v.klassen);
     if !counts.is_empty() {
         api::note(api::POINT_CLASSES, counts.trim());
@@ -721,13 +771,13 @@ impl Strook {
         ((p[0] / self.bin).floor() as i64, (p[1] / self.bin).floor() as i64)
     }
 
-    fn load(&mut self, rect: Option<[f64; 4]>) -> Result<(), String> {
+    fn load(&mut self, rect: Option<[f64; 4]>, asked: Option<&[XY]>) -> Result<(), String> {
         let f = self.f;
         let may_filter = self.g.klassen.filter(0);
         let m = if may_filter { FILTER_MARGIN * f } else { 0.0 };
         let wide = rect.map(|r| [r[0] - m, r[1] - m, (r[2] + m).next_down(), (r[3] + m).next_down()]);
         let cell = (self.g.strook / 4.0).clamp(0.05, 0.5);
-        let g = ground_points(&self.bron, wide, None, &self.g.klassen, cell, &self.g.smrf, 4, &|_| {})?;
+        let g = ground_points(&self.bron, wide, asked, None, &self.g.klassen, cell, &self.g.smrf, 4, &|_| {})?;
         self.filtered |= g.filtered;
         for (c, n) in g.classes.0 {
             *self.classes.0.entry(c).or_default() += n;
@@ -748,22 +798,27 @@ impl Strook {
         let half = self.bin / 2.0;
         if self.bron.indexed() {
             let b = BLOCK * self.f;
+            let strip = corners([p[0] - half, p[1] - half, p[0] + half, p[1] + half]);
             let (i0, i1) = (((p[0] - half) / b).floor() as i64, ((p[0] + half) / b).floor() as i64);
             let (j0, j1) = (((p[1] - half) / b).floor() as i64, ((p[1] + half) / b).floor() as i64);
             for i in i0..=i1 {
                 for j in j0..=j1 {
                     if self.blocks.insert((i, j)) {
                         let r = [i as f64 * b, j as f64 * b, (i + 1) as f64 * b, (j + 1) as f64 * b];
-                        if let Err(e) = self.load(Some(r)) {
+                        if let Err(e) = self.load(Some(r), Some(&strip)) {
                             self.err = Some(e);
                             return None;
                         }
                     }
                 }
             }
+            if let Err(e) = self.bron.reach(&strip) {
+                self.err = Some(e);
+                return None;
+            }
         } else if !self.whole {
             self.whole = true;
-            if let Err(e) = self.load(None) {
+            if let Err(e) = self.load(None, None) {
                 self.err = Some(e);
                 return None;
             }

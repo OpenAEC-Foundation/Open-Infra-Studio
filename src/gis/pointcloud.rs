@@ -67,10 +67,10 @@ impl AskedEdition {
 
     pub fn named(name: Option<&str>) -> Result<AskedEdition, String> {
         match name.map(str::to_ascii_uppercase).as_deref() {
-            None => Ok(AskedEdition::NewestAvailable),
+            None | Some("NIEUWSTE" | "NEWEST") => Ok(AskedEdition::NewestAvailable),
             Some("AHN5" | "5") => Ok(AskedEdition::Only(Edition::Ahn5)),
             Some("AHN4" | "4") => Ok(AskedEdition::Only(Edition::Ahn4)),
-            Some(_) => Err(tr("EDITIE: AHN5 of AHN4. Zonder EDITIE neemt het programma de nieuwste die er is.", "EDITIE: AHN5 or AHN4. Without EDITIE the program takes the newest available.").into()),
+            Some(_) => Err(tr("EDITIE: AHN5, AHN4 of NIEUWSTE (de nieuwste die er is).", "EDITIE: AHN5, AHN4 or NEWEST (the newest available).").into()),
         }
     }
 
@@ -90,11 +90,12 @@ impl AskedEdition {
 
     fn other_choice(self) -> String {
         let others = Edition::ALL.into_iter().filter(|edition| self != AskedEdition::Only(*edition)).map(Edition::short).collect::<Vec<_>>().join("/");
-        tr_format!("Kies {others} (EDITIE={others}) of de nieuwste die er is (zonder EDITIE).", "Choose {others} (EDITIE={others}) or the newest available (without EDITIE).")
+        tr_format!("Kies {others} (EDITIE={others}) of de nieuwste die er is (EDITIE=NIEUWSTE).", "Choose {others} (EDITIE={others}) or the newest available (EDITIE=NEWEST).")
     }
 }
 
 type Tile = (i64, i64);
+const TILE_M: i64 = 1000;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 struct TileAnswer {
@@ -108,6 +109,22 @@ pub struct TileAnswers(BTreeMap<Tile, TileAnswer>);
 impl TileAnswers {
     pub fn extend(&mut self, others: TileAnswers) {
         self.0.extend(others.0);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn reach(&mut self, beyond: &mut TileAnswers, asked: AskedEdition, is_asked: &dyn Fn([f64; 4]) -> bool) -> Result<(), String> {
+        let reached: Vec<Tile> = beyond.0.keys().copied().filter(|(x, y)| is_asked([*x, *y, x + TILE_M, y + TILE_M].map(|side| side as f64))).collect();
+        self.0.extend(reached.iter().filter_map(|tile| beyond.0.remove_entry(tile)));
+        let AskedEdition::Only(edition) = asked else { return Ok(()) };
+        let withheld = self.withheld(edition, |answer| answer.given.is_none());
+        if withheld.tiles.is_empty() {
+            return Ok(());
+        }
+        let (why, other) = (withheld.why(), asked.other_choice());
+        Err(tr_format!("Gestopt, er is niets getekend: {why} {other}", "Stopped, nothing was drawn: {why} {other}"))
     }
 
     pub fn given(&self) -> usize {
@@ -376,14 +393,17 @@ pub struct Sample {
 pub struct Pass {
     pub read: u64,
     pub answers: TileAnswers,
+    pub beyond: TileAnswers,
     pub bytes: u64,
     pub stopped: bool,
 }
 
-pub fn stream_ahn(bbox: [f64; 4], edition: AskedEdition, spacing: f64, max_tiles: usize, progress: &dyn Fn(String), visit: &mut dyn FnMut(Edition, &Sample) -> bool) -> Result<Pass, String> {
+#[allow(clippy::too_many_arguments)]
+pub fn stream_ahn(bbox: [f64; 4], is_asked: &dyn Fn([f64; 4]) -> bool, edition: AskedEdition, spacing: f64, max_tiles: usize, progress: &dyn Fn(String), visit: &mut dyn FnMut(Edition, &Sample) -> bool) -> Result<Pass, String> {
     let fetched = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let (tiles, answers) = open_ahn(bbox, edition, max_tiles, &fetched, progress)?;
-    stream_open(tiles, answers, bbox, spacing, &fetched, progress, visit)
+    let (tiles, answers, beyond) = open_ahn(bbox, is_asked, edition, max_tiles, &fetched, progress)?;
+    let pass = stream_open(tiles, answers, bbox, spacing, &fetched, progress, visit)?;
+    Ok(Pass { beyond, ..pass })
 }
 
 struct OpenTile {
@@ -392,25 +412,18 @@ struct OpenTile {
     edition: Edition,
 }
 
-fn open_ahn(bbox: [f64; 4], asked: AskedEdition, max_tiles: usize, fetched: &Arc<std::sync::atomic::AtomicU64>, progress: &dyn Fn(String)) -> Result<(Vec<OpenTile>, TileAnswers), String> {
+fn open_ahn(bbox: [f64; 4], is_asked: &dyn Fn([f64; 4]) -> bool, asked: AskedEdition, max_tiles: usize, fetched: &Arc<std::sync::atomic::AtomicU64>, progress: &dyn Fn(String)) -> Result<(Vec<OpenTile>, TileAnswers, TileAnswers), String> {
     let tiles = ahn_tiles(bbox, max_tiles)?;
     let mut open = Vec::new();
-    let mut answers = TileAnswers::default();
+    let (mut answers, mut beyond) = (TileAnswers::default(), TileAnswers::default());
     for (k, tile) in tiles.iter().enumerate() {
         progress(crate::lang::tr_format!("AHN index tegel {}/{}…", "AHN index tile {}/{}…", k + 1, tiles.len()));
         let (found, answer) = open_tile(asked, *tile, fetched)?;
-        answers.0.insert(*tile, answer);
-        match (found, asked) {
-            (Some(found), _) => open.push(found),
-            (None, AskedEdition::Only(edition)) => {
-                let why = answers.withheld(edition, |answer| answer.given.is_none()).why();
-                let other = asked.other_choice();
-                return Err(tr_format!("Gestopt, er is niets getekend: {why} {other}", "Stopped, nothing was drawn: {why} {other}"));
-            }
-            (None, AskedEdition::NewestAvailable) => {}
-        }
+        beyond.0.insert(*tile, answer);
+        open.extend(found);
+        answers.reach(&mut beyond, asked, is_asked)?;
     }
-    Ok((open, answers))
+    Ok((open, answers, beyond))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -555,7 +568,7 @@ impl AhnIndex {
 
 pub fn tile_levels(bbox: [f64; 4], edition: AskedEdition, progress: &dyn Fn(String)) -> Result<AhnIndex, String> {
     let fetched = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let (tiles, answers) = open_ahn(bbox, edition, AHN_MAX_TILES, &fetched, progress)?;
+    let (tiles, answers, _) = open_ahn(bbox, &|_| true, edition, AHN_MAX_TILES, &fetched, progress)?;
     AhnIndex::of(&tiles, answers, bbox)
 }
 
@@ -621,7 +634,7 @@ pub fn fetch(bbox: [f64; 4], opt: &Options, progress: &dyn Fn(String)) -> Result
         return Err(crate::lang::tr("Kies ten minste één puntenwolkklasse.", "Select at least one point cloud class.").into());
     }
     let fetched = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let (tiles, answers) = open_ahn(bbox, opt.edition, AHN_MAX_TILES, &fetched, progress)?;
+    let (tiles, answers, _) = open_ahn(bbox, &|_| true, opt.edition, AHN_MAX_TILES, &fetched, progress)?;
     let index = AhnIndex::of(&tiles, answers, bbox)?;
     let p = plan(&index.tiles, opt.spacing.max(0.05), POINT_LIMIT, opt.all_points);
     let read = Editions(tiles.iter().map(|tile| tile.edition).collect());
@@ -1503,7 +1516,7 @@ mod tests {
         let b = [104880.0, 425300.0, 104920.0, 425340.0];
         let tiles = tile_levels(b, AskedEdition::Only(Edition::Ahn5), &|m| println!("{m}")).unwrap();
         let estimate = count_at(&tiles.tiles, 1.0);
-        let pass = stream_ahn(b, AskedEdition::Only(Edition::Ahn5), 1.0, 16, &|_| {}, &mut |_, _| true).unwrap();
+        let pass = stream_ahn(b, &|_| true, AskedEdition::Only(Edition::Ahn5), 1.0, 16, &|_| {}, &mut |_, _| true).unwrap();
         println!("index {estimate}, streamed {}", pass.read);
         assert!(pass.read > 100 && pass.read <= estimate);
     }

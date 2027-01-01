@@ -183,7 +183,7 @@ pub fn create(opt: &CivielOptions, v: &MeshVraag, progress: &dyn Fn(String)) -> 
     let mut stride = 1u64;
     let mut seen = 0u64;
     progress(trf!("{} lezen…", "Reading {}…", bron.label()));
-    let pass = bron.stream(Some(rect), 0.0, 9, progress, &mut |p, c, edition| {
+    let pass = bron.stream(Some(rect), Some(&polygon), 0.0, 9, progress, &mut |p, c, edition| {
         if matches!(c, Some(7) | Some(18)) {
             return true;
         }

@@ -74,6 +74,12 @@ const SETTINGS: &[&str] = &[
 ];
 
 impl Args {
+    pub fn line_with(&self, command: &str, key: &str, value: &str, without: &[&str]) -> String {
+        let mut kept: BTreeMap<String, String> = self.kv.iter().filter(|(k, _)| !without.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+        kept.insert(key.into(), value.into());
+        format!("{command} {}", spelled(&kept))
+    }
+
     pub fn keys(&self) -> impl Iterator<Item = &str> { self.kv.keys().map(String::as_str) }
     pub fn parse(s: &str) -> Args {
         let (s, chosen) = s.split_once(CHOSEN_FILE).map_or((s, None), |(before, file)| (before, Some(file.trim_start())));
