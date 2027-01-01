@@ -328,7 +328,7 @@ fn nlcs_layer_of(e: &EntityType, looks: &Looks) -> Option<String> {
     }
     let (group, object) = crate::gis::osm::theme_of(&e.common().layer, &crate::object_data::data(e))?.nlcs?;
     let object = nlcs::object_by_name(group, object)?;
-    Some(nlcs::layer(object, nlcs::Status::B, &crate::basisdata::NlcsOptions::default().discipline, nlcs::element_for(object, element)).name)
+    Some(nlcs::layer(object, nlcs::Status::B, looks.discipline, nlcs::element_for(object, element)).name)
 }
 
 pub(crate) const TEXT_CLASSES: &[f64] = &[1.8, 2.5, 3.0, 3.5, 5.0, 7.0];
@@ -352,7 +352,8 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
     let mut layers: Vec<_> = doc.layers.iter().collect();
     layers.sort_by(|a, b| a.name.cmp(&b.name));
     let on_paper = |(height, style): (f64, &str)| height * 1000.0 / (scale_of_style(style).unwrap_or(opt.scale) * opt.unit_factor);
-    let looks = Looks::new(crate::localisation::Region::Netherlands, opt.scale, opt.unit_factor);
+    let discipline = crate::discipline::Disciplines::of(doc.model_space_entities()).of_source(crate::discipline::DESIGN);
+    let looks = Looks { discipline, ..Looks::new(crate::localisation::Region::Netherlands, opt.scale, opt.unit_factor) };
 
     for layer in layers {
         let name = layer.name.clone();
@@ -718,7 +719,7 @@ mod tests {
         assert!(r.findings.is_empty(), "{:?}", r.findings);
         assert_eq!((r.entities, r.conform_entities, r.left_out), (1, 1, 5));
         let rows: Vec<(&str, usize, Option<&str>)> = r.reference_rows().into_iter().map(|(layer, n, to, _)| (layer, n, to)).collect();
-        assert_eq!(rows, [("GIS-WEGEN", 1, Some("B-XX-OG-BEBOUWING-G")), ("GIS-WEGEN", 2, None), ("OSM-GEBOUWEN", 1, Some("B-XX-OG-BEBOUWING-G")), ("OSM-LANDGEBRUIK", 1, None)]);
+        assert_eq!(rows, [("GIS-WEGEN", 1, Some("B-WE-OG-BEBOUWING-G")), ("GIS-WEGEN", 2, None), ("OSM-GEBOUWEN", 1, Some("B-WE-OG-BEBOUWING-G")), ("OSM-LANDGEBRUIK", 1, None)]);
         assert!(markdown(&r, "test.dwg", &Options::default()).contains(&r.coverage().unwrap()));
     }
 

@@ -413,20 +413,8 @@ pub enum Grade {
     AboveGround(f64),
 }
 
-pub fn profile_of(doc: &CadDocument, axis: Handle, axis_name: &str) -> Option<Vec<Pvi>> {
-    let e = doc
-        .model_space_entities()
-        .filter(|e| super::data_value(e, "ontwerpprofiel").is_some() && as_profiel::made_for(e, axis, axis_name))
-        .last()?;
-    let pts: Vec<(f64, f64)> = super::data_value(e, "pvi")?
-        .split(';')
-        .filter_map(|t| {
-            let (a, b) = t.split_once(':')?;
-            Some((a.parse().ok()?, b.parse().ok()?))
-        })
-        .collect();
-    let l: f64 = super::data_value(e, "boog_m").and_then(|v| v.parse().ok()).unwrap_or(0.0);
-    (pts.len() >= 2).then(|| as_profiel::fit_curves(&pts, l))
+pub fn profile_of(doc: &CadDocument, axis: Handle, axis_name: &str) -> Result<Option<Vec<Pvi>>, String> {
+    as_profiel::design_line(doc, axis, axis_name).map(as_profiel::design_of).transpose()
 }
 
 pub fn index_key(corridor: &str, axis: Handle) -> String {
@@ -689,7 +677,7 @@ pub fn as_drawn(opt: &super::CivielOptions, given: &Args) -> Result<AsDrawn, Str
         }
     }
     let new_grade = GRADE_ARGS.iter().any(|k| given.str(k).is_some());
-    let profile = profile_of(&doc, axis, &al.name).is_some();
+    let profile = as_profiel::design_line(&doc, axis, &al.name).is_some();
     let mut freed = BTreeMap::new();
     for with in &mut kept {
         with.retain(|k, v| {
@@ -1517,7 +1505,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     let lines: Vec<(String, TargetLine)> = req.targets.iter().map(|(n, h)| Ok((n.clone(), target_line(&doc, *h, f)?))).collect::<Result<_, String>>()?;
     let grade = match req.grade {
         Some(g) => g,
-        None => Grade::Profile(profile_of(&doc, axis_h, &al.name).ok_or_else(|| {
+        None => Grade::Profile(profile_of(&doc, axis_h, &al.name)?.ok_or_else(|| {
             trf!(
                 "{} heeft geen ontwerpprofiel: maak er een (CIV_DESIGN_PROFILE) of geef NIVEAU=… of BOVEN=…",
                 "{} has no design profile: make one (CIV_DESIGN_PROFILE) or give NIVEAU=… or BOVEN=…",

@@ -969,7 +969,7 @@ impl Net {
 
     fn lies_on(&self, ground: &mut dyn FnMut(Metric) -> Option<f64>) -> bool {
         let mut now = self.clone();
-        now.sample_ground(ground, super::settings().step.max(0.5));
+        now.sample_ground(ground, super::as_chosen().step.max(0.5));
         let same_levels = self.putten.iter().zip(&now.putten).all(|(then, now)| then.maaiveld_vast || same(then.direct_ground(), now.direct_ground(), SAME_GROUND_M));
         same_levels && now.leidingen.iter().filter_map(|l| l.drawn.as_ref()).all(|d| d.cover.is_none() || d.on_same_ground)
     }
@@ -1856,7 +1856,7 @@ impl Grond {
     }
 
     fn other_names(&mut self, g: &Gelezen) -> Option<(String, String)> {
-        let step = super::settings().step.max(0.5);
+        let step = super::as_chosen().step.max(0.5);
         let manholes: Vec<_> = g.laid.putten.iter().map(|p| (p.ground_names.clone(), self.names_at_manhole(p))).collect();
         let pipes: Vec<_> = (0..g.laid.leidingen.len()).map(|i| (g.laid.leidingen[i].ground_names.clone(), self.names_along_pipe(&g.laid, i, ground_parts(g.laid.lengte(i), step)))).collect();
         let (from, to): (Vec<_>, Vec<_>) = manholes.into_iter().chain(pipes).filter(|(then, now)| !then.is_empty() && !now.is_subset(then)).unzip();
@@ -1865,7 +1865,7 @@ impl Grond {
     }
 
     fn fetches_for(&mut self, net: &Net) -> bool {
-        let step = super::settings().step.max(0.5);
+        let step = super::as_chosen().step.max(0.5);
         let mut places: Vec<Metric> = net.putten.iter().filter(|p| !p.maaiveld_vast).map(|p| p.xy).collect();
         for (i, l) in net.leidingen.iter().enumerate() {
             let parts = ground_parts(net.lengte(i), step);
@@ -1970,6 +1970,7 @@ pub(super) fn yes(e: &EntityType, key: &str) -> bool {
 fn centre(e: &EntityType) -> Option<XY> {
     match e {
         EntityType::Circle(c) => Some([c.center.x, c.center.y]),
+        EntityType::Insert(i) => Some([i.insert_point.x, i.insert_point.y]),
         EntityType::LwPolyline(p) if !p.vertices.is_empty() => {
             let n = p.vertices.len() as f64;
             Some([p.vertices.iter().map(|v| v.location.x).sum::<f64>() / n, p.vertices.iter().map(|v| v.location.y).sum::<f64>() / n])
@@ -2200,7 +2201,7 @@ pub(super) fn outdated(ctx: &Ctx, terrains: &Terrains, designs: &[(String, Vec<s
         }
         if why.is_empty() {
             let mut now = g.net.clone();
-            now.sample_ground(&mut |p| ground.sample(ctx.to_drawing(ctx.coordinates(p))).map(|(_, z)| z / ctx.f), super::settings().step.max(0.5));
+            now.sample_ground(&mut |p| ground.sample(ctx.to_drawing(ctx.coordinates(p))).map(|(_, z)| z / ctx.f), super::as_chosen().step.max(0.5));
             if (0..now.leidingen.len()).any(|i| !now.leidingen[i].grond_onvolledig && now.leidingen[i].drawn.as_ref().is_some_and(|d| d.cover.is_some() && !d.on_same_ground)) {
                 why.push(tr("maaiveld boven een leiding gewijzigd", "ground above a pipe changed").into());
             }
@@ -2208,7 +2209,7 @@ pub(super) fn outdated(ctx: &Ctx, terrains: &Terrains, designs: &[(String, Vec<s
         }
         if why.is_empty() {
             match Grond::new(ctx, terrains, &g) {
-                Ok(mut ground) => why.extend(ground.next_update(&g, super::settings().step.max(0.5))),
+                Ok(mut ground) => why.extend(ground.next_update(&g, super::as_chosen().step.max(0.5))),
                 Err(e) => why.push(e),
             }
         }
@@ -5661,7 +5662,7 @@ pub fn import(opt: &super::CivielOptions, path: &std::path::Path) -> Result<Stri
     for (c, f) in &data {
         api::note(c, f.len());
     }
-    let msg = crate::riolering::place(&site, &data, &opt.nlcs)?;
+    let msg = crate::riolering::place(&site, &data, |drawn| opt.nlcs.clone().as_in(&crate::discipline::Disciplines::of(drawn.iter().copied()), crate::discipline::GWSW))?;
     Ok(format!("{} ({})", msg, path.file_name().and_then(|n| n.to_str()).unwrap_or("")))
 }
 
@@ -5879,6 +5880,11 @@ pub(super) fn gwsw_entity(e: &EntityType) -> bool {
     data_value(e, "riool").is_none() && data_value(e, "naam").is_some() && e.common().layer.contains("-RI-")
 }
 
+fn is_manhole(e: &EntityType) -> bool {
+    let kind = data_value(e, "type").unwrap_or_default().to_ascii_lowercase();
+    ["RIOOLPUT", "DRAINAGE_PUT"].iter().any(|object| e.common().layer.contains(object)) || kind.contains("put") && !kind.contains("aansluit")
+}
+
 pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: Option<f64>, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let _turn = Turn::wait(tr("GWSW overnemen", "Take over GWSW"));
@@ -5926,7 +5932,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
         let (kind, stelseltype) = (data_value(e, "type").unwrap_or_default(), data_value(e, "stelseltype").unwrap_or_default());
         Some(Stelsel::from_gwsw(&kind, &stelseltype)).filter(|s| s.is_given())
     };
-    let put_ents: Vec<&EntityType> = doc.model_space_entities().filter(|e| gwsw_entity(e) && matches!(e, EntityType::Circle(_)) && ["RIOOLPUT", "DRAINAGE_PUT"].iter().any(|object| e.common().layer.contains(object))).collect();
+    let put_ents: Vec<&EntityType> = doc.model_space_entities().filter(|e| gwsw_entity(e) && matches!(e, EntityType::Circle(_) | EntityType::Insert(_)) && is_manhole(e)).collect();
     struct Raw {
         naam: String,
         xy: Metric,
@@ -6080,9 +6086,16 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
             self.near(manhole.xy).map(|i| &self.all[i]).find(|m| m.is_same_as(manhole)).map(|m| m.end)
         }
 
+        fn told_by_another_dataset(&self, pipe: &PipeEnd<'_>) -> Option<End> {
+            let name = pipe.name?;
+            let in_its_place = |m: &&Manhole<'_>| m.name == Some(name) && m.xy.distance(pipe.xy) < 1.0 && m.origin.fits_system(&pipe.origin);
+            let mut there = self.near(pipe.xy).map(|i| &self.all[i]).filter(in_its_place);
+            there.next().filter(|_| there.next().is_none()).map(|m| m.end)
+        }
+
         fn at(&self, pipe: &PipeEnd<'_>) -> Result<Option<End>, String> {
             if let Some(id) = pipe.id {
-                return Ok(self.by_id.get(&id).copied());
+                return Ok(self.by_id.get(&id).copied().or_else(|| self.told_by_another_dataset(pipe)));
             }
             let around = self.near(pipe.xy).filter(|&i| pipe.name.is_none() || self.all[i].name.is_none());
             let named = pipe.name.and_then(|name| self.by_name.get(name)).into_iter().flatten().copied();
@@ -6874,6 +6887,59 @@ mod tests {
             let said = bijwerken(&opt, None, Wijziging { leiding: Some("B-C".into()), dekking: Some(2.0), ..Default::default() }, None, &|_| {}).unwrap();
             assert_eq!(drawn().0, as_given, "{said}");
         });
+    }
+
+    #[test]
+    fn a_pipe_joins_the_manhole_that_stays_when_it_names_the_copy_of_another_dataset() {
+        use crate::bridge::replacement_test_host::Drawing;
+        use crate::gis::vector::Feature;
+        use std::sync::Arc;
+
+        let feature = |dataset: &str, id: &str, kind: &str, given: &[(&str, serde_json::Value)]| {
+            let mut f = Feature::default();
+            for (k, v) in [("type", format!("http://data.gwsw.nl/1.5/totaal/{kind}")), ("dataset", format!("https://data.example.nl/{dataset}")), ("uri", format!("{dataset}-{id}")), ("naam", id.into())] {
+                f.props.insert(k.into(), v.into());
+            }
+            f.props.extend(given.iter().map(|(k, v)| (k.to_string(), v.clone())));
+            f
+        };
+        let manhole = |dataset: &str, name: &str, x: f64| Feature {
+            points: vec![[x, 425_000.0]],
+            ..feature(dataset, name, "Inspectieput", &[("maaiveldhoogte", 2.5.into()), ("breedte_put", 1000.into()), ("lengte_put", 1000.into())])
+        };
+        let pipe = |dataset: &str, [from, to]: [&str; 2], x: [f64; 2], levels: [f64; 2]| Feature {
+            lines: vec![(x.map(|x| [x, 425_000.0]).to_vec(), false)],
+            ..feature(dataset, &format!("{from}-{to}"), "GemengdRiool", &[
+                ("beginpunt", from.into()), ("eindpunt", to.into()), ("uri_b", format!("{dataset}-{from}").into()), ("uri_e", format!("{dataset}-{to}").into()),
+                ("bob_beginpunt_leiding", levels[0].into()), ("bob_eindpunt_leiding", levels[1].into()),
+            ])
+        };
+        let here = [
+            ("beheerput".to_string(), vec![manhole("Here", "A", 105_000.0), manhole("Here", "B", 105_020.0)]),
+            ("beheerleiding".to_string(), vec![pipe("Here", ["A", "B"], [105_000.0, 105_020.0], [1.0, 0.9])]),
+        ];
+        let there = [
+            ("beheerput".to_string(), vec![manhole("There", "B", 105_020.005), manhole("There", "C", 105_040.0)]),
+            ("beheerleiding".to_string(), vec![pipe("There", ["B", "C"], [105_020.005, 105_040.0], [0.9, 0.8])]),
+        ];
+        let both: Vec<(String, Vec<Feature>)> = here.iter().zip(&there).map(|((collection, a), (_, b))| (collection.clone(), a.iter().chain(b).cloned().collect())).collect();
+        for (tab_id, deliveries) in [(13_660, vec![both.clone()]), (13_661, vec![here.to_vec(), both.clone()]), (13_662, vec![here.to_vec(), there.to_vec(), both])] {
+            let drawing = Arc::new(Drawing::new(CadDocument::new(), false));
+            let target = bridge::Target { sender: drawing.clone(), tab_id, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+            bridge::with_command_context(target, None, None, || {
+                let site = crate::gis::site::Site { origin_e: 105_020.0, origin_n: 425_000.0, width: 100.0, height: 100.0, ..Default::default() };
+                for delivery in &deliveries {
+                    crate::riolering::place(&site, delivery, |_| Default::default()).unwrap();
+                }
+                let opt = super::super::CivielOptions::default();
+                let said = van_gwsw(&opt, None, None, &|_| {}).unwrap();
+                let nets = lees(&drawing.doc.lock().unwrap(), &Ctx::new(&opt).unwrap());
+                assert_eq!(nets.len(), 1, "{said}");
+                let mut manholes: Vec<(&str, Option<f64>, Option<[f64; 2]>)> = nets[0].net.putten.iter().map(|p| (p.naam.as_str(), p.maaiveld, p.maat)).collect();
+                manholes.sort_by_key(|(name, ..)| *name);
+                assert_eq!(manholes, ["A", "B", "C"].map(|name| (name, Some(2.5), Some([1000.0, 0.0]))), "{said}");
+            });
+        }
     }
 
     #[test]
