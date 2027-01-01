@@ -5,11 +5,33 @@ pub fn is_tile_cache(url: &str) -> bool {
     (url.contains("/MapServer") || url.contains("/ImageServer")) && !url.contains("{z}")
 }
 
-pub fn wkid_crs(wkid: u64) -> String {
+fn standard(wkid: u64) -> u64 {
     match wkid {
-        102100 | 102113 | 900913 => "EPSG:3857".to_string(),
-        w => format!("EPSG:{w}"),
+        102100 | 102113 | 900913 => 3857,
+        w => w,
     }
+}
+
+pub fn wkid_crs(wkid: u64) -> String {
+    format!("EPSG:{}", standard(wkid))
+}
+
+pub(crate) fn number_of(sr: &serde_json::Value) -> Option<u32> {
+    ["latestWkid", "wkid"].into_iter().find_map(|k| {
+        let n = sr[k].as_u64().filter(|n| *n != 0)?;
+        u32::try_from(standard(n)).ok()
+    })
+}
+
+pub(crate) fn system_of(sr: &serde_json::Value) -> Option<String> {
+    number_of(sr).map(|n| wkid_crs(n.into())).or_else(|| {
+        ["wkt2", "wkt"].into_iter().find_map(|k| super::files::crs_from_wkt(sr[k].as_str()?))
+    })
+}
+
+pub(crate) fn service_system(json: &serde_json::Value) -> Option<(String, Option<u32>)> {
+    [&json["spatialReference"], &json["extent"]["spatialReference"], &json["fullExtent"]["spatialReference"], &json["tileInfo"]["spatialReference"]]
+        .into_iter().find_map(|sr| Some((system_of(sr)?, number_of(sr))))
 }
 
 pub fn grid(caller: &Caller, url: &str) -> Result<TileGrid, Error> {
@@ -23,7 +45,8 @@ pub fn grid(caller: &Caller, url: &str) -> Result<TileGrid, Error> {
 
 pub fn grid_of(base: &str, service: &serde_json::Value) -> Result<TileGrid, String> {
     let t = &service["tileInfo"];
-    let wkid = t["spatialReference"]["latestWkid"].as_u64().or_else(|| t["spatialReference"]["wkid"].as_u64()).ok_or(crate::lang::tr("ArcGIS: geen tegelcache (tileInfo ontbreekt)", "ArcGIS: no tile cache (tileInfo is missing)"))?;
+    let crs = system_of(&t["spatialReference"]).or_else(|| service_system(service).map(|(code, _)| code))
+        .ok_or(crate::lang::tr("ArcGIS: geen stelsel voor de tegels", "ArcGIS: no tile coordinate system"))?;
     let origin = [t["origin"]["x"].as_f64().unwrap_or(0.0), t["origin"]["y"].as_f64().unwrap_or(0.0)];
     let tile = [t["cols"].as_u64().unwrap_or(256) as u32, t["rows"].as_u64().unwrap_or(256) as u32];
     let mut levels: Vec<Level> = t["lods"].as_array().into_iter().flatten()
@@ -38,7 +61,7 @@ pub fn grid_of(base: &str, service: &serde_json::Value) -> Result<TileGrid, Stri
         levels.retain(available);
     }
     let base = base.to_owned();
-    Ok(TileGrid { crs: wkid_crs(wkid), levels, blank_is_missing: true, url: Box::new(move |level, row, col| format!("{base}/tile/{}/{row}/{col}", level.id)) })
+    Ok(TileGrid { crs, levels, blank_is_missing: true, url: Box::new(move |level, row, col| format!("{base}/tile/{}/{row}/{col}", level.id)) })
 }
 
 pub fn finest_level(caller: &Caller, url: &str) -> Result<(String, f64), Error> {

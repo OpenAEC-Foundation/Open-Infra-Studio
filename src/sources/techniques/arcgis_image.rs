@@ -2,7 +2,7 @@ use serde_json::Value as Json;
 
 use super::{arcgis_map, geotiff};
 use crate::sources::image::{Asked, Pictured, Pictures};
-use crate::gis::http;
+use crate::gis::{arcgis, http};
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, Fault, Offered, OwnerSays, Server, Session, Technique};
 use crate::sources::heights::{self, Coarser, Coverage, Grids, Raw};
@@ -18,14 +18,6 @@ fn service_of(address: &str) -> Option<String> {
     Some(plain[..end].to_owned())
 }
 
-fn wkid(sr: &Json) -> Option<u32> {
-    let w = sr["latestWkid"].as_u64().or_else(|| sr["wkid"].as_u64())?;
-    match w {
-        102100 | 102113 => Some(3857),
-        other => u32::try_from(other).ok(),
-    }
-}
-
 fn answer(server: &Server, url: &str) -> Result<Json, Fault> {
     let json = server.json(url)?;
     match json.get("error") {
@@ -37,7 +29,8 @@ fn answer(server: &Server, url: &str) -> Result<Json, Fault> {
 
 struct Image {
     url: String,
-    wkid: u32,
+    crs: String,
+    wkid: Option<u32>,
     cell: Option<f64>,
     most: usize,
     extent: Option<[f64; 4]>,
@@ -48,7 +41,7 @@ struct Image {
 
 impl Coverage for Image {
     fn crs(&self) -> String {
-        format!("EPSG:{}", self.wkid)
+        self.crs.clone()
     }
 
     fn cell(&self) -> Option<f64> {
@@ -84,8 +77,6 @@ impl Coverage for Image {
         let (w, h) = (((b[2] - b[0]) / cell).round().max(1.0) as usize, ((b[3] - b[1]) / cell).round().max(1.0) as usize);
         let mut params = vec![
             ("bbox", format!("{},{},{},{}", b[0], b[1], b[2], b[3])),
-            ("bboxSR", self.wkid.to_string()),
-            ("imageSR", self.wkid.to_string()),
             ("size", format!("{w},{h}")),
             ("format", "tiff".into()),
             ("pixelType", "F32".into()),
@@ -94,6 +85,9 @@ impl Coverage for Image {
             ("noDataInterpretation", "esriNoDataMatchAny".into()),
             ("f", "image".into()),
         ];
+        if let Some(wkid) = self.wkid {
+            params.extend([("bboxSR", wkid.to_string()), ("imageSR", wkid.to_string())]);
+        }
         if self.band > 1 {
             params.push(("bandIds", (self.band - 1).to_string()));
         }
@@ -111,12 +105,13 @@ impl Coverage for Image {
 fn describe(server: &Server) -> Result<(Image, Json), Fault> {
     let url = service_of(&server.form.url).ok_or_else(|| Fault::Failed(format!("url · {}", tr("een adres dat eindigt op /ImageServer", "an address ending in /ImageServer"))))?;
     let json = super::arcgis::described(server, &url, answer)?;
-    let wkid = wkid(&json["spatialReference"]).or_else(|| wkid(&json["extent"]["spatialReference"])).ok_or_else(|| Fault::Failed(tr("de dienst noemt geen stelsel", "the service names no CRS").into()))?;
+    let (crs, wkid) = arcgis::service_system(&json).ok_or_else(|| Fault::Failed(tr("de dienst noemt geen stelsel", "the service names no CRS").into()))?;
     let e = &json["extent"];
     let extent = (|| Some([e["xmin"].as_f64()?, e["ymin"].as_f64()?, e["xmax"].as_f64()?, e["ymax"].as_f64()?]))();
     let side = |k: &str| json[k].as_u64().unwrap_or(4000) as usize;
     let image = Image {
         url,
+        crs,
         wkid,
         cell: json["pixelSizeX"].as_f64().filter(|c| *c > 0.0),
         most: side("maxImageWidth").min(side("maxImageHeight")).pow(2),
