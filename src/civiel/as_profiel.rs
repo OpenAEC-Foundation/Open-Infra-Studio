@@ -1835,8 +1835,10 @@ pub fn length_profile(opt: &super::CivielOptions, handle: Option<Handle>, at: Op
     let title = prepared.title.clone();
     crate::bridge::with_import_undo(&title, || {
         let mut said = prepared.write(&terrains)?;
-        if bring_design_into_section(opt, &al, axis_h)? {
-            said.push_str(tr(" Het ontwerpprofiel is erin getekend.", " The design profile was drawn in it."));
+        match bring_design_into_section(opt, &al, axis_h)? {
+            Brought::Nothing => {}
+            Brought::Drawn => said.push_str(tr(" Het ontwerpprofiel is erin getekend.", " The design profile was drawn in it.")),
+            Brought::Unreadable(why) => said.push_str(&tr_format!(" Zonder ontwerpprofiel: {why}.", " Without the design profile: {why}.")),
         }
         Ok(said)
     })
@@ -1997,7 +1999,7 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: &super
         Some(place) if placed == wanted => levels_of_the_frame(axis_h, place, v, f)?,
         _ => None,
     };
-    let designed = super::corridor::profile_of(&drawing.doc, axis_h, &al.name).unwrap_or_default();
+    let designed = super::corridor::profile_of(&drawing.doc, axis_h, &al.name).ok().flatten().unwrap_or_default();
     let (low, high) = designed.iter().fold((low, high), |(a, b), pvi| (a.min(pvi.z), b.max(pvi.z)));
     let hstep = nice_step(((high - low) / 6.0).max(0.1));
     let base = (low / hstep).floor() * hstep - hstep;
@@ -2477,6 +2479,11 @@ pub fn fit_curves(points: &[(f64, f64)], wanted: f64) -> Vec<Pvi> {
 
 const CURVES_MEET: f64 = 0.01;
 const AS_SUPPLIED: &str = "oi.landxml.v1.profile";
+const ONE_CURVE_LENGTH: &str = "boog_m";
+const POINTS_OF_ONE_LENGTH: &str = "pvi";
+const POINT_COUNT: &str = "oi.profile.v1.count";
+const POINTS: &str = "oi.profile.v1.points";
+const LONGEST_FIELD: usize = 255;
 
 pub(super) fn curves_overlap(pvis: &[Pvi]) -> Option<(&Pvi, &Pvi)> {
     pvis.windows(2).map(|w| (&w[0], &w[1])).find(|(a, b)| (a.l + b.l) / 2.0 > b.s - a.s + CURVES_MEET)
@@ -2503,42 +2510,113 @@ pub(super) fn points_written(pvis: &[Pvi]) -> String {
     pvis.iter().map(|p| format!("{}:{}", written_out(p.s), written_out(p.z))).collect::<Vec<_>>().join(";")
 }
 
-fn records_of(pvis: &[Pvi]) -> Vec<(&'static str, String)> {
-    let supplied = pvis.iter().map(|p| [p.s, p.z, p.l].map(written_out).join(":")).collect::<Vec<_>>().join(";");
-    let for_every_version = single_length(pvis).map(|l| [("pvi", points_written(pvis)), ("boog_m", written_out(l))]);
-    for_every_version.into_iter().flatten().chain([(AS_SUPPLIED, supplied)]).collect()
+fn supplied_records(pvis: &[Pvi]) -> Vec<(&'static str, String)> {
+    let mut records = design_records(pvis, single_length(pvis).map(|l| (points_written(pvis), written_out(l))));
+    let print = design_print(records.iter().map(|(key, value)| (*key, value.as_str())));
+    records.push((AS_SUPPLIED, print));
+    records
 }
 
-fn supplied_points(e: &EntityType) -> Option<Vec<Pvi>> {
+fn design_records(pvis: &[Pvi], with_one_length: Option<(String, String)>) -> Vec<(&'static str, String)> {
+    match with_one_length.filter(|(points, _)| field_length(POINTS_OF_ONE_LENGTH, points) < LONGEST_FIELD) {
+        Some((points, length)) => vec![(POINTS_OF_ONE_LENGTH, points), (ONE_CURVE_LENGTH, length)],
+        None => over_several_fields(pvis),
+    }
+}
+
+fn over_several_fields(pvis: &[Pvi]) -> Vec<(&'static str, String)> {
+    let short = |v: f64| written_out(v).trim_end_matches('0').trim_end_matches('.').to_owned();
+    let mut fields: Vec<String> = Vec::new();
+    for point in pvis.iter().map(|p| [p.s, p.z, p.l].map(short).join(":")) {
+        match fields.last_mut().filter(|field| field_length(POINTS, field) + 1 + point.len() < LONGEST_FIELD) {
+            Some(field) => field.extend([";", point.as_str()]),
+            None => fields.push(point),
+        }
+    }
+    std::iter::once((POINT_COUNT, pvis.len().to_string())).chain(fields.into_iter().map(|field| (POINTS, field))).collect()
+}
+
+fn field_length(key: &str, value: &str) -> usize {
+    key.len() + 1 + value.len()
+}
+
+fn design_print<'a>(fields: impl Iterator<Item = (&'a str, &'a str)>) -> String {
+    let of_the_design = fields.filter(|(key, _)| [POINTS_OF_ONE_LENGTH, ONE_CURVE_LENGTH, POINT_COUNT, POINTS].contains(key));
+    format!("{:016x}", crate::identity::hash(&of_the_design.map(|(key, value)| format!("{key}={value}")).collect::<Vec<_>>().join("\n")))
+}
+
+fn as_supplied(e: &EntityType) -> bool {
+    crate::object_data::value(e, AS_SUPPLIED).is_some_and(|print| print == design_print(crate::object_data::fields(e)))
+}
+
+fn points_of_several_fields(e: &EntityType) -> Result<Option<Vec<Pvi>>, String> {
+    let fields: Vec<&str> = crate::object_data::fields(e).filter(|(key, _)| *key == POINTS).map(|(_, value)| value).collect();
+    let count = crate::object_data::value(e, POINT_COUNT);
+    if fields.is_empty() && count.is_none() {
+        return Ok(None);
+    }
     let read = |point: &str| match point.split(':').map(str::parse).collect::<Result<Vec<f64>, _>>().ok()?[..] {
         [s, z, l] => Some(Pvi { s, z, l }),
         _ => None,
     };
-    crate::object_data::value(e, AS_SUPPLIED)?.split(';').map(read).collect::<Option<Vec<_>>>().filter(|pvis| pvis.len() >= 2)
+    let pvis: Vec<Pvi> = fields.iter().flat_map(|field| field.split(';')).filter_map(read).collect();
+    if count.and_then(|n| n.parse().ok()) == Some(pvis.len()) {
+        return Ok(Some(pvis));
+    }
+    Err(tr_format!(
+        "het ontwerpprofiel {} mist een deel van zijn punten ({} van {} leesbaar) en is daarom niet gebruikt. {}",
+        "the design profile {} lacks some of its points ({} of {} readable), so it was not used. {}",
+        which_design(e),
+        pvis.len(),
+        count.unwrap_or("?"),
+        make_it_again()
+    ))
 }
 
-fn points_with_one_length(e: &EntityType) -> Option<Vec<Pvi>> {
-    let points: Vec<(f64, f64)> = super::data_value(e, "pvi")?
+fn points_with_one_length(e: &EntityType) -> Result<Option<Vec<Pvi>>, String> {
+    let Some(text) = crate::object_data::value(e, POINTS_OF_ONE_LENGTH) else { return Ok(None) };
+    if field_length(POINTS_OF_ONE_LENGTH, text) >= LONGEST_FIELD {
+        return Err(tr_format!(
+            "het ontwerpprofiel {} vult precies de {LONGEST_FIELD} tekens waarop oudere versies een lang profiel zonder melding afkapten, en is daarom niet gebruikt. {}",
+            "the design profile {} fills exactly the {LONGEST_FIELD} characters at which older versions cut a long profile off without a word, so it was not used. {}",
+            which_design(e),
+            make_it_again()
+        ));
+    }
+    let points: Vec<(f64, f64)> = text
         .split(';')
         .filter_map(|t| {
             let (s, z) = t.split_once(':')?;
             Some((s.parse().ok()?, z.parse().ok()?))
         })
         .collect();
-    (points.len() >= 2).then(|| fit_curves(&points, data_f64(e, "boog_m").unwrap_or(0.0)))
+    Ok(Some(fit_curves(&points, data_f64(e, ONE_CURVE_LENGTH).unwrap_or(0.0))))
+}
+
+fn which_design(e: &EntityType) -> String {
+    format!("{} ({})", super::data_value(e, "as").unwrap_or_default(), super::api::handle_text(e.common().handle))
+}
+
+fn make_it_again() -> &'static str {
+    tr("Maak het opnieuw met CIV_DESIGN_PROFILE, met alle punten in PVI= of met een getekende ontwerplijn", "Make it again with CIV_DESIGN_PROFILE, with all points in PVI= or with a drawn design line")
 }
 
 pub(super) fn design_of(e: &EntityType) -> Result<Vec<Pvi>, String> {
-    match (points_with_one_length(e), supplied_points(e)) {
-        (Some(points), Some(supplied)) if single_length(&supplied).is_none() && !same_design(&points, &supplied) => Err(tr_format!(
-            "het ontwerpprofiel {} ({}) draagt twee verschillende reeksen punten, in 'pvi' en in '{AS_SUPPLIED}', en is daarom niet gebruikt; wis een van de twee gegevens",
-            "the design profile {} ({}) carries two different sets of points, in 'pvi' and in '{AS_SUPPLIED}', so it was not used; erase one of the two values",
-            super::data_value(e, "as").unwrap_or_default(),
-            super::api::handle_text(e.common().handle)
-        )),
-        (Some(pvis), _) | (None, Some(pvis)) => Ok(pvis),
-        (None, None) => Err(tr("het ontwerpprofiel mist zijn PVI's (objectgegevens 'pvi')", "the design profile lacks its PVIs (object data 'pvi')").into()),
+    let pvis = match (points_with_one_length(e)?, points_of_several_fields(e)?) {
+        (Some(one), Some(other)) if !same_design(&one, &other) => {
+            return Err(tr_format!(
+                "het ontwerpprofiel {} draagt twee verschillende reeksen punten, in '{POINTS_OF_ONE_LENGTH}' en in '{POINTS}', en is daarom niet gebruikt. {}",
+                "the design profile {} carries two different sets of points, in '{POINTS_OF_ONE_LENGTH}' and in '{POINTS}', so it was not used. {}",
+                which_design(e),
+                make_it_again()
+            ))
+        }
+        (one, other) => one.or(other).unwrap_or_default(),
+    };
+    if pvis.len() < 2 {
+        return Err(tr("het ontwerpprofiel mist zijn PVI's (objectgegevens 'pvi')", "the design profile lacks its PVIs (object data 'pvi')").into());
     }
+    Ok(pvis)
 }
 
 pub(super) fn design_line<'a>(doc: &'a CadDocument, axis: Handle, axis_name: &str) -> Option<&'a EntityType> {
@@ -2651,8 +2729,9 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     let pvis = fit_curves(&pts, opt.vertical_curve.max(0.0));
     let of = ProfiledAxis { name: super::data_value(frame, "as").unwrap_or_default(), handle: super::data_value(frame, "as_handle") };
     let as_name = &of.name;
-    let pvi_text = pvis.iter().map(|p| format!("{:.3}:{:.3}", p.s, p.z)).collect::<Vec<_>>().join(";");
-    let n = draw_design(&ctx, &doc, &place, &of, &pvis, vec![("pvi", pvi_text), ("boog_m", format!("{}", opt.vertical_curve))], None)?.len();
+    let points = pvis.iter().map(|p| format!("{:.3}:{:.3}", p.s, p.z)).collect::<Vec<_>>().join(";");
+    let records = design_records(&pvis, Some((points, format!("{}", opt.vertical_curve))));
+    let n = draw_design(&ctx, &doc, &place, &of, &pvis, records, None)?.len();
     super::api::note("pvi", pvis.iter().map(|p| serde_json::json!({"station": place.start + p.s, "hoogte": p.z, "boog_m": p.l})).collect::<Vec<_>>());
     super::api::note("hellingen_pct", pvis.windows(2).map(|w| grade(&w[0], &w[1]) * 100.0).collect::<Vec<_>>());
     let grades: Vec<String> = pvis.windows(2).map(|w| format!("{:+.2} %", grade(&w[0], &w[1]) * 100.0).with_decimal_mark()).collect();
@@ -2715,12 +2794,12 @@ pub(super) enum SuppliedDesign {
 
 pub(super) fn supply_design(ctx: &Ctx, doc: &CadDocument, axis: Handle, al: &Alignment, start_was: f64, pvis: &[Pvi], (file, heights): (&str, &super::heights::HeightReference)) -> Result<SuppliedDesign, String> {
     let here = match design_line(doc, axis, &al.name).map(|line| (line, design_of(line))) {
-        Some((_, Err(_))) => return Ok(SuppliedDesign::OwnKept),
+        Some((_, Err(why))) => return Err(tr_format!("{why}, of wis het en lees het bestand opnieuw in", "{why}, or erase it and import the file again")),
         Some((line, Ok(there))) => Some((line, there)),
         None => None,
     };
     if let Some((line, there)) = &here {
-        let came_from_a_file = supplied_points(line).is_some_and(|supplied| same_design(&supplied, there));
+        let came_from_a_file = as_supplied(line);
         let written_alike = (start_was - al.start).abs() < 1e-3 && super::data_value(line, "as").as_deref() == Some(al.name.as_str());
         if same_design(there, pvis) && (!came_from_a_file || written_alike) {
             return Ok(SuppliedDesign::AlreadyHere);
@@ -2740,25 +2819,35 @@ pub(super) fn supply_design(ctx: &Ctx, doc: &CadDocument, axis: Handle, al: &Ali
     };
     let title = frame.is_none().then(|| tr_format!("Ontwerpprofiel {} uit {file}", "Design profile {} from {file}", al.name));
     let of = ProfiledAxis { name: al.name.clone(), handle: Some(super::api::handle_text(axis)) };
-    let mut records: Vec<(&str, String)> = records_of(pvis).into_iter().chain([("bron", file.to_owned())]).collect();
+    let mut records: Vec<(&str, String)> = supplied_records(pvis).into_iter().chain([("bron", file.to_owned())]).collect();
     heights.write(&mut records);
     let n = draw_design(ctx, doc, &place, &of, pvis, records, title.as_deref())?.len();
     Ok(if here.is_some() { SuppliedDesign::Revised(n) } else { SuppliedDesign::Drawn(n) })
 }
 
-fn bring_design_into_section(opt: &super::CivielOptions, al: &Alignment, axis: Handle) -> Result<bool, String> {
+enum Brought {
+    Nothing,
+    Drawn,
+    Unreadable(String),
+}
+
+fn bring_design_into_section(opt: &super::CivielOptions, al: &Alignment, axis: Handle) -> Result<Brought, String> {
     let doc = super::document(&["lengteprofiel", "ontwerpprofiel"], &[axis])?;
-    let Some((line, pvis)) = design_line(&doc, axis, &al.name).and_then(|line| Some((line, design_of(line).ok()?))) else { return Ok(false) };
-    let Some(frame) = doc.model_space_entities().filter(|e| super::data_value(e, "lengteprofiel").is_some() && made_for(e, axis, &al.name)).last() else { return Ok(false) };
+    let Some(line) = design_line(&doc, axis, &al.name) else { return Ok(Brought::Nothing) };
+    let pvis = match design_of(line) {
+        Ok(pvis) => pvis,
+        Err(why) => return Ok(Brought::Unreadable(why)),
+    };
+    let Some(frame) = doc.model_space_entities().filter(|e| super::data_value(e, "lengteprofiel").is_some() && made_for(e, axis, &al.name)).last() else { return Ok(Brought::Nothing) };
     let place = Graph::of(frame)?;
     if place.holds(line, &pvis) {
-        return Ok(false);
+        return Ok(Brought::Nothing);
     }
     let of = ProfiledAxis { name: al.name.clone(), handle: Some(super::api::handle_text(axis)) };
     let carried = super::grading::data_pairs(line);
     let records = carried.iter().filter(|(key, _)| !["ontwerpprofiel", "as", "as_handle"].contains(&key.as_str())).map(|(key, value)| (key.as_str(), value.clone())).collect();
     draw_design(&Ctx::new(opt)?, &doc, &place, &of, &pvis, records, None)?;
-    Ok(true)
+    Ok(Brought::Drawn)
 }
 
 fn draw_design(ctx: &Ctx, doc: &CadDocument, place: &Graph, of: &ProfiledAxis, pvis: &[Pvi], records: Vec<(&str, String)>, title: Option<&str>) -> Result<Vec<Handle>, String> {
@@ -2787,6 +2876,9 @@ fn draw_design(ctx: &Ctx, doc: &CadDocument, place: &Graph, of: &ProfiledAxis, p
     pairs.extend(as_handle.clone().map(|h| ("as_handle", h)));
     pairs.extend(records);
     let data = record(&pairs);
+    if crate::bridge::object_data_bytes(&data) > crate::bridge::OBJECT_DATA_MAX_BYTES {
+        return Err(tr_format!("{} PVI's passen niet in de objectgegevens van één ontwerpprofiel; geef er minder", "{} PVIs do not fit in the object data of one design profile; give fewer", pvis.len()));
+    }
     let tag = record(&[("rol", "profiel".into())]);
     let mut out = Out::default();
     out.put(&spec, crate::emit::polylines(&[(curve, false)], &spec.name, k, Some(&data)));
@@ -2866,18 +2958,39 @@ mod tests {
         (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9
     }
 
+    fn stored(pvis: &[Pvi]) -> EntityType {
+        let mut line = EntityType::LwPolyline(ocs_plugin_api::host::codec::LwPolyline::new());
+        line.common_mut().extended_data.add_record(record(&supplied_records(pvis)));
+        line
+    }
+
     #[test]
-    fn a_design_profile_keeps_the_curve_length_of_every_point() {
-        let drawn = |lengths: [f64; 4]| {
-            let pvis: Vec<Pvi> = [(0.0, 10.0), (30.0, 12.0), (70.0, 11.0), (100.0, 14.0)].into_iter().zip(lengths).map(|((s, z), l)| Pvi { s, z, l }).collect();
-            let mut line = EntityType::LwPolyline(ocs_plugin_api::host::codec::LwPolyline::new());
-            line.common_mut().extended_data.add_record(record(&records_of(&pvis)));
-            assert_eq!(design_of(&line).unwrap(), pvis);
-            line
+    fn a_design_profile_keeps_every_point_and_its_curve_length() {
+        let design = |n: u32, length: fn(u32) -> f64| -> Vec<Pvi> {
+            (0..n).map(|i| Pvi { s: f64::from(i) * 100.0 + 0.678, z: f64::from(i % 7) * 1.234 - 4.0, l: if i == 0 || i + 1 == n { 0.0 } else { length(i) } }).collect()
         };
-        let read_with_one_length = |line: &EntityType| points_with_one_length(line).map(|pvis| pvis.iter().map(|p| p.l).collect::<Vec<_>>());
-        assert_eq!(read_with_one_length(&drawn([0.0, 30.0, 30.0, 0.0])), Some(vec![0.0, 30.0, 30.0, 0.0]));
-        assert_eq!(read_with_one_length(&drawn([0.0, 20.0, 40.0, 0.0])), None);
+        let old_versions_read = |line: &EntityType| points_with_one_length(line).unwrap().is_some();
+        for (n, length, in_old_versions) in [(4, (|_| 30.0) as fn(u32) -> f64, true), (4, |i| 20.0 * f64::from(i), false), (121, |_| 30.0, false), (121, |i| f64::from(10 + i % 3), false)] {
+            let pvis = design(n, length);
+            let line = stored(&pvis);
+            assert!(same_design(&design_of(&line).unwrap(), &pvis));
+            assert!(as_supplied(&line));
+            assert_eq!(old_versions_read(&line), in_old_versions);
+        }
+    }
+
+    #[test]
+    fn a_design_profile_that_lost_points_is_not_used() {
+        let long: Vec<Pvi> = (0..60).map(|i| Pvi { s: f64::from(i) * 10.0, z: 10.0, l: 0.0 }).collect();
+        let mut short_of_a_field = stored(&long);
+        let mut record_of_long = short_of_a_field.common().extended_data.get_record(crate::bridge::XDATA_APP).unwrap().clone();
+        record_of_long.values.pop();
+        record_of_long.values.pop();
+        short_of_a_field.common_mut().extended_data.upsert_record(record_of_long);
+        assert!(design_of(&short_of_a_field).is_err());
+        let mut cut_off = EntityType::LwPolyline(ocs_plugin_api::host::codec::LwPolyline::new());
+        cut_off.common_mut().extended_data.add_record(record(&[("pvi", points_written(&long)), ("boog_m", "0".into())]));
+        assert!(design_of(&cut_off).is_err());
     }
 
     #[test]

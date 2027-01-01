@@ -57,6 +57,7 @@ pub struct Report {
     pub without_body: BTreeMap<String, usize>,
     pub things_skipped: BTreeMap<String, usize>,
     pub datums: Vec<String>,
+    pub profiles_left_out: Vec<String>,
 }
 
 fn left_out(reason: &str) -> &str {
@@ -116,7 +117,7 @@ impl Report {
         if !self.things_skipped.is_empty() {
             s.push_str(&format!("; {}: {}", tr("dingen niet in IFC", "things not in IFC"), listed(&self.things_skipped)));
         }
-        for sentence in &self.datums {
+        for sentence in self.datums.iter().chain(&self.profiles_left_out) {
             s.push_str(&format!(". {sentence}"));
         }
         if let Some(warning) = &self.height_warning {
@@ -1343,7 +1344,11 @@ impl<'a, W: Write> Exporter<'a, W> {
         let mut alignment_ids: HashMap<String, Id> = HashMap::new();
         for (e, data) in &axes {
             let Some(al) = Alignment::from_entity(e) else { continue };
-            let pvis = if al.name.is_empty() { None } else { crate::civiel::corridor::profile_of(doc, e.common().handle, &al.name) };
+            let design = if al.name.is_empty() { Ok(None) } else { crate::civiel::corridor::profile_of(doc, e.common().handle, &al.name) };
+            let pvis = design.unwrap_or_else(|why| {
+                report.profiles_left_out.push(why);
+                None
+            });
             if let Some(id) = self.alignment(e, &al, data, pvis.as_deref())? {
                 if pvis.is_some() {
                     heights.add(HeightReference::as_ground());

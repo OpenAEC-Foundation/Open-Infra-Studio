@@ -1199,8 +1199,9 @@ pub fn info() -> Result<String, String> {
         if let Some(name) = data_value(e, "lengteprofiel") {
             frames.push(json!({"handle": h(e), "naam": crate::lang::shown_name("lengteprofiel", "lengteprofiel", &name), "as": data_value(e, "as")}));
         } else if let Some(name) = data_value(e, "ontwerpprofiel") {
-            let points = as_profiel::design_of(e).ok();
-            designs.push(json!({"handle": h(e), "naam": crate::lang::shown_name("ontwerpprofiel", "ontwerpprofiel", &name), "as": data_value(e, "as"), "pvi": points.as_ref().map(|p| as_profiel::points_written(p)), "boog_m": points.map(|p| p.iter().map(|p| p.l).collect::<Vec<_>>())}));
+            let design = as_profiel::design_of(e);
+            let points = design.as_ref().ok();
+            designs.push(json!({"handle": h(e), "naam": crate::lang::shown_name("ontwerpprofiel", "ontwerpprofiel", &name), "as": data_value(e, "as"), "pvi": points.as_ref().map(|p| as_profiel::points_written(p)), "boog_m": points.map(|p| p.iter().map(|p| p.l).collect::<Vec<_>>()), "fout": design.as_ref().err()}));
         } else if data_value(e, "corridor").is_some() && matches!(e, EntityType::Polyline3D(_)) {
             corridors.push(json!({"handle": h(e), "naam": data_value(e, "corridor"), "sjabloon": data_value(e, "sjabloon")}));
         } else if let (Some(name), Some(al)) = (data_value(e, "as"), as_profiel::Alignment::from_entity(e)) {

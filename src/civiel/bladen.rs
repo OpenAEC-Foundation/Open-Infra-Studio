@@ -889,7 +889,7 @@ fn create_in_step(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) 
     let listed: Vec<_> = register.iter().flatten().cloned().map(Listed::with_axis).collect();
     let before = doc.get_entity(axis).and_then(|e| super::data_value(e, "as")).unwrap_or_default();
     let name = own_name(or_unnamed(&al.name), or_unnamed(&before), req.paper.name, axis, &listed);
-    let design: Option<Vec<Pvi>> = super::corridor::profile_of(&doc, axis, &al.name);
+    let design: Option<Vec<Pvi>> = super::corridor::profile_of(&doc, axis, &al.name)?;
     let lay = sheet_layout(&req.paper);
     let rows = rows(design.is_some());
     let bands_mm: f64 = rows.iter().map(|r| r.mm()).sum();
