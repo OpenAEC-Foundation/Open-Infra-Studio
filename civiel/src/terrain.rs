@@ -275,7 +275,7 @@ impl Preview<'_> {
     fn unread(&self, said: String, source: &Invoer) -> String {
         self.send(["why", "total"].into_iter().map(|id| (id.into(), Value::Visible(false))).collect());
         match source {
-            Invoer::Ahn(_) => format!("{}. {}", said.trim_end_matches('.'), tr("Kies Waarden herstellen om het opnieuw te proberen.", "Choose Reset values to try again.")),
+            Invoer::Ahn(_) => format!("{}. {}", said.trim_end_matches('.'), tr("Kies Waarden herstellen om het opnieuw te proberen; na een weigering kan dat na twee minuten.", "Choose Reset values to try again; after a refusal this works after two minutes.")),
             Invoer::Bestand(_) => said,
         }
     }
