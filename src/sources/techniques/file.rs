@@ -1937,7 +1937,7 @@ impl Session for Several<'_> {
                 *total += bytes;
                 continue;
             }
-            if matches!(note, Note::WithoutPosition { .. }) || !notes.contains(&note) {
+            if matches!(note, Note::WithoutPosition { .. } | Note::Interiors { .. }) || !notes.contains(&note) {
                 notes.push(note);
             }
         }

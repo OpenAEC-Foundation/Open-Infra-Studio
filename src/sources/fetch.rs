@@ -327,6 +327,20 @@ impl Delivery {
         }
     }
 
+    pub fn interiors(&self) -> Option<String> {
+        let (mut objects, mut names) = (0, Vec::new());
+        for note in &self.notes {
+            if let Note::Interiors { objects: count, called } = note {
+                objects += count;
+                names.extend(called.iter().take(meaning::NAMED_AT_MOST - names.len()).cloned());
+            }
+        }
+        (objects > 0).then(|| {
+            let named = meaning::some_of(&names, objects);
+            crate::lang::tr_format!("De gebouwvorm laat kamers en meubels weg ({objects} in totaal, waaronder {named}).", "Building geometry excludes rooms and furniture ({objects} in total, including {named}).")
+        })
+    }
+
     pub fn two_shapes(&self) -> Option<String> {
         const NAMED: usize = 3;
         self.notes.iter().find_map(|note| match note {

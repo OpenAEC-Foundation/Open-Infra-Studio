@@ -656,9 +656,8 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         if let Some(order) = delivery.sheet_order() {
             report["sheet_order"] = json!(order);
         }
-        if let Some(fetch::Note::Interiors { objects, called }) = delivery.notes.iter().find(|n| matches!(n, fetch::Note::Interiors { .. })) {
-            let named = meaning::some_of(called, *objects);
-            report["interiors"] = json!(crate::lang::tr_format!("De gebouwvorm laat kamers en meubels uit het bestand weg ({objects} in totaal, waaronder {named}).", "Building geometry excludes rooms and furniture in the file ({objects} in total, including {named})."));
+        if let Some(interiors) = delivery.interiors() {
+            report["interiors"] = json!(interiors);
         }
         if let Some(withheld) = delivery.personal_descriptions() {
             report["personal_descriptions"] = json!(withheld);
