@@ -1374,8 +1374,8 @@ impl<'a, W: Write> Exporter<'a, W> {
             });
             report.left_out.extend(crate::civiel::spoor::why_its_cant_is_left_out(e));
             if let Some(id) = self.alignment(e, &al, data, pvis.as_deref())? {
-                if pvis.is_some() {
-                    heights.add(HeightReference::as_ground());
+                if let Some(line) = crate::civiel::as_profiel::design_line(doc, e.common().handle, &al.name).filter(|_| pvis.is_some()) {
+                    heights.add(crate::civiel::as_profiel::heights_of_design(line));
                 }
                 alignments.push(id);
                 alignment_ids.insert(al.name.clone(), id);

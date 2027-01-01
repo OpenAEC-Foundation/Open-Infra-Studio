@@ -280,6 +280,19 @@ fn carried(seg: &Seg, place: &dyn Fn(XY) -> Result<XY, String>) -> Result<Seg, S
     })
 }
 
+fn along_the_new_line(lengths: &[[f64; 2]], s: f64) -> f64 {
+    let lengths: Vec<[f64; 2]> = lengths.iter().copied().filter(|[was, _]| *was > 0.0).collect();
+    let (mut was_at, mut is_at) = (0.0, 0.0);
+    for (i, [was, is]) in lengths.iter().enumerate() {
+        if s <= was_at + was || i + 1 == lengths.len() {
+            return is_at + (s - was_at) * is / was;
+        }
+        was_at += was;
+        is_at += is;
+    }
+    s
+}
+
 const COMMAND: &str = "CIV_LANDXML ";
 
 fn convert_to(site: &Site, given: Option<&str>, path: &std::path::Path, typed: Option<&str>, x: &mut LandXml) -> Result<crs::Position, String> {
@@ -350,10 +363,6 @@ fn convert_to(site: &Site, given: Option<&str>, path: &std::path::Path, typed: O
         x.unit = unit;
         for axis in &mut x.alignments {
             axis.start *= unit / scale;
-            for pvi in axis.design.iter_mut().flat_map(|design| &mut design.pvis) {
-                pvi.s *= unit / scale;
-                pvi.l *= unit / scale;
-            }
         }
         return converted(site, &system, x, scale).map(|p| p.followed_by(&trf!(
             "Ligging gelezen in {plane} in plaats van {file}, zoals opgegeven",
@@ -404,7 +413,13 @@ fn converted(site: &Site, system: &str, x: &mut LandXml, unit: f64) -> Result<cr
         placement.end_object(true);
     }
     for alignment in &mut x.alignments {
-        alignment.segs = alignment.segs.iter().map(|seg| carried(seg, &place)).collect::<Result<_, _>>()?;
+        let segs = alignment.segs.iter().map(|seg| carried(seg, &place)).collect::<Result<Vec<_>, _>>()?;
+        let lengths: Vec<[f64; 2]> = alignment.segs.iter().zip(&segs).map(|(was, is)| [was.length(), is.length()]).collect();
+        for pvi in alignment.design.iter_mut().flat_map(|design| &mut design.pvis) {
+            let [begins, at, ends] = [pvi.s - pvi.l / 2.0, pvi.s, pvi.s + pvi.l / 2.0].map(|s| along_the_new_line(&lengths, s));
+            (pvi.s, pvi.l) = (at, ends - begins);
+        }
+        alignment.segs = segs;
         placement.end_object(true);
     }
     Ok(placement.position(system, &site.crs))
@@ -1272,9 +1287,12 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
             not_stated = state_system(&label, &without_system, &supplied).err();
             if x.alignments.iter().any(|a| a.design.is_some()) {
                 let doc = super::document(&["ontwerpprofiel", "lengteprofiel"], &axis_handles.iter().flatten().copied().collect::<Vec<_>>())?;
+                let clear = placed_axes.iter().map(|(al, _)| super::as_profiel::clear_area(&ctx, al))
+                    .chain(x.locations().map(|p| ctx.drawn_at(Metric::from_metres(p))).map(|[e, n]| [e, n, e, n]))
+                    .fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |all, one| [all[0].min(one[0]), all[1].min(one[1]), all[2].max(one[2]), all[3].max(one[3])]);
                 designs = x.alignments.iter().zip(&placed_axes).zip(&axis_handles).map(|((a, (al, start_was)), axis)| {
                     let (design, axis) = a.design.as_ref().zip(*axis)?;
-                    Some(supply_design(&ctx, &doc, axis, al, *start_was, &design.pvis, (&file, &x.vertical)))
+                    Some(supply_design(&ctx, &doc, axis, (al, *start_was), clear, &design.pvis, (&file, &x.vertical)))
                 }).collect();
             }
             Ok(refreshed)
@@ -1319,6 +1337,10 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
             Ok(SuppliedDesign::OwnKept) => x.warnings.push(trf!(
                 "as {axis} heeft een ontwerpprofiel dat in deze tekening is gemaakt; dat is gebleven en {named} uit het bestand is niet gebruikt. Wil je dat uit het bestand, wis dan het ontwerpprofiel in de tekening en lees het bestand opnieuw in",
                 "alignment {axis} has a design profile made in this drawing; it was kept and {named} of the file was not used. To use the one of the file, erase the design profile in the drawing and import the file again"
+            )),
+            Ok(SuppliedDesign::ChangedByHandKept(why)) => x.warnings.push(trf!(
+                "as {axis}: {named} uit het bestand is niet gebruikt, want {why}. Wil je toch dat uit het bestand, wis dan die lijn en lees het bestand opnieuw in",
+                "alignment {axis}: {named} of the file was not used, because {why}. To use the one of the file, erase that line and import the file again"
             )),
             Err(why) => x.warnings.push(trf!("as {axis}: {named} niet getekend: {why}", "alignment {axis}: {named} not drawn: {why}")),
         }

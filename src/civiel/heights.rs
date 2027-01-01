@@ -150,6 +150,13 @@ impl HeightReference {
         HeightReferences(BTreeSet::from([self.clone(), other.clone()])).for_calculation().map(|_| ())
     }
 
+    pub(super) fn check_what_is_known_against(&self, other: &Self) -> Result<(), String> {
+        if !self.known() || !other.known() {
+            return Ok(());
+        }
+        HeightReferences(BTreeSet::from([self.clone(), other.clone()])).resolve().map(|_| ())
+    }
+
     pub(super) fn permits_fill(&self, source: &Self) -> bool {
         !self.known() || (source.known() && self.agrees(source))
     }
