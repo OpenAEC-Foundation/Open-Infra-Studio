@@ -357,6 +357,7 @@ const SLOPE_STABILITY_ARGS: &[Arg] = &[
     k("method", "METHODE", Ty::Choice(&["bishop", "fellenius"]), "Bishop simplified (default) or the ordinary method of slices"),
     k("surface", "OPPERVLAK", Ty::Choice(&["AUTO", "B", "N"]), "Surface of the section"),
     k("min_depth", "MINDIEPTE", Ty::Num, "Shallowest slip circle (m)"),
+    k("extend", "VERLENG", Ty::Colon(2), "Metres to lengthen the section [at the start, at the end], 0 to 500 each"),
     NAME,
     AT,
     SOIL_LAYERS,
