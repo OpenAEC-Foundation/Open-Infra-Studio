@@ -203,7 +203,7 @@ fn said(kind: &Kind, r: &Record, property: &str, given: bool) -> Said {
     if empty(effective) {
         let derived = r.value(kind, property);
         if derived.number().is_some() {
-            return known(display(&derived, p), tr("berekend", "calculated").into(), plain(&derived, p), own);
+            return known(draft::says(&derived, p), tr("berekend", "calculated").into(), plain(&derived, p), own);
         }
     }
     match effective {

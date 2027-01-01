@@ -190,7 +190,7 @@ fn describes_the_standard(link: &str) -> bool {
     ["opengeospatial.org", "opengis.net", "ogc.org"].iter().any(|owner| host == *owner || host.ends_with(&format!(".{owner}")))
 }
 
-fn asks_for_a_key(error: &http::Error) -> bool {
+pub(super) fn asks_for_a_key(error: &http::Error) -> bool {
     error.is_locked() && !error.withheld && !error.is_closed_page()
 }
 
@@ -283,13 +283,17 @@ fn catalogue_behind(caller: &Caller, text: &str, spot: &Spot) -> Option<Catalogu
     catalogue::read(caller, address, &json).filter(Catalogue::says_where_files_lie)
 }
 
-fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
-    let caller = caller.with_key(key.map(|k| http::Credential {
+pub(super) fn carrying(caller: &Caller, address: &str, key: Option<&str>) -> Caller {
+    caller.with_key(key.map(|k| http::Credential {
         name: KEY_NAME.into(),
         secret: Secret::new(k),
         in_query: true,
         origins: http::origin(address).into_iter().collect(),
-    }));
+    }))
+}
+
+fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
+    let caller = carrying(caller, address, key);
     let asked = match key {
         Some(_) => http::with_params(address, &[("f", "json".into())]),
         None if address.contains('?') || !address.to_ascii_lowercase().contains("/rest/services") => address.to_owned(),

@@ -605,9 +605,12 @@ fn no_longer_asked_for(asked: &mut Vec<String>, address: &str) {
 
 pub fn ask_for_key(address: &str) {
     if let Some(address) = service(address) {
-        let mut asked = ASKED_FOR.lock().unwrap();
-        no_longer_asked_for(&mut asked, &address);
-        asked.push(address);
+        {
+            let mut asked = ASKED_FOR.lock().unwrap();
+            no_longer_asked_for(&mut asked, &address);
+            asked.push(address);
+        }
+        crate::panel::asks();
     }
 }
 

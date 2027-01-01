@@ -2101,8 +2101,14 @@ pub fn table_for_draft(address: &str, by_a_person: bool, cancelled: &dyn Fn() ->
         }
         let _draft = super::draft_copy::Draft::starting(address);
         let caller = Caller::no_nearer_than(up_to).guessing();
-        let mut answer = match caller.get_start(url, &[("Accept", recognise::ACCEPTED)], 8 << 20) {
+        let asked = |key: Option<&str>| recognise::carrying(&caller, url, key).get_start(url, &[("Accept", recognise::ACCEPTED)], 8 << 20);
+        let answer = match asked(None) {
+            Err(error) if recognise::asks_for_a_key(&error) => store::key_at(url).map_or(Err(error), |key| asked(Some(&key))),
+            answer => answer,
+        };
+        let mut answer = match answer {
             Ok(answer) => answer,
+            Err(error) if recognise::asks_for_a_key(&error) => return Ok(None),
             Err(error) if matches!(error.status, Some(400 | 405 | 406 | 422)) => return Ok(None),
             Err(error) => return Err(error.in_plain_words()),
         };

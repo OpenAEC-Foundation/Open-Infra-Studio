@@ -835,7 +835,7 @@ impl Caller {
     }
 
     fn follow(&self, url: &str, asking: Asking, send: impl Fn(Nearness, &str, Option<(&str, &str)>) -> Result<Response, ureq::Error>) -> Result<Response, Error> {
-        if let Some(error) = draft_copy::refused() {
+        if let Some(error) = draft_copy::refused().filter(|error| !(error.is_locked() && self.has_key())) {
             return Err(error);
         }
         if !self.may_retry() {
