@@ -8,7 +8,7 @@ use super::landmeten::SurveyPoint;
 use super::terrein::{area_centroid, Tin, VertexJoin, P3};
 use super::uitwisseling::map_segment;
 use crate::gis::site::{Metric, Site};
-use super::{record, Ctx, Out};
+use super::{Ctx, Out};
 use ocs_plugin_api::host::codec::Handle;
 use crate::gis::crs::{self, XY};
 use crate::gis::files;
@@ -891,7 +891,7 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
             }
         }
         if segs.is_empty() { return Err(crate::lang::tr("er staat geen rechte, boog of overgangsboog in", "it holds no line, curve or spiral").into()); }
-        let name = al.attribute("name").unwrap_or("As").to_string();
+        let name = al.attribute("name").map_or("As", str::trim).to_string();
         let start = number_attr(al, "staStart", unit)?.unwrap_or(0.0);
         out.warnings.extend(left_out_of(al, geom, unit).into_iter().map(|what| trf!("as {}: {}", "alignment {}: {}", name, what)));
         if !misfits.is_empty() {
@@ -935,7 +935,7 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         if !gaps.is_empty() {
             out.warnings.push(trf!("as {}: de delen sluiten niet aan; een rechte vult het gat: {}", "alignment {}: the parts do not meet; a straight line fills the gap: {}", name, first_few(&gaps, ", ")));
         }
-        let id = al.attribute("oID").map(str::to_owned);
+        let id = al.attribute("oID").map(str::trim).filter(|id| !id.is_empty()).map(str::to_owned);
         let along: f64 = segs.iter().map(Seg::length).sum();
         let design = chosen_design(al).and_then(|profile| {
             let named = trf!("as {}: ontwerpprofiel {}", "alignment {}: design profile {}", name, profile.attribute("name").unwrap_or_default());
@@ -1120,18 +1120,34 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     let axes_doc = if x.alignments.is_empty() { None } else { Some(super::document(&["as"], &[])?) };
     let mut revised: Vec<((Handle, Alignment), EntityType, EntityType, String, Out)> = Vec::new();
     let mut axis_handles: Vec<Option<Handle>> = Vec::new();
+    let supplied_axes = {
+        let asked: Vec<(&str, Option<&str>)> = x.alignments.iter().map(|a| (a.name.as_str(), a.id.as_deref())).collect();
+        axes_doc.as_ref().map(|doc| super::as_profiel::axes_supplied(doc, &asked, ctx.opt.nlcs.status)).transpose()?.unwrap_or_default()
+    };
+    use super::as_profiel::Supplied;
     let mut placed_axes: Vec<(Alignment, f64)> = Vec::new();
-    for a in &x.alignments {
+    for (a, supplied_axis) in x.alignments.iter().zip(supplied_axes) {
         let mut al = Alignment { name: a.name.clone(), start: a.start, segs: a.segs.iter().map(|s| map_segment(s, |p| ctx.drawn_at(Metric::from_metres(p)), ctx.f)).collect() };
-        let supplies = axes_doc.as_ref().map(|doc| super::as_profiel::axis_supplied_again(doc, &a.name, a.id.as_deref(), ctx.opt.nlcs.status)).transpose()?;
-        if supplies.as_ref().is_some_and(|supplies| supplies.stands_beside_a_namesake) {
-            x.warnings.push(trf!(
-                "de tekening heeft al een andere as {} (een ander oID); beide staan er nu naast elkaar",
-                "the drawing already has another alignment {} (a different oID); both are in it now",
-                a.name
-            ));
-        }
-        let found = supplies.and_then(|supplies| supplies.axis).filter(|(h, _)| !axis_handles.contains(&Some(*h)));
+        let found = match supplied_axis {
+            Supplied::Again(h, standing) => Some((h, standing)),
+            Supplied::New => None,
+            Supplied::BesideNamesakes { standing, .. } if standing.is_empty() => {
+                x.warnings.push(crate::lang::tr_format!(
+                    "het bestand heeft meer assen {} dan de tekening: een ervan heeft de bestaande as herzien, deze is als nieuwe as getekend",
+                    "the file has more alignments {} than the drawing: one of them revised the alignment that was there, this one is drawn as a new one",
+                    a.name
+                ));
+                None
+            }
+            Supplied::BesideNamesakes { standing, layers } => {
+                x.warnings.push(crate::lang::tr_format!(
+                    "de tekening had al een andere as {} ({standing}) met een ander of zonder oID: die staat er nog in, naast de nieuwe. Vervangt de nieuwe de oude, ontgrendel dan eerst laag {layers} en wis {standing}",
+                    "the drawing already had another alignment {} ({standing}), and the oIDs do not match: it is still there, beside the new one. If the new one replaces the old one, unlock layer {layers} first and then erase {standing}",
+                    a.name
+                ));
+                None
+            }
+        };
         if let Some((_, standing)) = found.as_ref().filter(|(_, standing)| !standing.name.is_empty()) {
             al.name.clone_from(&standing.name);
         }
@@ -1142,8 +1158,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         let (poly, spiral_data) = al.clone().in_the_pieces_of(old.as_ref()).to_polyline_data(JOINED * ctx.f);
         let mut pairs = vec![("as", al.name.clone()), ("beginstation", format!("{:.3}", a.start)), ("lengte_m", format!("{:.3}", al.length() / ctx.f)), ("bron", file.clone())];
         pairs.extend(spiral_data.iter().map(|(k, v)| (k.as_str(), v.clone())));
-        let id = a.id.clone().or_else(|| super::data_value(old.as_ref()?, super::uitwisseling::SOURCE_ID));
-        pairs.extend(id.map(|id| (super::uitwisseling::SOURCE_ID, id)));
+        pairs.extend(a.id.clone().map(|id| (super::uitwisseling::SOURCE_ID, id)));
         for (key, value) in al.segs.first().into_iter().flat_map(|first| supplied(first.at(0.0).0)) {
             pairs.push((key, value));
         }

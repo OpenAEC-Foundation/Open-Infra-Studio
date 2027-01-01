@@ -2,7 +2,7 @@ use super::doorsnede::Label;
 use super::levering::Terrains;
 use crate::lang::{tr, tr_format, DecimalMark};
 use crate::things::views::section::{Nearby, Strip};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
@@ -1589,15 +1589,15 @@ pub(super) fn axis_to_revise(doc: &CadDocument, name: &str, asked: Option<crate:
             ));
         }
     };
-    let axes = named.into_iter().filter(|(_, s, _)| *s == status).map(|(h, _, a)| (h, a)).collect();
     let others = if asked.is_none() { statuses.into_iter().filter(|s| *s != status).collect() } else { Vec::new() };
-    Ok((the_only_one(axes, name)?, status, others))
+    let axes = named.into_iter().filter(|(_, s, _)| *s == status).map(|(h, _, a)| (h, a)).collect();
+    Ok((the_only_one(axes, |axis| axis.0, name)?, status, others))
 }
 
-fn the_only_one(mut axes: Vec<(Handle, Alignment)>, name: &str) -> Result<Option<(Handle, Alignment)>, String> {
+fn the_only_one<T>(mut axes: Vec<T>, handle: impl Fn(&T) -> Handle, name: &str) -> Result<Option<T>, String> {
     if axes.len() > 1 {
         let n = axes.len();
-        let list = axes.iter().map(|a| super::api::handle_text(a.0)).collect::<Vec<_>>().join(", ");
+        let list = listed(axes.iter().map(handle));
         return Err(crate::lang::tr(
             &format!("Er zijn al {n} assen '{name}' met deze status ({list}): welke herzien moet, is niet te weten. Wis de assen die niet meer gelden, of geef een andere NAAM=."),
             &format!("There are already {n} alignments '{name}' with this status ({list}): which one to revise cannot be known. Erase those that no longer hold, or give another NAAM=."),
@@ -1607,26 +1607,60 @@ fn the_only_one(mut axes: Vec<(Handle, Alignment)>, name: &str) -> Result<Option
     Ok(axes.pop())
 }
 
-pub(super) struct Supplies {
-    pub axis: Option<(Handle, Alignment)>,
-    pub stands_beside_a_namesake: bool,
+fn listed(handles: impl Iterator<Item = Handle>) -> String {
+    handles.map(super::api::handle_text).collect::<Vec<_>>().join(", ")
 }
 
-pub(super) fn axis_supplied_again(doc: &CadDocument, name: &str, id: Option<&str>, status: crate::nlcs::Status) -> Result<Supplies, String> {
-    let Some(id) = id else {
-        return Ok(Supplies { axis: axis_to_revise(doc, name, Some(status))?.0, stands_beside_a_namesake: false });
-    };
+pub(super) enum Supplied {
+    Again(Handle, Alignment),
+    New,
+    BesideNamesakes { standing: String, layers: String },
+}
+
+struct Standing<'a> {
+    line: &'a EntityType,
+    axis: (Handle, Alignment),
+    layer: String,
+    name: Option<&'a str>,
+    id: Option<&'a str>,
+}
+
+pub(super) fn axes_supplied(doc: &CadDocument, supplied: &[(&str, Option<&str>)], status: crate::nlcs::Status) -> Result<Vec<Supplied>, String> {
     let _held = crate::bridge::hold_writes();
     let lines: Vec<EntityType> = lines_on(doc, "AS", is_axis).into_iter().filter(|e| axis_status(&e.common().layer) == Some(status)).collect();
-    let source = |e: &EntityType| crate::object_data::value(e, super::uitwisseling::SOURCE_ID).map(str::to_owned);
-    let drawn = |e: &EntityType| as_drawn(e).map(|(al, h, _)| (h, al));
-    let same: Vec<&EntityType> = lines.iter().filter(|e| source(e).as_deref() == Some(id)).collect();
-    if let Some(own) = same.iter().find(|e| super::uitwisseling::owns_its_id(e, &lines)) {
-        return Ok(Supplies { axis: drawn(own), stands_beside_a_namesake: false });
+    let drawn: Vec<Standing> = lines
+        .iter()
+        .filter_map(|line| {
+            let (axis, h, layer) = as_drawn(line)?;
+            Some(Standing { line, axis: (h, axis), layer, name: crate::object_data::value(line, "as"), id: crate::object_data::value(line, super::uitwisseling::SOURCE_ID) })
+        })
+        .collect();
+    let named = |name: &str| drawn.iter().filter(|standing| standing.name == Some(name)).collect::<Vec<_>>();
+    let mut revised: BTreeMap<usize, &Standing> = BTreeMap::new();
+    let free = |revised: &BTreeMap<usize, &Standing>, standing: &Standing| revised.values().all(|other| other.axis.0 != standing.axis.0);
+    for (i, (name, id)) in supplied.iter().enumerate() {
+        let same = match id {
+            Some(_) => drawn.iter().find(|standing| standing.id == *id && free(&revised, standing) && super::uitwisseling::owns_its_id(standing.line, &lines)),
+            None => the_only_one(named(name).into_iter().filter(|standing| standing.id.is_none() && free(&revised, standing)).collect(), |standing| standing.axis.0, name)?,
+        };
+        revised.extend(same.map(|standing| (i, standing)));
     }
-    let (other, unmarked): (Vec<&EntityType>, Vec<&EntityType>) = lines.iter().filter(|e| super::data_value(e, "as").as_deref() == Some(name)).partition(|e| source(e).is_some());
-    let axis = the_only_one(unmarked.into_iter().filter_map(drawn).collect(), name)?;
-    Ok(Supplies { stands_beside_a_namesake: axis.is_none() && !other.is_empty(), axis })
+    for (i, (name, _)) in supplied.iter().enumerate() {
+        if let ([only], false) = (named(name).as_slice(), revised.contains_key(&i)) {
+            if only.id.is_none() && free(&revised, only) {
+                revised.insert(i, only);
+            }
+        }
+    }
+    Ok(supplied.iter().enumerate().map(|(i, (name, _))| match revised.get(&i) {
+        Some(standing) => Supplied::Again(standing.axis.0, standing.axis.1.clone()),
+        None if named(name).is_empty() => Supplied::New,
+        None => {
+            let left: Vec<&Standing> = named(name).into_iter().filter(|standing| free(&revised, standing)).collect();
+            let layers: BTreeSet<&str> = left.iter().map(|standing| standing.layer.as_str()).collect();
+            Supplied::BesideNamesakes { standing: listed(left.iter().map(|standing| standing.axis.0)), layers: layers.into_iter().collect::<Vec<_>>().join(", ") }
+        }
+    }).collect())
 }
 
 fn axis_status(layer: &str) -> Option<crate::nlcs::Status> {
