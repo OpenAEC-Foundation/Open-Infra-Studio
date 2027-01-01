@@ -267,6 +267,11 @@ impl Preview<'_> {
         self.send(Values::from([("result".into(), Value::Text(message.into()))]));
     }
 
+    fn failed(&self, error: &str) {
+        let (said, way_on) = error.split_once(". ").map_or((error.to_owned(), " "), |(said, way_on)| (format!("{said}."), way_on));
+        self.send(Values::from([("result".into(), Value::Text(said)), ("remedy".into(), Value::Text(way_on.into()))]));
+    }
+
     fn show_classes(&self, read: &ClassCounts, source: &Invoer, classes: &Klassen) {
         let ahn = match source {
             Invoer::Ahn(_) => true,
@@ -490,7 +495,7 @@ fn work(rx: mpsc::Receiver<Work>, state: Arc<State>, base: CivielOptions, target
                 if show.stale() { continue; }
                 match show.prepare(&base, &form, &mut cache) {
                     Ok(terrain) if !show.stale() && !terrain.capped => ready = Some((generation, terrain)),
-                    Err(error) => show.message(error),
+                    Err(error) => show.failed(&error),
                     _ => {}
                 }
             }
