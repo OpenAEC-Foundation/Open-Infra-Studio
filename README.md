@@ -544,7 +544,7 @@ Command names are English. The older Dutch names of the same commands keep worki
 
 ## OpenStreetMap import
 
-The GIS workbench page **OpenStreetMap** and `GIS_Q_OSM` import OpenStreetMap themes, each theme on its own layer.
+The GIS workbench page **OpenStreetMap** and `GIS_Q_OSM` import OpenStreetMap themes, each theme on its own layer. The reply names the servers the data came from.
 
 | Themes | Source |
 |---|---|

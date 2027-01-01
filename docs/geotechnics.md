@@ -163,7 +163,7 @@ The method, as implemented in `src/civiel/geotechnics/model.rs`:
    - Where the ground (TIN or AHN) is higher than the model top, the top unit
      continues up to it.
    - Where it is lower, the soil above it is cut away.
-7. **In the calculations** (not in the drawing), bands thinner than 0.2 m
+7. **In settlement calculations**, bands thinner than 0.2 m
    join their thicker neighbour. These are the thin ends of wedges; near the
    surface the log laws of compression would otherwise give them a large
    strain at almost no effective stress.
@@ -203,7 +203,7 @@ CIV_SOIL_PROFILE [LIJN=<handle>|AS=<handle>] [BRON=sonderingen|boringen|alles]
 ```
 CIV_SLOPE_STABILITY [LIJN=<handle> | AS=<handle> STATION=<m> [LINKS=] [RECHTS=]]
                 [FREATISCH=<m NAP> | FREATISCH=x:z;x:z;…] [BELASTING=kPa:from:to]
-                [METHODE=bishop|fellenius] [OPPERVLAK=AUTO|B|N] [MINDIEPTE=0.5]
+                [METHODE=bishop|fellenius] [OPPERVLAK=AUTO|B|N] [MINDIEPTE=0.5] [VERLENG=left:right]
                 [LAGEN=top:code;… [BASIS=]] [MODEL=] [GROND=] [BRON=] [STRAAL=]
                 [NAAM=] [PLAATS=x,y] [ID=]
 ```
@@ -216,6 +216,25 @@ CIV_SLOPE_STABILITY [LIJN=<handle> | AS=<handle> STATION=<m> [LINKS=] [RECHTS=]]
   where there is one and the existing TIN (B) or AHN elsewhere
   (`OPPERVLAK=AUTO`). It can also be made to follow only one of them.
 - **The soil.** It comes from the model every 0.5 m, as above.
+
+Where the section crosses a hole in the ground, it runs straight across. The
+reply starts with the distances and the drawn section repeats them, because F
+can be too high. A single missing sample of at most 0.25 m is left out.
+
+If the governing slip comes within 0.50 m of either end or the base of
+the last layer, the reply warns before giving F. A longer or deeper section
+can yield a lower factor, and the drawn section repeats the warning. The
+reply offers the command with up to 30 m more, as far as the drawing has
+ground there. Without ground that connects to that end it says so. `VERLENG=0:30`
+adds 30 m at the right along the end tangent without moving the drawn line or the origin of
+x. Distances are totals in metres (0 to 500 per end). The water line keeps
+its end levels beyond its outermost points. Check these levels and the soil
+before using the extended result.
+
+The circular slip method is unreliable for nearly vertical faces. Check
+these with another method. The reply warns from 80° on the sampled ground
+because a short face can appear flatter between samples. For example, an
+85° face 4 m high measured 83.8° between the closest sample points.
 
 ### Factor of safety
 
@@ -235,13 +254,15 @@ Write θ = sign(D)·α.
   F = Σ [(c'·b + max(0, W + V − u·b)·tan φ') / m_θ] / |D|,  m_θ = cos θ + sin θ·tan φ'/F
 
   It is solved by iteration from the Fellenius value until |ΔF| < 10⁻⁷. A
-  circle with m_θ < 0.2 in any slice is rejected, after Whitman, R.V. &
+  circle is rejected if m_θ < 0.2 at a slice edge where the base slopes
+  against the sliding direction, on the toe side of the arc. On that side
+  the two terms in m_θ can cancel. See Whitman, R.V. &
   Bailey, W.A. 1967, "Use of computers for slope stability analysis",
   *J. Soil Mech. Found. Div.* ASCE 93(SM4), 475–498.
 
 The symbols:
 
-- **b**: the slice width (50 slices per circle).
+- **b**: the horizontal width of one slice. Widths can differ.
 - **α**: the inclination of the slice base.
 - **c', φ'**: the strength of the unit at the base.
 - **W**: the slice weight. It counts γ above the phreatic line and γsat below
@@ -283,6 +304,20 @@ unit weights γsat − γw in each layer, with the surcharge unchanged. The
 calculation omits the separate pressure terms in that balance. Raising
 the water farther leaves the factor unchanged.
 
+### Slice boundaries
+
+The calculation puts slice edges at changes of ground slope, the edges of
+a surcharge, shorelines, bends in the water line and changes in the soil
+column. It also splits the slip arc where it crosses a soil layer boundary
+or the water line. The stability calculation keeps thin layers, including
+those under 0.2 m. Even a short arc through weak clay contributes its own
+strength. When building a soil model from tests, check `MINLAAG` first.
+The calculation cannot recover layers already merged in that model.
+
+Each remaining arc is divided into equal angles, each at most one fiftieth
+of the angle of the full slip arc. This gives at least 50 slices and
+narrower slices near steep ends. The report gives the actual count.
+
 ### Search for the critical circle
 
 1. **Grid.** A grid of 21 × 15 centres:
@@ -291,9 +326,12 @@ the water farther leaves the factor unchanged.
      height difference of the section.
 2. **Radii.** For every centre, circles tangent to 16 levels from just below
    the lowest ground down to 2 H + 5 m deeper (or the model base), and to six
-   levels within the slope height (slips in the slope face). Circles tangent
-   to **every layer boundary** in that range are added.
-3. **Refinement.** First vary centre x, centre z and the tangent level one
+   levels within the slope height (slips in the slope face). One circle
+   touching **each layer boundary** is added, also where that boundary slopes
+   or bends.
+3. **Refinement.** At each tangent level and each layer boundary, take the
+   best circle in each sliding direction. Refine each of these circles separately, keeping
+   its direction. First vary centre x, centre z and the tangent level one
    at a time. Then vary the curvature through the two ground crossings by
    moving the centre along the perpendicular bisector of their chord and
    adjusting the radius with it. This lets a circle deepen or flatten
@@ -304,10 +342,15 @@ the water farther leaves the factor unchanged.
    below the ground. This keeps out skin slips in cohesionless soil, whose
    factor tends to tan φ'/tan β.
 5. **Both directions.** Slopes facing either way are found: the sliding
-   direction follows from the sign of Σ W sin α.
+   direction follows from the sign of D, including the water moment.
 
 The search runs for the chosen method and for the other one. The report gives
 both minima and the other method's factor on the critical circle.
+Where the ground both rises and falls, the reply gives the lowest factor
+found for sliding left and for sliding right with the chosen method. The
+lower one governs. The structured result includes both circles in
+`slip_to_left` and `slip_to_right`, with null for a direction where the
+search found no valid circle.
 
 ### Phreatic level and defaults
 
@@ -342,6 +385,11 @@ especially after a rapid fall in river level.
 - **No surcharge** unless you give one (e.g. 13 kPa traffic: `BELASTING=13:2:6`).
 
 ### Output
+
+Run again with the same section and options, the command replaces its earlier
+result. A result drawn with version 2026.52.3 or older does not say which
+calculation it belongs to. It stays, and the reply gives its name, factor and
+place, so that you can look at it and erase it yourself.
 
 - **The drawing**, at 1:1:
   - the section with the soil in colour, the ground and the phreatic line;

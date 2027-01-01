@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 
 use super::soil::{Params, GAMMA_W};
@@ -25,7 +27,7 @@ impl Method {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SBand {
     pub top: f64,
     pub bottom: f64,
@@ -42,7 +44,8 @@ pub struct Load {
 #[derive(Clone, Debug)]
 pub struct Section {
     pub surface: Vec<[f64; 2]>,
-    pub columns: Vec<(f64, Vec<SBand>)>,
+    column_ends: Vec<(f64, Vec<SBand>)>,
+    boundaries: Vec<Vec<[f64; 2]>>,
     pub units: Vec<Params>,
     pub phreatic: Water,
     pub load: Option<Load>,
@@ -65,6 +68,48 @@ fn interp(line: &[[f64; 2]], x: f64) -> Option<f64> {
     Some(if d.abs() < 1e-12 { b[1] } else { a[1] + (b[1] - a[1]) * (x - a[0]) / d })
 }
 
+fn layer_boundaries(columns: &[(f64, Vec<SBand>)]) -> Vec<Vec<[f64; 2]>> {
+    let mut ended = Vec::new();
+    let mut open: BTreeMap<(usize, usize), Vec<[f64; 2]>> = BTreeMap::new();
+    for (x, bands) in columns {
+        let mut seen = BTreeMap::new();
+        let mut reached = BTreeMap::new();
+        for band in bands.iter().rev() {
+            let nth = *seen.entry(band.unit).and_modify(|n| *n += 1).or_insert(0);
+            let mut line = open.remove(&(band.unit, nth)).unwrap_or_default();
+            line.push([*x, band.bottom]);
+            reached.insert((band.unit, nth), line);
+        }
+        ended.extend(std::mem::replace(&mut open, reached).into_values());
+    }
+    ended.extend(open.into_values());
+    let across: Vec<Vec<[f64; 2]>> = ended.iter().filter(|line| line.len() < columns.len()).map(|line| level_to_the_ends(line, columns)).collect();
+    ended.extend(across);
+    ended
+}
+
+fn level_to_the_ends(line: &[[f64; 2]], columns: &[(f64, Vec<SBand>)]) -> Vec<[f64; 2]> {
+    let (start, end) = (columns[0].0, columns[columns.len() - 1].0);
+    let (left, right) = (line[0], line[line.len() - 1]);
+    let mut across = vec![[start, left[1]]];
+    across.extend(line);
+    across.push([end, right[1]]);
+    across.dedup();
+    across
+}
+
+fn distance(line: &[[f64; 2]], [x, z]: [f64; 2]) -> f64 {
+    let to = |[a, b]: [f64; 2]| (x - a).hypot(z - b);
+    line.windows(2)
+        .map(|pair| {
+            let (dx, dz) = (pair[1][0] - pair[0][0], pair[1][1] - pair[0][1]);
+            let along = ((x - pair[0][0]) * dx + (z - pair[0][1]) * dz) / (dx * dx + dz * dz);
+            let t = along.clamp(0.0, 1.0);
+            to([pair[0][0] + t * dx, pair[0][1] + t * dz])
+        })
+        .fold(to(line[0]), f64::min)
+}
+
 impl Section {
     pub fn ground(&self, x: f64) -> f64 {
         interp(&self.surface, x).unwrap_or(0.0)
@@ -74,14 +119,36 @@ impl Section {
         interp(&self.phreatic.line, x).unwrap_or(f64::MIN)
     }
 
+    pub fn new(surface: &[[f64; 2]], columns: Vec<(f64, Vec<SBand>)>, units: Vec<Params>, line: Vec<[f64; 2]>, load: Option<Load>, base: f64) -> Self {
+        let mut corners = vec![surface[0]];
+        for points in surface.windows(3) {
+            let [[x, z], [a, b], [y, h]] = [points[0], points[1], points[2]];
+            if ((b - z) * (y - x) - (h - z) * (a - x)).abs() > 1e-9 * (y - x) {
+                corners.push([a, b]);
+            }
+        }
+        corners.push(*surface.last().unwrap());
+        let phreatic = Water::new(&corners, line);
+        let boundaries = layer_boundaries(&columns);
+        let mut columns = columns.into_iter().peekable();
+        let mut ends: Vec<(f64, Vec<SBand>)> = Vec::new();
+        while let Some((x, mut bands)) = columns.next() {
+            if let Some(first) = bands.first_mut() {
+                first.top = f64::INFINITY;
+            }
+            let right = columns.peek().map_or(f64::INFINITY, |next| (x + next.0) / 2.0);
+            if let Some(last) = ends.last_mut().filter(|last| last.1 == bands) {
+                last.0 = right;
+            } else {
+                ends.push((right, bands));
+            }
+        }
+        Self { surface: corners, column_ends: ends, boundaries, units, phreatic, load, base }
+    }
+
     fn column(&self, x: f64) -> &[SBand] {
-        let i = self.columns.partition_point(|c| c.0 < x);
-        let pick = match (i.checked_sub(1), self.columns.get(i)) {
-            (Some(a), Some(b)) => if x - self.columns[a].0 <= b.0 - x { a } else { i },
-            (Some(a), None) => a,
-            (None, _) => 0,
-        };
-        self.columns.get(pick).map(|c| c.1.as_slice()).unwrap_or(&[])
+        let i = self.column_ends.partition_point(|c| c.0 < x);
+        self.column_ends.get(i).map(|c| c.1.as_slice()).unwrap_or(&[])
     }
 
     pub fn unit_at(&self, x: f64, z: f64) -> usize {
@@ -261,6 +328,79 @@ pub struct Cut {
     pub submerged: bool,
 }
 
+fn slice_edges(sec: &Section, c: &Circle, xa: f64, xb: f64, n: usize) -> Vec<f64> {
+    let mut breaks = vec![xa, xb];
+    let mut include = |x: f64| {
+        if xa < x && x < xb {
+            breaks.push(x);
+        }
+    };
+    for &[x, _] in &sec.surface {
+        include(x);
+    }
+    if let Some(load) = sec.load {
+        include(load.from);
+        include(load.to);
+    }
+    for face in &sec.phreatic.faces {
+        if face.left[2] == 0.0 { include(face.left[0]) }
+        if face.right[2] == 0.0 { include(face.right[0]) }
+    }
+    let mut left = xa;
+    for &(right, ref column) in &sec.column_ends {
+        if right <= left { continue }
+        let end = right.min(xb);
+        include(end);
+        for layer in column.iter().skip(1) {
+            let dz = c.zc - layer.top;
+            if (0.0..=c.r).contains(&dz) {
+                let dx = ((c.r - dz) * (c.r + dz)).sqrt();
+                for x in [c.xc - dx, c.xc + dx] {
+                    if left < x && x < end { include(x) }
+                }
+            }
+        }
+        if end == xb { break }
+        left = end;
+    }
+    let mut left = xa;
+    for right in sec.phreatic.line.iter().map(|p| p[0]).filter(|x| *x > xa && *x < xb).chain([xb]) {
+        include(right);
+        let z = sec.water(left);
+        let (dx, dz) = (right - left, sec.water(right) - z);
+        if dx <= 0.0 { continue }
+        let len = dx.hypot(dz);
+        let (tx, tz) = (dx / len, dz / len);
+        let offset = (c.zc - z) * tx - (c.xc - left) * tz;
+        if offset.abs() < c.r {
+            let half = ((c.r - offset) * (c.r + offset)).sqrt();
+            for d in [-half, half] {
+                let x = c.xc + offset * tz + d * tx;
+                if left < x && x < right && z + (x - left) * dz / dx <= c.zc {
+                    include(x);
+                }
+            }
+        }
+        left = right;
+    }
+    breaks.sort_by(f64::total_cmp);
+    breaks.dedup_by(|a, b| (*a - *b).abs() < 1e-8);
+    let angle = |x: f64| ((x - c.xc) / c.r).clamp(-1.0, 1.0).asin();
+    let step = (angle(xb) - angle(xa)) / n as f64;
+    let mut edges = Vec::with_capacity(n + breaks.len());
+    for w in breaks.windows(2) {
+        edges.push(w[0]);
+        let start = angle(w[0]);
+        let span = angle(w[1]) - start;
+        let count = (span / step).ceil() as usize;
+        for i in 1..count {
+            edges.push(c.xc + c.r * (start + span * i as f64 / count as f64).sin());
+        }
+    }
+    edges.push(xb);
+    edges
+}
+
 pub fn slices(sec: &Section, c: &Circle, n: usize) -> Option<Cut> {
     let (x0, x1) = (sec.surface.first()?[0], sec.surface.last()?[0]);
     let lo = (c.xc - c.r).max(x0);
@@ -302,24 +442,23 @@ pub fn slices(sec: &Section, c: &Circle, n: usize) -> Option<Cut> {
         runs.push((s, hi, open, true));
     }
     let (xa, xb, open_a, open_b) = runs.into_iter().max_by(|p, q| (p.1 - p.0).total_cmp(&(q.1 - q.0)))?;
-    if open_a || open_b || xb - xa < 0.5 {
+    if open_a || open_b || xb - xa < 0.5 || arc(c.xc.clamp(xa, xb)) < sec.base - 1e-6 {
         return None;
     }
-    let mut out = Vec::with_capacity(n);
-    let bw = (xb - xa) / n as f64;
+    let edges = slice_edges(sec, c, xa, xb, n);
+    let mut out = Vec::with_capacity(edges.len() - 1);
     let mut depth = 0.0f64;
     let mut water = WaterLoad::default();
     let faces = &sec.phreatic.faces;
     let mut faces = &faces[faces.partition_point(|face| face.right[0] <= xa)..];
     let has_water = faces.first().is_some_and(|face| face.left[0] < xb);
     let mut left_thrust = 0.0;
-    for i in 0..n {
-        let x = xa + (i as f64 + 0.5) * bw;
+    for pair in edges.windows(2) {
+        let (left, right) = (pair[0], pair[1]);
+        let bw = right - left;
+        let x = (left + right) / 2.0;
         let z_top = sec.ground(x);
         let z_base = arc(x);
-        if z_base < sec.base - 1e-6 {
-            return None;
-        }
         depth = depth.max(z_top - z_base);
         let alpha = ((x - c.xc) / c.r).clamp(-1.0, 1.0).asin();
         let zw = sec.water(x);
@@ -330,11 +469,9 @@ pub fn slices(sec: &Section, c: &Circle, n: usize) -> Option<Cut> {
             }
         }
         let u = GAMMA_W * (zw - z_base).max(0.0);
-        let unit = sec.unit_at(x, z_base + 1e-6);
+        let unit = sec.unit_at(x, z_base);
         let p = &sec.units[unit];
         let mut load = WaterLoad::default();
-        let left = xa + i as f64 * bw;
-        let right = if i + 1 == n { xb } else { xa + (i + 1) as f64 * bw };
         while let Some(face) = faces.first() {
             if face.left[0] >= right { break }
             if face.right[0] > left {
@@ -346,7 +483,7 @@ pub fn slices(sec: &Section, c: &Circle, n: usize) -> Option<Cut> {
         water.horizontal += load.horizontal;
         water.downward += load.downward;
         water.clockwise_moment += load.clockwise_moment;
-        let right_thrust = if has_water && i + 1 < n {
+        let right_thrust = if has_water && right < xb {
             let head = sec.water(right);
             let bottom = arc(right);
             let height = (head.min(sec.ground(right)) - bottom).max(0.0);
@@ -367,14 +504,18 @@ pub fn slices(sec: &Section, c: &Circle, n: usize) -> Option<Cut> {
     Some(Cut { slices: out, entry: xa, exit: xb, depth, water, radius: c.r, submerged })
 }
 
+const BALANCED: f64 = 2e-4;
+
 pub fn factor(cut: &Cut, method: Method) -> Option<(f64, f64)> {
     let slices = &cut.slices;
     let weight = |s: &Slice| if cut.submerged { s.w - GAMMA_W * (s.z_top - s.z_base) * s.b } else { s.w };
-    let mut drive: f64 = slices.iter().map(|s| weight(s) * s.alpha.to_radians().sin()).sum();
+    let along = |s: &Slice| weight(s) * s.alpha.to_radians().sin();
+    let mut drive: f64 = slices.iter().map(along).sum();
+    let gross: f64 = slices.iter().map(|s| along(s).abs()).sum();
     if !cut.submerged {
         drive += cut.water.clockwise_moment / cut.radius;
     }
-    if drive.abs() < 1e-9 {
+    if drive.abs() <= BALANCED * gross {
         return None;
     }
     let dir = drive.signum();
@@ -399,18 +540,25 @@ pub fn factor(cut: &Cut, method: Method) -> Option<(f64, f64)> {
     match method {
         Method::Fellenius => Some((f0, dir)),
         Method::Bishop => {
+            let mut terms = Vec::with_capacity(slices.len());
+            for s in slices {
+                let a = dir * s.alpha.to_radians();
+                let t = s.phi.to_radians().tan();
+                let sin = a.sin();
+                let toe = (sin - s.b / (2.0 * cut.radius)).min(0.0);
+                let toe_cos = (1.0 - toe * toe).max(0.0).sqrt();
+                let vertical = if cut.submerged { weight(s) } else { s.w + s.water.downward - s.u * s.b };
+                let strength = s.c * s.b + vertical.max(0.0) * t;
+                terms.push((strength, a.cos(), sin * t, toe_cos, toe * t));
+            }
             let mut f = f0.max(0.05);
             for _ in 0..200 {
                 let mut num = 0.0;
-                for s in slices {
-                    let a = dir * s.alpha.to_radians();
-                    let t = s.phi.to_radians().tan();
-                    let m = a.cos() + a.sin() * t / f;
-                    if m < 0.2 {
+                for &(strength, cos, friction, toe_cos, toe_friction) in &terms {
+                    if toe_cos + toe_friction / f < 0.2 {
                         return None;
                     }
-                    let vertical = if cut.submerged { weight(s) } else { s.w + s.water.downward - s.u * s.b };
-                    num += (s.c * s.b + vertical.max(0.0) * t) / m;
+                    num += strength / (cos + friction / f);
                 }
                 let next = num / d;
                 if (next - f).abs() < 1e-7 {
@@ -463,6 +611,8 @@ pub fn evaluate(sec: &Section, c: &Circle, s: &Search, method: Method) -> Option
 #[derive(Clone, Debug, Serialize)]
 pub struct Outcome {
     pub critical: Trial,
+    pub left: Option<Trial>,
+    pub right: Option<Trial>,
     pub grid: Vec<[f64; 3]>,
     pub grid_box: [f64; 4],
     pub tried: usize,
@@ -490,12 +640,49 @@ fn refine_through_crossings(sec: &Section, s: &Search, mut best: Trial, tried: &
             let r = (xc - entry).hypot(zc - za);
             *tried += 1;
             if let Some(t) = evaluate(sec, &Circle { xc, zc, r }, s, s.method) {
-                if t.f < best.f {
+                if t.direction == best.direction && t.f < best.f {
                     best = t;
                 }
             }
         }
         scale *= 0.5;
+    }
+}
+
+fn refine(sec: &Section, s: &Search, mut cur: Trial, mut steps: [f64; 3], tried: &mut usize) -> Trial {
+    while steps.iter().any(|d| *d > MIN_STEP) {
+        let mut moved = false;
+        for k in 0..3 {
+            for sign in [-1.0, 1.0] {
+                let c = cur.circle;
+                let zt = c.zc - c.r;
+                let (mut xc, mut zc, mut zt2) = (c.xc, c.zc, zt);
+                match k {
+                    0 => xc += sign * steps[0],
+                    1 => zc += sign * steps[1],
+                    _ => zt2 += sign * steps[2],
+                }
+                *tried += 1;
+                if let Some(t) = evaluate(sec, &Circle { xc, zc, r: zc - zt2 }, s, s.method) {
+                    if t.direction == cur.direction && t.f < cur.f - 1e-9 {
+                        cur = t;
+                        moved = true;
+                    }
+                }
+            }
+        }
+        if !moved {
+            for d in steps.iter_mut() {
+                *d *= 0.5;
+            }
+        }
+    }
+    refine_through_crossings(sec, s, cur, tried)
+}
+
+fn keep_lower(best: &mut Option<Trial>, trial: Trial) {
+    if best.as_ref().is_none_or(|b| trial.f < b.f) {
+        *best = Some(trial);
     }
 }
 
@@ -512,71 +699,65 @@ pub fn search(sec: &Section, s: &Search) -> Option<Outcome> {
     if face_top > zmin {
         levels.extend((0..6).map(|i| zmin + (face_top - zmin) * (i as f64 + 0.5) / 6.0));
     }
-    for (_, col) in &sec.columns {
-        for b in col {
-            if b.bottom < zmax && b.bottom > deepest {
-                levels.push(b.bottom - 0.01);
-            }
-        }
-    }
     levels.sort_by(|a, b| b.total_cmp(a));
     levels.dedup_by(|a, b| (*a - *b).abs() < 0.02);
-    let mut best: Option<Trial> = None;
-    let mut tried = 0usize;
+    let tangents = levels.len() + sec.boundaries.len();
+    let mut starts = vec![[None, None]; tangents];
+    let mut tried = 0;
     let mut grid = Vec::new();
-    let keep = |t: Option<Trial>, best: &mut Option<Trial>| {
-        if let Some(t) = t {
-            if best.as_ref().is_none_or(|b| t.f < b.f) {
-                *best = Some(t);
-            }
-        }
-    };
-    for i in 0..s.nx {
+    let centres_at = |i: usize| {
         let xc = gx0 + (gx1 - gx0) * i as f64 / (s.nx - 1).max(1) as f64;
+        let mut best = vec![[None, None]; tangents];
+        let mut lowest = Vec::new();
+        let mut tried = 0;
         for j in 0..s.nz {
             let zc = gz0 + (gz1 - gz0) * j as f64 / (s.nz - 1).max(1) as f64;
-            let mut here: Option<Trial> = None;
-            for zt in &levels {
-                tried += 1;
-                keep(evaluate(sec, &Circle { xc, zc, r: zc - zt }, s, s.method), &mut here);
-            }
-            if let Some(t) = &here {
-                grid.push([xc, zc, t.f]);
-            }
-            keep(here, &mut best);
-        }
-    }
-    let mut cur = best?;
-    let mut steps = [(gx1 - gx0) / (s.nx - 1).max(1) as f64, (gz1 - gz0) / (s.nz - 1).max(1) as f64, (zmin - deepest) / s.tangents.max(2) as f64];
-    while steps.iter().any(|d| *d > MIN_STEP) {
-        let mut moved = false;
-        for k in 0..3 {
-            for sign in [-1.0, 1.0] {
-                let c = cur.circle;
-                let zt = c.zc - c.r;
-                let (mut xc, mut zc, mut zt2) = (c.xc, c.zc, zt);
-                match k {
-                    0 => xc += sign * steps[0],
-                    1 => zc += sign * steps[1],
-                    _ => zt2 += sign * steps[2],
+            let at_levels = levels.iter().map(|zt| zc - zt);
+            let at_boundaries = sec.boundaries.iter().map(|line| distance(line, [xc, zc]) + 0.01);
+            let mut here = f64::INFINITY;
+            for (r, [left, right]) in at_levels.chain(at_boundaries).zip(&mut best) {
+                if zc - r <= deepest - 0.01 {
+                    continue;
                 }
                 tried += 1;
-                if let Some(t) = evaluate(sec, &Circle { xc, zc, r: zc - zt2 }, s, s.method) {
-                    if t.f < cur.f - 1e-9 {
-                        cur = t;
-                        moved = true;
-                    }
+                if let Some(t) = evaluate(sec, &Circle { xc, zc, r }, s, s.method) {
+                    here = here.min(t.f);
+                    keep_lower(if t.direction > 0.0 { left } else { right }, t);
                 }
             }
-        }
-        if !moved {
-            for d in steps.iter_mut() {
-                *d *= 0.5;
+            if here.is_finite() {
+                lowest.push([xc, zc, here]);
             }
         }
-    }
-    let critical = refine_through_crossings(sec, s, cur, &mut tried);
-    Some(Outcome { critical, grid, grid_box: [gx0, gz0, gx1, gz1], tried })
+        (best, lowest, tried)
+    };
+    let workers = crate::cores::count().min(8);
+    crate::cores::in_order(s.nx, workers, || &centres_at, |(best, lowest, more)| {
+        for (start, found) in starts.iter_mut().flatten().zip(best.into_iter().flatten()) {
+            if let Some(t) = found {
+                keep_lower(start, t);
+            }
+        }
+        grid.extend(lowest);
+        tried += more;
+        true
+    });
+    let steps = [(gx1 - gx0) / (s.nx - 1).max(1) as f64, (gz1 - gz0) / (s.nz - 1).max(1) as f64, (zmin - deepest) / s.tangents.max(2) as f64];
+    let mut minima = [None, None];
+    let starts: Vec<(usize, Trial)> = starts.into_iter().flat_map(|pair| pair.into_iter().enumerate()).filter_map(|(side, start)| Some((side, start?))).collect();
+    let refined = |i: usize| {
+        let (side, start) = &starts[i];
+        let mut tried = 0;
+        (*side, refine(sec, s, start.clone(), steps, &mut tried), tried)
+    };
+    crate::cores::in_order(starts.len(), workers, || &refined, |(side, trial, more)| {
+        keep_lower(&mut minima[side], trial);
+        tried += more;
+        true
+    });
+    let [left, right] = minima;
+    let critical = left.iter().chain(&right).min_by(|a, b| a.f.total_cmp(&b.f))?.clone();
+    Some(Outcome { critical, left, right, grid, grid_box: [gx0, gz0, gx1, gz1], tried })
 }
 
 #[cfg(test)]
@@ -590,8 +771,7 @@ mod tests {
         p.phi = phi;
         p.gamma = gamma;
         p.gamma_sat = gamma;
-        let phreatic = Water::new(&surface, vec![[0.0, base - 100.0]]);
-        Section { surface, columns: vec![(0.0, vec![SBand { top: 1000.0, bottom: base, unit: 0 }])], units: vec![p], phreatic, load: None, base }
+        Section::new(&surface, vec![(0.0, vec![SBand { top: 1000.0, bottom: base, unit: 0 }])], vec![p], vec![[0.0, base - 100.0]], None, base)
     }
 
     #[test]

@@ -44,8 +44,10 @@ parcel	en	parcels;lots;cadastre;cadastral;property;title
 parcel	fr	parcelles;cadastre;cadastral
 parcel	de	Flurstücke;Kataster;Grundstücke
 parcel	es	parcelas;catastro
-boundary	nl	grenzen;erfgrens;gemeentegrens;plangrens
-boundary	en	boundaries;border;limits
+classified_area	nl	bodem;bodemkaart;bodemtype;grondsoort;landgebruik;grondgebruik;landbedekking;bodemgebruik;bodembedekking
+classified_area	en	soil;soils;soil map;soil type;land use;land cover
+boundary	nl	grenzen;erfgrens;gemeentegrens;plangrens;bestemming;bestemmingsplan;bestemmingsgebied;omgevingsplan;zonering
+boundary	en	boundaries;border;limits;zoning;zoning map;zoning district;planning zone
 boundary	fr	limites;frontière
 boundary	de	Grenzen
 boundary	es	límites;linderos

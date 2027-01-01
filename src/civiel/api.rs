@@ -74,10 +74,11 @@ const SETTINGS: &[&str] = &[
 ];
 
 impl Args {
-    pub fn line_with(&self, command: &str, key: &str, value: &str, without: &[&str]) -> String {
-        let mut kept: BTreeMap<String, String> = self.kv.iter().filter(|(k, _)| !without.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
-        kept.insert(key.into(), value.into());
-        format!("{command} {}", spelled(&kept))
+    pub fn line_with(&self, command: &str, set: &[(&str, &str)], without: &[&str]) -> String {
+        let mut kept: BTreeMap<String, String> = self.kv.iter().filter(|(k, _)| *k != "ID" && !without.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+        kept.extend(set.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        let words = self.words.iter().map(|word| quoted(word));
+        std::iter::once(command.to_owned()).chain(words).chain(Some(spelled(&kept)).filter(|keys| !keys.is_empty())).collect::<Vec<_>>().join(" ")
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &str> { self.kv.keys().map(String::as_str) }
@@ -353,9 +354,10 @@ const HEIGHT_UNIT: &str = "hoogte_eenheid_melding";
 pub const POINT_CLASSES: &str = "punten_per_klasse";
 pub const OLDER_EDITION: &str = "ahn_editie_melding";
 pub const LEFT_EMPTY: &str = "ahn_leeg_melding";
+pub const WITHHELD: &str = "vervallen_punten_melding";
 
 fn with_notes_from(mut message: String, data: &Map<String, Value>) -> String {
-    for note in ["hoogtereferentie_melding", HEIGHT_UNIT, LEFT_EMPTY, POINT_CLASSES].iter().filter_map(|k| data.get(*k)?.as_str()) {
+    for note in ["hoogtereferentie_melding", HEIGHT_UNIT, LEFT_EMPTY, POINT_CLASSES, WITHHELD].iter().filter_map(|k| data.get(*k)?.as_str()) {
         if !message.contains(note) {
             message.push(' ');
             message.push_str(note);
