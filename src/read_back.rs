@@ -52,7 +52,7 @@ fn cautions() -> Result<Vec<String>, String> {
 }
 
 pub fn said(message: &str) -> Result<String, String> {
-    let cautions = cautions()?;
+    let cautions: Vec<String> = cautions()?.into_iter().chain(bridge::told_of_texts_left_out()).collect();
     if cautions.is_empty() || message.is_empty() {
         return Ok(message.to_owned());
     }

@@ -444,13 +444,17 @@ pub fn gather_from(
             part.axes.push(name.clone());
             part.at.extend(segs().flat_map(|s| [s.at(0.0).0, s.at(s.length()).0]));
         }
+        let design = super::corridor::profile_of(doc, e.common().handle, &al.name).unwrap_or_else(|why| {
+            model.ground_warning = Some(match model.ground_warning.take() { Some(said) => format!("{said}. {why}"), None => why });
+            None
+        });
         model.axes.push(Axis {
             id: data_value(e, SOURCE_ID).filter(|_| name == raw),
             name,
             start: al.start,
             segs: segs().collect(),
             ground: profile,
-            design: super::corridor::profile_of(doc, e.common().handle, &al.name),
+            design,
         });
     }
 

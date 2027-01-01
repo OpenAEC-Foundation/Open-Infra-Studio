@@ -107,8 +107,11 @@ impl<'a> Reader<'a> {
             "doel" => entity(rest).map(line_fingerprint),
             "profiel" => {
                 let axis = Alignment::from_entity(entity(rest)?)?;
-                let pvis = corridor::profile_of(doc, api::parse_handle(rest).ok()?, &axis.name);
-                Some(pvis.map_or_else(|| "geen".into(), |p| profile_fingerprint(&p)))
+                Some(match corridor::profile_of(doc, api::parse_handle(rest).ok()?, &axis.name) {
+                    Ok(None) => "geen".into(),
+                    Ok(Some(pvis)) => profile_fingerprint(&pvis),
+                    Err(_) => "onleesbaar".into(),
+                })
             }
             "profieltype" => {
                 let a = profieltype::find(rest).ok()?;
@@ -261,8 +264,11 @@ impl Older {
     }
 }
 
-fn off_profile(points: impl Iterator<Item = [f64; 3]>, axis: &Alignment, pvis: Option<&[Pvi]>, f: f64, strictly_on: bool) -> Option<&'static str> {
-    let pvis = pvis?;
+fn off_profile(points: impl Iterator<Item = [f64; 3]>, axis: &Alignment, design: &Result<Option<Vec<Pvi>>, String>, f: f64, strictly_on: bool) -> Option<&'static str> {
+    let pvis = match design {
+        Ok(pvis) => pvis.as_deref()?,
+        Err(_) => return Some(tr("het ontwerpprofiel is niet volledig leesbaar", "the design profile cannot be read in full")),
+    };
     let mut off = None;
     for p in points {
         let (s, o) = axis.station_offset([p[0], p[1]]);
@@ -288,7 +294,7 @@ fn older(doc: &CadDocument, recorded: &HashSet<Handle>, f: f64) -> Result<Vec<Ol
                     EntityType::Polyline3D(p) if data_value(e, "corridor").is_some() => Some(p),
                     _ => None,
                 });
-                off_profile(lines.flat_map(|p| p.vertices.iter().map(|v| [v.position.x, v.position.y, v.position.z])), &al, pvis.as_deref(), f, true)
+                off_profile(lines.flat_map(|p| p.vertices.iter().map(|v| [v.position.x, v.position.y, v.position.z])), &al, &pvis, f, true)
             }
         };
         out.push(Older { name: c.name, first: c.first, corridor_on: c.axis, off });
@@ -308,7 +314,7 @@ fn older(doc: &CadDocument, recorded: &HashSet<Handle>, f: f64) -> Result<Vec<Ol
                     let axes = as_profiel::axes_named(doc, &data_value(e, "hoofdweg")?);
                     let [(axis, _, al)] = axes.as_slice() else { return None };
                     let pvis = corridor::profile_of(doc, *axis, &al.name);
-                    off_profile(terrein::triangles_of(e).into_iter().flatten(), al, pvis.as_deref(), f, false)
+                    off_profile(terrein::triangles_of(e).into_iter().flatten(), al, &pvis, f, false)
                 })
                 .flatten();
             let name = match kind.as_str() {

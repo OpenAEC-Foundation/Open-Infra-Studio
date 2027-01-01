@@ -102,7 +102,7 @@ fn members(e: &EntityType, blocks: &Blocks, depth: usize, out: &mut HashMap<Stri
 
 fn size_of_the_block(block: &str, source: Option<&LegendSource>) -> [f64; 4] {
     let in_the_drawing = source.and_then(|source| source.blocks.as_ref()?.defs.get(&block.to_uppercase()));
-    let as_delivered = if in_the_drawing.is_none() { crate::basisdata::bgt_geometry(block).ok() } else { None };
+    let as_delivered = if in_the_drawing.is_none() { crate::basisdata::symbol_geometry(block).ok() } else { None };
     let parts = in_the_drawing.or(as_delivered.as_ref()).into_iter().flatten().filter(|e| !matches!(e, EntityType::AttributeDefinition(_)));
     let boxes = parts.map(|e| e.as_entity().bounding_box()).map(|b| [b.min.x, b.min.y, b.max.x, b.max.y]);
     boxes.reduce(bridge::union).unwrap_or([-1.0, -1.0, 1.0, 1.0])
