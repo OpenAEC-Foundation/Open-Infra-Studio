@@ -416,10 +416,10 @@ fn run_geotechnics(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<a
             job(host, tr("Grondprofiel", "Soil profile"), id, move |p| profile::soil_profile(&o, req, p));
         }
         "CIV_SLOPE_STABILITY" => {
-            if args.str("LIJN").is_none() && args.str("AS").is_none() && host.selection().len() != 1 {
+            let (o, req) = section::Request::of(args, &base)?;
+            if req.place == section::Place::Line(None) && host.selection().len() != 1 {
                 return Err(tr("selecteer eerst één lijn dwars over het talud, of geef LIJN=<handle> of AS=<handle> STATION=<m>", "select one line across the slope first, or give LIJN=<handle> or AS=<handle> STATION=<m>").into());
             }
-            let (o, req) = section::Request::of(args, &base)?;
             let req = section::Request { at, ..req };
             job(host, tr("Taludstabiliteit", "Slope stability"), id, move |p| section::stability_command(&o, req, p));
         }

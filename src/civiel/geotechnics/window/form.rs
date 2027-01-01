@@ -37,9 +37,10 @@ pub(super) enum Change {
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct Layer {
     pub fields: [String; 6],
-    pub estimated: [bool; 4],
     #[serde(default)]
     pub typical: usize,
+    #[serde(default)]
+    checked: Option<bool>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -70,6 +71,7 @@ pub(super) struct Form {
     pub draw_early: bool,
     pub result: Option<(CivielOptions, Arc<Calculation>)>,
     pub run: u64,
+    pub sampled: u64,
 }
 
 impl Default for Form {
@@ -96,6 +98,7 @@ impl Default for Form {
             draw_early: false,
             result: None,
             run: 0,
+            sampled: 0,
         }
     }
 }
@@ -127,6 +130,11 @@ pub(super) fn typical_names() -> Vec<String> {
     std::iter::once(tr("kies…", "choose…").to_string()).chain(soil::TABLE.iter().map(|r| r.label().to_string())).collect()
 }
 
+fn strength_of(row: &soil::Row) -> [f64; 4] {
+    let p = row.params();
+    [p.gamma, p.gamma_sat, p.c, p.phi]
+}
+
 impl Layer {
     pub fn cells(&self, first: bool) -> [String; 6] {
         let mut cells = self.fields.clone();
@@ -151,19 +159,15 @@ impl Layer {
         for (n, key) in LAYER_TEXTS.iter().enumerate().filter(|(n, _)| !(first && *n == TOP)) {
             if let Some(Value::Text(now)) = values.get(*key).filter(|now| **now != Value::Text(self.fields[n].clone())) {
                 self.fields[n] = now.clone();
-                if n >= STRENGTH {
-                    self.estimated[n - STRENGTH] = false;
-                }
             }
         }
         match values.get("checked") {
-            Some(Value::Bool(now)) if *now != checked => self.estimated = [!now; 4],
+            Some(Value::Bool(now)) if *now != checked => self.checked = Some(*now),
             _ => {}
         }
         match values.get("typical") {
             Some(Value::Choice { index, .. }) if *index != self.typical => {
-                self.typical = *index;
-                self.take_typical_values();
+                self.take_typical_values(*index);
             }
             _ => {}
         }
@@ -174,19 +178,26 @@ impl Layer {
     }
 
     pub fn is_estimated(&self) -> bool {
-        self.estimated.contains(&true)
+        let Some(row) = self.row() else { return false };
+        let untouched = || self.fields[STRENGTH..].iter().zip(strength_of(row)).any(|(field, v)| value(field) == Some(v));
+        self.checked.map_or_else(untouched, |checked| !checked)
     }
 
-    pub fn take_typical_values(&mut self) {
-        let Some(row) = self.typical.checked_sub(1).and_then(|i| soil::TABLE.get(i)) else { return };
-        let p = row.params();
-        if self.fields[0].trim().is_empty() {
+    fn row(&self) -> Option<&'static soil::Row> {
+        self.typical.checked_sub(1).and_then(|i| soil::TABLE.get(i))
+    }
+
+    fn take_typical_values(&mut self, typical: usize) {
+        let name_was_filled_in = self.fields[0].trim().is_empty() || self.row().is_some_and(|row| row.is_called(&self.fields[0]));
+        self.typical = typical;
+        let Some(row) = self.row() else { return };
+        if name_was_filled_in {
             self.fields[0] = row.label().into();
         }
-        for (field, v) in self.fields[STRENGTH..].iter_mut().zip([p.gamma, p.gamma_sat, p.c, p.phi]) {
+        for (field, v) in self.fields[STRENGTH..].iter_mut().zip(strength_of(row)) {
             *field = typed(v);
         }
-        self.estimated = [true; 4];
+        self.checked = None;
     }
 
     fn strength(&self) -> Result<[f64; 4], String> {
@@ -202,6 +213,9 @@ impl Layer {
         if c < 0.0 || !(0.0..90.0).contains(&phi) {
             return Err(tr("c' mag niet negatief zijn en φ' ligt tussen 0 en 90°", "c' cannot be negative and φ' lies between 0 and 90°").into());
         }
+        if c == 0.0 && phi == 0.0 {
+            return Err(soil::no_strength().into());
+        }
         Ok(values)
     }
 }
@@ -214,6 +228,8 @@ impl Form {
         self.result = None;
         self.older.clear();
         self.next_run();
+        self.sampling = false;
+        self.sampled += 1;
     }
 
     pub fn choose(&mut self, tab: Option<u64>, line: Handle, across: bool, station: f64) {
@@ -231,7 +247,6 @@ impl Form {
 
     pub fn next_run(&mut self) -> u64 {
         self.run += 1;
-        self.sampling = false;
         self.calculating = false;
         self.draw_early = false;
         self.result = None;
@@ -390,7 +405,7 @@ impl Form {
                 return Err(about(i, tr("de bovenkant moet lager liggen dan die van de laag erboven", "the top must be below the top of the layer above")));
             }
             above = top;
-            let values = layer.strength().map_err(|why| about(i, &why))?;
+            let values = layer.strength().map_err(|why| about(i, &format!("{name}, {why}")))?;
             let code = soil::code(name);
             if given.insert(code.clone(), values).is_some_and(|earlier| earlier != values) {
                 return Err(about(i, tr("een andere laag met deze naam heeft andere waarden", "another layer with this name has other values")));

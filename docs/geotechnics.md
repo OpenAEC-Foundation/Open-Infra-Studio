@@ -101,7 +101,7 @@ The report keeps the source of every value. Overridden values are marked as
 "own values".
 
 Slope stability also takes soils of your own, with a name you choose. Each
-one needs `g`, `gsat`, `c` and `phi` in `GROND=`; `c` and `phi` may be 0:
+one needs `g`, `gsat`, `c` and `phi` in `GROND=`; `c` or `phi` may be 0, not both:
 
 ```
 CIV_SLOPE_STABILITY LIJN=2F1 LAGEN=6:Fill;1.5:U2 BASIS=-10
@@ -257,6 +257,11 @@ The window builds that same command, so both give the same factors.
 Where the section crosses a hole in the ground, it runs straight across. The
 reply starts with the distances and the drawn section repeats them, because F
 can be too high. A single missing sample of at most 0.25 m is left out.
+
+Where the ground covers only the middle or one end of the line, the section
+covers that part, and the reply and the drawing say so. Distances still count
+from the start of the line. A line with ground under less than half of it is
+refused.
 
 If the governing slip comes within 0.50 m of either end or the base of
 the last layer, the reply warns before giving F. A longer or deeper section

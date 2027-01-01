@@ -39,7 +39,7 @@ pub fn open(host: &mut dyn HostApi) {
     };
     let window = Window { form: Arc::new(Mutex::new(form)), picking: !selected };
     if selected {
-        window.sample(false, true);
+        window.sample(false);
     }
     bridge::start_interactive(host, Box::new(window));
 }
@@ -68,12 +68,14 @@ fn show(shared: &Arc<Mutex<Form>>) {
     }
 }
 
-fn sample(shared: &Arc<Mutex<Form>>, then_calculate: bool, just_opened: bool) {
-    let (run, asked) = {
+fn sample(shared: &Arc<Mutex<Form>>, then_calculate: bool) {
+    let (run, sampled, asked) = {
         let mut form = shared.lock().unwrap();
         form.profile = None;
         form.problem = None;
-        (form.next_run(), form.place().map(|place| (form.options(), place, form.extension())))
+        form.sampling = false;
+        form.sampled += 1;
+        (form.next_run(), form.sampled, form.place().map(|place| (form.options(), place, form.extension())))
     };
     let (options, place, extension) = match asked {
         Ok((options, place, Ok(extension))) => (options, place, extension),
@@ -89,7 +91,7 @@ fn sample(shared: &Arc<Mutex<Form>>, then_calculate: bool, just_opened: bool) {
         let older = section::older_results();
         let Some(shared) = shared.upgrade() else { return };
         let mut form = shared.lock().unwrap();
-        if form.run != run {
+        if form.sampled != sampled {
             return;
         }
         form.sampling = false;
@@ -98,15 +100,15 @@ fn sample(shared: &Arc<Mutex<Form>>, then_calculate: bool, just_opened: bool) {
             Ok(profile) => form.profile = Some(Arc::new(profile)),
             Err(why) => form.problem = Some(why),
         }
-        let ready = form.problem.is_none();
+        let ready = form.problem.is_none() && form.run == run;
         drop(form);
         if then_calculate && ready {
             calculate(&shared);
         }
         show(&shared);
-        for pause in [300, 1200].into_iter().filter(|_| just_opened) {
+        for pause in [300, 1200] {
             std::thread::sleep(Duration::from_millis(pause));
-            if shared.lock().unwrap().run != run {
+            if shared.lock().unwrap().sampled != sampled {
                 return;
             }
             show(&shared);
@@ -145,8 +147,8 @@ impl Window {
         self.form.lock().unwrap()
     }
 
-    fn sample(&self, then_calculate: bool, just_opened: bool) {
-        sample(&self.form, then_calculate, just_opened);
+    fn sample(&self, then_calculate: bool) {
+        sample(&self.form, then_calculate);
     }
 
     fn replaced(&self) -> Act {
@@ -212,11 +214,11 @@ impl Window {
             "calculate" => calculate(&self.form),
             "lengthen" => {
                 self.form().lengthen();
-                self.sample(true, false);
+                self.sample(true);
                 return self.replaced();
             }
             _ => match change {
-                form::Change::Section => self.sample(false, false),
+                form::Change::Section => self.sample(false),
                 form::Change::Input => {
                     self.form().next_run();
                 }
@@ -245,7 +247,7 @@ impl InteractiveCommand for Window {
         match picked {
             Ok(()) => {
                 self.picking = false;
-                self.sample(false, true);
+                self.sample(false);
             }
             Err(why) => bridge::push_error(&why),
         }

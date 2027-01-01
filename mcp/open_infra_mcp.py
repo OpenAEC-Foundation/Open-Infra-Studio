@@ -943,11 +943,11 @@ def t_subsurface(a):
 
 SOIL = {
     "layers": {"type": "array", "items": {"type": "array", "items": [NUM, STR], "minItems": 2, "maxItems": 2},
-               "description": "Horizontal layers [[top m NAP, unit code], …] from high to low (see civ_soil_units); empty = soil model or BRO"},
+               "description": "Horizontal layers [[top m NAP, unit code], …] from high to low (see civ_soil_units; civ_slope_stability also takes a name of your own, with g, gsat, c and phi in overrides); empty = soil model or BRO"},
     "base": {"type": "number", "description": "Bottom of the given layers (m NAP)"},
     "model": {"type": "string", "description": "Name of a soil model kept by civ_soil_profile; empty = the nearest one, else the BRO"},
     "overrides": {"type": "object", "additionalProperties": {"type": "object", "additionalProperties": NUM},
-                  "description": "Per unit code: g, gsat, c, phi, cp, cs, cppre, cspre, cr, rr, ca, cc+e0, cv (m²/s), pop (kPa)"},
+                  "description": "Per unit code, or per name of your own in layers: g, gsat, c, phi, cp, cs, cppre, cspre, cr, rr, ca, cc+e0, cv (m²/s), pop (kPa)"},
     "source": {"type": "string", "enum": ["alles", "sonderingen", "boringen"]},
     "radius": {"type": "number", "description": "BRO search distance from the line or area (m), default 50"},
 }

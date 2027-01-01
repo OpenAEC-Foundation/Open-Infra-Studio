@@ -98,6 +98,7 @@ impl Request {
 }
 
 const STEP: f64 = 0.25;
+const ROUNDED: f64 = 0.01;
 
 struct Plan {
     points: Vec<(f64, XY)>,
@@ -122,6 +123,14 @@ impl Plan {
             }
             Place::Axis { axis, station, left, right } => {
                 let (al, line, _) = as_profiel::axis(doc, *axis)?;
+                let end = al.start + al.length() / f;
+                if !(al.start - ROUNDED..=end + ROUNDED).contains(station) {
+                    return Err(tf!(
+                        "De as loopt van {} tot {} m, kilometrering {} m ligt daarbuiten.",
+                        "The alignment runs from {} to {} m, station {} m lies outside it.",
+                        num(al.start, 2), num(end, 2), num(*station, 2)
+                    ));
+                }
                 let s = ((station - al.start) * f).clamp(0.0, al.length());
                 let (p, dir) = al.at(s);
                 let n = count(left + right);
@@ -300,6 +309,7 @@ impl Heights {
 
 pub struct Profile {
     drawn: Plan,
+    asked: XY,
     points: Vec<(f64, XY)>,
     pub surface: Vec<XY>,
     on_design: usize,
@@ -336,11 +346,22 @@ impl Profile {
     }
 
     pub fn whole(&self) -> bool {
-        self.ends() == [self.points[0].0, self.points[self.points.len() - 1].0]
+        self.ends() == self.asked
+    }
+
+    fn part_with_ground(&self) -> Option<String> {
+        let [[from, to], [first, last]] = [self.ends(), self.asked];
+        (!self.whole()).then(|| {
+            tf!(
+                "Alleen van {} tot {} m ligt maaiveld. De doorsnede loopt over dat deel, niet over de hele lengte van {} tot {} m.",
+                "There is ground from {} to {} m only. The section covers that part, not the whole length from {} to {} m.",
+                num(from, 2), num(to, 2), num(first, 2), num(last, 2)
+            )
+        })
     }
 
     fn longer(&self, side: usize, current: f64, f: f64) -> f64 {
-        if self.ends()[side] != self.points[side * (self.points.len() - 1)].0 {
+        if self.ends()[side] != self.asked[side] {
             return current;
         }
         let furthest = ((current + 30.0).min(500.0) / STEP).floor() * STEP;
@@ -409,7 +430,10 @@ pub fn sample(opt: &CivielOptions, place: &Place, source: Surface, extend: XY) -
             ),
         }));
     }
-    Ok(Profile { drawn, points, surface, on_design, heights: Mutex::new(heights) })
+    let asked = [points[0].0, points[points.len() - 1].0];
+    let covered = surface[0][0]..=surface[surface.len() - 1][0];
+    let points = points.into_iter().filter(|(x, _)| covered.contains(x)).collect();
+    Ok(Profile { drawn, asked, points, surface, on_design, heights: Mutex::new(heights) })
 }
 
 pub struct Calculation {
@@ -498,11 +522,22 @@ fn outer_water(sec: &Section) -> String {
 pub fn calculate(opt: &CivielOptions, profile: Arc<Profile>, req: Request, progress: &dyn Fn(String)) -> Result<Calculation, String> {
     let ctx = Ctx::new(opt)?;
     let (plan, surface) = (&profile.points, &profile.surface);
+    let [x0, x1] = profile.ends();
+    if let Some(Load { from, to, .. }) = req.load.filter(|l| l.from.max(l.to).min(x1) <= l.from.min(l.to).max(x0)) {
+        return Err(tf!(
+            "De bovenbelasting van {} tot {} m ligt niet op de doorsnede, die loopt van {} tot {} m.",
+            "The surcharge from {} to {} m does not lie on the section, which runs from {} to {} m.",
+            num(from, 2), num(to, 2), num(x0, 2), num(x1, 2)
+        ));
+    }
     let project: Vec<Metric> = plan.iter().map(|(_, p)| ctx.metric_at(*p)).collect();
     progress(tr("Grondopbouw van de doorsnede…", "Soil of the section…").into());
     let mut sub = super::subsoil(&ctx, &req.soil, &project, true, progress)?;
     for code in &req.estimated {
         sub.units_mut().get_mut(code).ok_or_else(|| soil::unknown_code(code))?.mark_estimated();
+    }
+    if let Some((code, _)) = sub.units().iter().find(|(_, p)| p.c == 0.0 && p.phi == 0.0) {
+        return Err(format!("{}: {}", soil::name(code), soil::no_strength()));
     }
     let mut index: BTreeMap<String, usize> = BTreeMap::new();
     let mut units: Vec<soil::Params> = Vec::new();
@@ -579,7 +614,7 @@ fn described(calculation: &Calculation, ctx: &Ctx) -> Vec<Vec<(f64, String)>> {
     if req.extend != [0.0; 2] {
         section.push_str(&tf!(", verlengd links {} m en rechts {} m", ", lengthened left {} m and right {} m", num(req.extend[0], 2), num(req.extend[1], 2)));
     }
-    let mut lines: Vec<String> = calculation.profile.gap_warning().into_iter().chain(limits.drawn().map(String::from)).collect();
+    let mut lines: Vec<String> = [profile.gap_warning(), limits.drawn().map(String::from), profile.part_with_ground()].into_iter().flatten().collect();
     lines.push(format!("{} · {water} · {} · {ground}", sub.describe(), outer_water(sec)));
     lines.push(format!("{} · {} {} · {} {}", calculation.other_text(), cut.slices.len(), tr("lamellen", "slices"), main.tried, tr("cirkels", "circles")));
     lines.extend(calculation.directions().map(|[left, right]| tf!("F naar links {left} · naar rechts {right}", "F sliding left {left} · sliding right {right}")));
@@ -748,7 +783,8 @@ pub fn draw(opt: &CivielOptions, calculation: &Calculation) -> Result<String, St
     out.put(&circle_t, [side_text(&ctx, [ce[0] + f_side, ce[1] + 2.0 * k], &f_text, 2.5, &circle_t, beside_the_frame)]);
     out.put(&frame_t, [side_text(&ctx, [fx0, fy1 + 20.0 * k + lift], &title, 3.5, &frame_t, false)]);
     let outer = outer_water(sec);
-    let mut boundary = calculation.profile.gap_warning().map(|gap| gap + "\n").unwrap_or_default() + &limits.warning();
+    let mut boundary: String = [profile.part_with_ground(), profile.gap_warning()].into_iter().flatten().map(|line| line + "\n").collect();
+    boundary.push_str(&limits.warning());
     for end in calculation.ends_of_the_ground() {
         boundary.push_str(end);
         boundary.push('\n');

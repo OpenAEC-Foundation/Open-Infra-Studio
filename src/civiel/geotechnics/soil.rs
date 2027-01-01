@@ -163,6 +163,10 @@ pub fn colour(code: &str, place: usize) -> (u8, u8, u8) {
 }
 
 impl Row {
+    pub fn is_called(&self, name: &str) -> bool {
+        [self.nl, self.en].contains(&name.trim())
+    }
+
     pub fn label(&self) -> &'static str {
         crate::lang::tr(self.nl, self.en)
     }
@@ -218,7 +222,7 @@ impl Row {
 
 pub fn row(code: &str) -> Option<&'static Row> {
     let norm = |s: &str| s.to_ascii_lowercase().replace(['-', ' ', ','], "_");
-    let c = norm(code);
+    let c = norm(code.trim());
     TABLE.iter().find(|r| r.code == c || r.code_en == c)
 }
 
@@ -245,6 +249,10 @@ pub fn parse_overrides(text: &str) -> Result<BTreeMap<String, Vec<(String, f64)>
         return Err(format!("{}; {}", unknown_code(code), crate::lang::tr("een eigen grondsoort vraagt g, gsat, c en phi", "a unit of your own needs g, gsat, c and phi")));
     }
     Ok(out)
+}
+
+pub fn no_strength() -> &'static str {
+    crate::lang::tr("c' en φ' zijn allebei 0, zo'n laag heeft geen sterkte; vul er minstens één in", "c' and φ' are both 0, such a layer has no strength; enter at least one of them")
 }
 
 pub fn unknown_code(code: &str) -> String {
@@ -387,6 +395,8 @@ mod tests {
         assert!(p.source.contains("c, phi"));
         let k = params_with("klei_schoon_slap", &o).unwrap();
         assert!((k.cr - 0.2).abs() < 1e-12 && k.cv == Some(1e-8));
+        let spaced = parse_overrides("sand_clean_loose : phi = 20").unwrap();
+        assert_eq!(params_with(&code(" sand_clean_loose "), &spaced).unwrap().phi, 20.0);
         assert!(parse_overrides("veen_slap:x=1").is_err());
         assert!(parse_overrides("rots:c=1").is_err());
         assert!(params_with("klei_schoon_slap", &parse_overrides("klei_schoon_slap:cc=0.5").unwrap()).is_err());
