@@ -1464,10 +1464,13 @@ fn run(host: &mut dyn HostApi, cmd: &str, args: &Args, id: Option<api::Reply>) -
     let base = civiel::settings();
     let opt = |own: &[&str]| args.apply(&base, own);
     let unexpected = |words: &[String]| format!("{} «{}».", tr("Onverwacht argument:", "Unexpected argument:"), words.join(" "));
-    let cloud_options = |own: &[&str], source: Option<&civiel::puntenwolk::Invoer>| match source {
-        Some(civiel::puntenwolk::Invoer::Bestand(file)) => args.file_options(&base, &file.to_string_lossy(), own),
-        _ if !args.words.is_empty() => Err(unexpected(&args.words)),
-        _ => opt(own),
+    let cloud_options = |own: &[&str], source: Option<&civiel::puntenwolk::Invoer>| {
+        civiel::puntenwolk::Invoer::refuse_an_unused_edition(verb, args, source)?;
+        match source {
+            Some(civiel::puntenwolk::Invoer::Bestand(file)) => args.file_options(&base, &file.to_string_lossy(), own),
+            _ if !args.words.is_empty() => Err(unexpected(&args.words)),
+            _ => opt(own),
+        }
     };
     let keeping_profile_scale = |own: &[&str]| -> Result<_, String> {
         let o = opt(own)?;
@@ -1621,9 +1624,6 @@ fn run(host: &mut dyn HostApi, cmd: &str, args: &Args, id: Option<api::Reply>) -
                 terrein::TinSource::Puntenwolk(cloud) => Some(&cloud.invoer),
                 _ => None,
             };
-            if cloud.is_none() {
-                civiel::puntenwolk::Invoer::refuse_an_edition_without_points(verb, args)?;
-            }
             let mut o = cloud_options(&own, cloud)?;
             o.ahn_spacing = resolution.unwrap_or(o.ahn_spacing);
             let source = source.with_roles(args.str("ROLLEN"), args.str("CODETABEL"))?;
@@ -1695,9 +1695,6 @@ fn run(host: &mut dyn HostApi, cmd: &str, args: &Args, id: Option<api::Reply>) -
             let mut own = vec!["AS", "PLAATS"];
             own.extend(civiel::puntenwolk::Grondbron::ARGS);
             let cloud = civiel::puntenwolk::Grondbron::from_args(args)?;
-            if cloud.is_none() {
-                civiel::puntenwolk::Invoer::refuse_an_edition_without_points(verb, args)?;
-            }
             let mut o = cloud_options(&own, cloud.as_ref().map(|g| &g.invoer))?;
             o.puntenwolk = cloud;
             o.grond = civiel::GivenGround::from_args(args);

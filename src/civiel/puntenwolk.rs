@@ -42,11 +42,26 @@ impl Invoer {
         AskedEdition::named(args.str("EDITIE")).map(Invoer::Ahn)
     }
 
-    pub fn refuse_an_edition_without_points(command: &str, args: &Args) -> Result<(), String> {
+    pub fn refuse_an_unused_edition(command: &str, args: &Args, points: Option<&Invoer>) -> Result<(), String> {
         if args.str("EDITIE").is_none() {
             return Ok(());
         }
-        let works = args.line_with(command, "BRON", "PUNTENWOLK", &["LAAG", "ROLLEN", "CODETABEL"]);
+        let works = match points {
+            Some(Invoer::Ahn(_)) => return Ok(()),
+            Some(Invoer::Bestand(_)) => {
+                let works = args.line_with(command, &[], &["EDITIE"]);
+                return Err(trf!(
+                    "EDITIE kiest een AHN-puntenwolk, en deze opdracht leest de punten uit een eigen bestand. Er is niets getekend. Geef: {works}",
+                    "EDITIE chooses an AHN point cloud, and this command reads the points from a file of your own. Nothing was drawn. Enter: {works}"
+                ));
+            }
+            None => {
+                let mut cloud = args.clone();
+                cloud.words.clear();
+                let unknown = AskedEdition::named(args.str("EDITIE")).is_err().then_some("EDITIE");
+                cloud.line_with(command, &[("BRON", "PUNTENWOLK")], &["BESTAND", "LAAG", "ROLLEN", "CODETABEL"].into_iter().chain(unknown).collect::<Vec<_>>())
+            }
+        };
         Err(trf!(
             "EDITIE kiest een AHN-puntenwolk, en deze opdracht gebruikt die niet. Er is niets getekend. Geef: {works}",
             "EDITIE chooses an AHN point cloud, and this command does not use one. Nothing was drawn. Enter: {works}"
@@ -319,7 +334,8 @@ impl Bron {
     }
 
     fn older_edition(&self) -> Option<String> {
-        self.answers.borrow().older_edition(&*self.known_editions()?)
+        let known = self.known_editions()?;
+        [&self.answers, &self.beyond].into_iter().find_map(|tiles| tiles.borrow().older_edition(&known))
     }
 
     pub fn nothing_given(&self) -> Option<String> {
@@ -377,6 +393,11 @@ impl Bron {
 
 fn corners([x0, y0, x1, y1]: [f64; 4]) -> [XY; 4] {
     [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+}
+
+fn disc(centre: XY, radius: f64) -> Vec<XY> {
+    const CORNERS: u32 = 64;
+    (0..CORNERS).map(|k| (std::f64::consts::TAU * f64::from(k) / f64::from(CORNERS)).sin_cos()).map(|(sin, cos)| [centre[0] + radius * cos, centre[1] + radius * sin]).collect()
 }
 
 fn covers_part_of(ring: &[XY], square: [f64; 4]) -> bool {
@@ -804,7 +825,7 @@ impl Strook {
         let half = self.bin / 2.0;
         if self.bron.indexed() {
             let b = BLOCK * self.f;
-            let strip = corners([p[0] - half, p[1] - half, p[0] + half, p[1] + half]);
+            let strip = disc(p, half);
             let (i0, i1) = (((p[0] - half) / b).floor() as i64, ((p[0] + half) / b).floor() as i64);
             let (j0, j1) = (((p[1] - half) / b).floor() as i64, ((p[1] + half) / b).floor() as i64);
             for i in i0..=i1 {

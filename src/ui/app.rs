@@ -1469,7 +1469,7 @@ mod osm_preview_tests {
         workbench.with_document(Some(target.clone()), Some(a.clone()), |app, _| {
             let ids = app.osm.themes();
             let ring = vec![[a.lon - 0.001, a.lat], [a.lon + 0.001, a.lat]];
-            let fetched = crate::gis::osm::Fetched { per_theme: vec![Vec::new(); ids.len()], from_tiles: true, from_overpass: false };
+            let fetched = crate::gis::osm::Fetched { per_theme: vec![Vec::new(); ids.len()], from_tiles: true, from_overpass: None };
             app.osm.fetched = Some(((ids, a.clone(), app.osm.clip), fetched, vec![(ring, PREVIEW)]));
         });
         assert_eq!(preview_lines_drawn(&mut workbench, &target, &a), 1);

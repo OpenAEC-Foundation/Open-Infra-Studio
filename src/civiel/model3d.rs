@@ -1136,6 +1136,7 @@ struct GroundOfObjects {
     nearest: NearestGround,
     seen: Seen,
     left_out: HashMap<ObjectKey, LeftOut>,
+    drew: bool,
     with_ground_nearby: usize,
     not_drawn: BTreeMap<String, usize>,
     not_fetched: BTreeMap<String, usize>,
@@ -1147,7 +1148,7 @@ impl GroundOfObjects {
     fn new(bron: super::Hoogtebron, area: [f64; 4], f: f64) -> Self {
         Self {
             bron, area, f,
-            nearest: NearestGround::default(), seen: Seen::default(), left_out: HashMap::new(), with_ground_nearby: 0,
+            nearest: NearestGround::default(), seen: Seen::default(), left_out: HashMap::new(), drew: false, with_ground_nearby: 0,
             not_drawn: BTreeMap::new(), not_fetched: BTreeMap::new(), partly_drawn: BTreeMap::new(), known_along_a_part: BTreeMap::new(),
         }
     }
@@ -1224,6 +1225,7 @@ impl GroundOfObjects {
             return Made::NoGround;
         }
         if !matches!(made, Made::Nothing) {
+            self.drew = true;
             self.with_ground_nearby += usize::from(seen.nearby);
             for (so, counted) in [(seen.unknown, &mut self.partly_drawn), (seen.known_along_a_part, &mut self.known_along_a_part)] {
                 if so {
@@ -1238,6 +1240,7 @@ impl GroundOfObjects {
     fn told(&self) -> String {
         let by_kind = |kinds: &BTreeMap<String, usize>| kinds.iter().map(|(kind, n)| format!("{n}× {kind}")).collect::<Vec<_>>().join(", ");
         let mut told = told_of_the_ground(self.with_ground_nearby);
+        told.extend(self.bron.surface_said.iter().filter(|_| self.drew).map(|said| format!(" {said}")));
         if !self.not_fetched.is_empty() {
             let (kinds, why) = (by_kind(&self.not_fetched), self.bron.error().unwrap_or_default());
             told.push_str(&crate::lang::tr_format!(" LET OP: niet getekend, want de hoogten zijn niet opgehaald: {kinds}. Wat er al stond, is niet gewijzigd. Probeer het later opnieuw ({why}).", " NOTE: not drawn, because the heights were not fetched: {kinds}. What was already there was not changed. Try again later ({why})."));
