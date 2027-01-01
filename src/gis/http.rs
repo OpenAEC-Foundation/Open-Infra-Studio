@@ -449,7 +449,7 @@ impl Place {
         Ok(Place { path: folder.join(name), within: Some(folder.canonicalize()?) })
     }
 
-    fn companion(&self, ending: &std::ffi::OsStr) -> std::io::Result<Place> {
+    pub(crate) fn companion(&self, ending: &std::ffi::OsStr) -> std::io::Result<Place> {
         let within = self.within.clone().map_or_else(|| self.path.parent().unwrap_or(Path::new("")).canonicalize(), Ok)?;
         Ok(Place { path: self.path.with_extension(ending), within: Some(within) })
     }

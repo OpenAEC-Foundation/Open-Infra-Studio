@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use crate::gis::http;
 use crate::lang::tr;
 use crate::sources::fetch::{Fault, Server};
@@ -34,13 +36,17 @@ impl Locator {
                 return Err(Fault::Failed(format!("url · «{{{unknown}» · {}", tr("ken ik niet; geef {west}, {south}, {east} of {north}, zo nodig als {west:/1000}", "is not known; give {west}, {south}, {east} or {north}, if need be as {west:/1000}"))));
             }
         }
-        let index = form.tiles.as_ref().and_then(|t| t.index.clone()).map(|url| Index { url, names: None, without: Vec::new() });
+        let index = form.tiles.as_ref().and_then(|t| t.index.clone()).map(|url| Index { url, names: None, without: Vec::new(), older: BTreeSet::new() });
         let origin = form.tiles.as_ref().and_then(|t| t.origin).unwrap_or_default();
         Ok(Some(Locator::Pattern { template: url.clone(), otherwise, span, origin, index, is_wanted }))
     }
 
     pub fn not_listed(&self) -> Vec<String> {
         if let Locator::Pattern { index: Some(index), .. } = self { index.without.clone() } else { Vec::new() }
+    }
+
+    pub fn older_editions(self) -> Vec<String> {
+        if let Locator::Pattern { index: Some(index), .. } = self { index.older.into_iter().collect() } else { Vec::new() }
     }
 
     pub fn places(&mut self, server: &Server, b: [f64; 4]) -> Result<Vec<Found>, Fault> {
@@ -80,6 +86,7 @@ pub struct Index {
     url: String,
     names: Option<Vec<String>>,
     without: Vec<String>,
+    older: BTreeSet<String>,
 }
 
 impl Index {
@@ -97,14 +104,31 @@ impl Index {
         let (folder, name) = pattern.rsplit_once('/').unwrap_or(("", pattern));
         let (start, end) = name.split_once('*').unwrap_or((name, ""));
         let from = names.partition_point(|n| n.as_str() < start);
-        let mut found: Vec<String> = names[from..].iter().take_while(|n| n.starts_with(start))
+        let mut found: Vec<_> = names[from..].iter().take_while(|n| n.starts_with(start))
             .filter(|n| n.len() >= start.len() + end.len() && n.ends_with(end))
-            .map(|n| format!("{folder}/{n}")).collect();
+            .map(String::as_str).collect();
         if found.is_empty() {
             self.without.push(name.to_owned());
         }
-        found.reverse();
-        Ok(found)
+        if server.form.technique == "file" && found.len() > 1 {
+            let mut newest = BTreeMap::new();
+            for file in found {
+                let (before, after, version) = crate::sources::catalogue::edition_of(file, start.len() + 1)
+                    .filter(|(before, _, _)| before.len() < file.len() - end.len())
+                    .unwrap_or((file, "", String::new()));
+                let key = (before, after);
+                if let Some((latest, chosen)) = newest.get(&key) {
+                    if version <= *latest {
+                        self.older.insert(file.to_owned());
+                        continue;
+                    }
+                    self.older.insert(String::from(*chosen));
+                }
+                newest.insert(key, (version, file));
+            }
+            found = newest.into_values().map(|(_, file)| file).collect();
+        }
+        Ok(found.into_iter().rev().map(|n| format!("{folder}/{n}")).collect())
     }
 }
 

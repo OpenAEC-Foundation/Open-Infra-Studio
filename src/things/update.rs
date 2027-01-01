@@ -27,9 +27,9 @@ use crate::lang::tr;
 use crate::nlcs::LayerSpec;
 use crate::sources::detail::StandsThere;
 use crate::sources::fetch::{self, Area, Fault};
-use crate::sources::form::{Form, Identity, Part};
+use crate::sources::form::{Form, Identity, Meaning, Part, PropertySource};
 use crate::sources::rounded::Rounded;
-use crate::sources::{meaning, own_file, series};
+use crate::sources::{city, meaning, own_file, series};
 use crate::sources::update::{self as compare, Difference, Moved, Shape, Supplied};
 
 fn path(parts: &[&str]) -> Vec<String> {
@@ -436,6 +436,7 @@ fn tolerance(old_crs: &str, new_crs: &str) -> f64 {
 }
 
 struct Old {
+    body: Option<Body>,
     index: usize,
     recorded: Option<String>,
     identifier_parts: Vec<Json>,
@@ -574,7 +575,9 @@ fn olds(here: &Here, now: &Form, members: &[usize], layer: &str, site: &Site, fa
             let identifier = number_in(now, layer, &form.key(), &features[thing.row], recorded.clone());
             let numbered_by = if identifier.is_some() { now } else { form };
             let identifier_parts = numbered_by.meaning(layer).into_iter().flat_map(|m| &m.identifier).map(|field| features[thing.row]["properties"][field].clone()).collect();
-            out.push(Old { index: i, identifier_parts, recorded, supplied: Supplied { kind: r.kind.clone(), identifier, quality: r.origin.as_ref().and_then(|o| o.quality.clone()), status, properties, relations: r.supplied_relations(), shape, model: here.things[i].views.iter().filter_map(|h| here.entity(h)).find_map(body::print_of).map(str::to_owned).or(thing.body.map(|b| b.print)) } });
+            let model = here.things[i].views.iter().filter_map(|h| here.entity(h)).find_map(body::print_of).map(str::to_owned).or_else(|| thing.body.as_ref().map(|b| b.print.clone()));
+            let body = thing.body.filter(|b| Some(&b.print) == model.as_ref()).map(|b| b.placed(&|x, y| transform.apply([x, y]), 1.0)).transpose()?;
+            out.push(Old { index: i, identifier_parts, recorded, body, supplied: Supplied { kind: r.kind.clone(), identifier, quality: r.origin.as_ref().and_then(|o| o.quality.clone()), status, properties, relations: r.supplied_relations(), shape, model } });
         }
     }
     Ok(out)
@@ -1060,8 +1063,26 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
             let left_ids: Vec<Option<String>> = left.iter().map(|f| meaning::identifier_of(&form, layer, f)).collect();
             let unnamed = outcome.refused.iter().filter(|r| r.identifier.is_none()).count() + left_ids.iter().filter(|id| id.is_none()).count();
             let left_ids: HashSet<String> = left_ids.into_iter().flatten().collect();
-            for (_, j, d) in &mut c.pairs {
-                let feature = &kept_features[outcome.things[*j].row];
+            for (i, j, d) in &mut c.pairs {
+                let thing = &outcome.things[*j];
+                let feature = &kept_features[thing.row];
+                if !d.none() && old_list[*i].body.as_ref().zip(thing.body.as_ref()).is_some_and(|(old, new)| old.same_within(new, metres_per_unit, city::APART_BY_ROUNDING)) {
+                    d.model = false;
+                    if matches!(&d.moved, Some(Moved::By(u) | Moved::Reshaped(u)) if u * metres_per_unit <= city::APART_BY_ROUNDING) {
+                        d.moved = None;
+                    }
+                    let original = here.things[old_list[*i].index].record.as_ref().and_then(|r| r.origin.as_ref())
+                        .and_then(|o| here.form(&o.form)).and_then(|f| f.meaning(layer));
+                    d.properties.retain(|(name, before, after)| {
+                        let Some(mapping) = measured_from_body(&meaning_of, name) else { return true };
+                        if original.and_then(|m| m.properties.get(name)) != Some(mapping) { return true; }
+                        match (before, after) {
+                            (Some(Value::Number(_)), Some(Value::Number(_))) => false,
+                            (Some(Value::Elevation(a)), Some(Value::Elevation(b))) => a.datum() != b.datum(),
+                            _ => true,
+                        }
+                    });
+                }
                 d.properties.retain(|(property, _, _)| !series::not_read_now(&meaning_of, feature, property));
             }
             let shapes: Vec<Shape> = news.iter().map(|n| n.shape.clone()).collect();
@@ -1970,6 +1991,10 @@ impl Rows {
     }
 }
 
+fn measured_from_body<'a>(meaning: &'a Meaning, property: &str) -> Option<&'a PropertySource> {
+    meaning.properties.get(property).filter(|source| source.from.as_deref().is_some_and(|field| city::MEASURED.contains(&field)))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: &Wins, let_go: bool, looks: &Looks, borders: &Borders, view: Uuid, rows: &mut Rows) -> Result<Option<Write>, String> {
     let id = it.thing.ok_or("thing")?;
@@ -1981,7 +2006,7 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     let source_wins = |property: &str| wins.wins(&it.key, property);
     let mut patch = Vec::new();
     let whole = !choice.aspects_only();
-    let measured = |p: &str| g.form.meaning(&g.layer).and_then(|m| m.properties.get(p)?.from.as_deref()).is_some_and(|from| crate::sources::city::MEASURED.contains(&from));
+    let measured = |p: &str| g.form.meaning(&g.layer).and_then(|m| measured_from_body(m, p)).is_some();
     let body_too = whole || it.difference.model && (choice.shape || it.difference.properties.iter().any(|(p, ..)| measured(p) && choice.property(named, p)));
     for (p, old, new) in &it.difference.properties {
         if !choice.property(named, p) && !(body_too && measured(p)) {
@@ -2044,11 +2069,13 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     if patch.is_empty() && keeps_its_kind && !reshape && !it.difference.model && it.difference.quality.is_none() {
         return Ok(None);
     }
-    if reshape || (whole && !it.shape_stays) {
+    let take_model = choice.shape && it.difference.model && !it.body_erased;
+    let take_row = reshape || ((whole || take_model) && !it.shape_stays);
+    if take_row {
         let (delivery, row) = rows.row(gi, j, g.bounds_of(id, j));
         r.origin = Some(origin_of(g, j, delivery, row));
     }
-    if reshape {
+    if reshape || take_model {
         patch.push(Patch { property: change::SHAPE.into(), layer: Layer::Supplied, old: None, new: Some(Value::Text("source".into())) });
     }
     if patch.is_empty() && !whole {
@@ -2138,7 +2165,7 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     adds.extend(va);
     removes.extend(vr);
     layers.extend(vl);
-    let row = (reshape || whole).then_some((gi, j));
+    let row = take_row.then_some((gi, j));
     Ok(Some(Write { id, base_rev, record: Some(r), updates, adds, removes, layers, patch, row }))
 }
 
