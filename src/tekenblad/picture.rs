@@ -37,7 +37,7 @@ pub struct Pictures {
     names: HashMap<String, String>,
     only_words: HashSet<String>,
     described: HashSet<String>,
-    datums: BTreeSet<String>,
+    datums: HashMap<String, BTreeSet<String>>,
     pub(super) typed: HashMap<String, String>,
     drawn_per_mm: f64,
     shaded: bool,
@@ -121,6 +121,19 @@ fn largest_around<'a>(one: &'a EntityType, found: &'a [EntityType]) -> &'a Entit
     found.iter().filter(shares_its_middle).max_by(|a, b| extent(a).map_or(0.0, size).total_cmp(&extent(b).map_or(0.0, size))).unwrap_or(one)
 }
 
+fn shape_of(symbol: &[EntityType]) -> BTreeSet<Vec<[i64; 2]>> {
+    const STEPS: f64 = 20.0;
+    const BETWEEN_ROUND_NUMBERS: f64 = 0.37;
+    let Some(around) = extent_of(symbol) else { return BTreeSet::new() };
+    let ([x, y], size) = (middle(around), size(around).max(1e-6));
+    let step = |from_the_middle: f64| (from_the_middle / size * STEPS + BETWEEN_ROUND_NUMBERS).floor() as i64;
+    let either_way_round = |path: Vec<[i64; 2]>| {
+        let back: Vec<_> = path.iter().rev().copied().collect();
+        path.min(back)
+    };
+    symbol.iter().filter_map(outline).flat_map(|outline| outline.paths).map(|path| either_way_round(path.iter().map(|at| [step(at[0] - x), step(at[1] - y)]).collect())).collect()
+}
+
 fn is_crossed(one: &EntityType, found: &[EntityType]) -> bool {
     let along = |e: &EntityType| if let EntityType::Line(line) = e { Some([line.end.x - line.start.x, line.end.y - line.start.y]) } else { None };
     let (Some([x, y]), Some(at)) = (along(one), extent(one).map(middle)) else { return false };
@@ -199,7 +212,7 @@ impl Pictures {
             for (kind, _) in not_seen.into_iter().filter(|(_, not_seen)| is_cut_off && *not_seen) {
                 there.extend(some(serde_json::json!({"layer": layer.name, "type": kind}), LOOKED_AT_ON_A_LAYER).0);
             }
-            pictures.datums.extend(there.iter().filter_map(datum_said_by));
+            pictures.datums.insert(layer.name.clone(), there.iter().filter_map(datum_said_by).collect());
             if !there.is_empty() && there.iter().all(|e| matches!(e, EntityType::Text(_) | EntityType::MText(_))) {
                 pictures.only_words.insert(layer.name.to_uppercase());
             }
@@ -242,7 +255,11 @@ impl Pictures {
     }
 
     pub(super) fn heights(&self) -> String {
-        self.datums.iter().cloned().collect::<Vec<_>>().join(", ")
+        self.datums.values().flatten().cloned().collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(", ")
+    }
+
+    pub(super) fn heights_only_of(&mut self, is_shown: impl Fn(&str) -> bool) {
+        self.datums.retain(|layer, _| is_shown(layer));
     }
 
     pub(super) fn is_described(&self, layer: &Layer) -> bool {
@@ -297,7 +314,7 @@ impl Pictures {
                 None => seen("nothing", &[None]),
                 Some(Picture::Line(like)) => seen("line", &[Some(like)]),
                 Some(Picture::Edge(like)) => seen("edge", &[Some(like)]),
-                Some(Picture::Symbol(parts)) => seen("symbol", &parts.iter().map(Some).collect::<Vec<_>>()),
+                Some(Picture::Symbol(parts)) => seen(&format!("symbol {:?}", shape_of(parts)), &parts.iter().map(Some).collect::<Vec<_>>()),
                 Some(Picture::Block(block, _)) => seen(&format!("block {block}"), &[None]),
                 Some(Picture::Fill(hatch, edge)) => {
                     if let Some(edge) = edge {
@@ -322,6 +339,7 @@ impl Pictures {
         };
         match (self.get(one), self.get(other)) {
             (Some(Picture::Block(a, _)), Some(Picture::Block(b, _))) if a != b => false,
+            (Some(Picture::Symbol(a)), Some(Picture::Symbol(b))) if shape_of(a) != shape_of(b) => false,
             (Some(Picture::Fill(a, _)), Some(Picture::Fill(b, _))) => a.pattern.name == b.pattern.name && Pen::of(Some(&EntityType::Hatch(a.clone())), one) == Pen::of(Some(&EntityType::Hatch(b.clone())), other),
             _ => parts(one) == parts(other),
         }

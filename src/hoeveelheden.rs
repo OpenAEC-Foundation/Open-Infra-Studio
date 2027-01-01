@@ -1806,10 +1806,14 @@ pub fn left_out_per_object(q: &Quantities) -> Option<String> {
 }
 
 pub fn per_object(q: &Quantities) -> Vec<Row> {
+    per_object_found_by(q, "")
+}
+
+pub fn per_object_found_by(q: &Quantities, words: &str) -> Vec<Row> {
     let reads_as = |r: &Row| (r.object_label(), r.status.clone(), r.quantity_unit.clone(), r.kind.clone());
     let mut told: Vec<Row> = Vec::new();
     let mut at: HashMap<_, usize> = HashMap::new();
-    for r in q.rows.iter().filter(|r| r.has_an_object() && r.is_quantity()) {
+    for r in q.rows.iter().filter(|r| r.has_an_object() && r.is_quantity() && r.of_its_object().is_found_by(words)) {
         let at = *at.entry(reads_as(r)).or_insert_with(|| {
             told.push(r.of_its_object());
             told.len() - 1

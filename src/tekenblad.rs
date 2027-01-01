@@ -70,31 +70,14 @@ impl SheetInfo {
         crate::lang::tr("Situatie bestaand", "Existing situation")
     }
 
-    fn on_the_sheet(parts: &[EntityType], place: &str) -> Self {
-        let texts: Vec<(XY, &Text)> = parts.iter().filter_map(|e| if let EntityType::Text(text) = e { let text: &Text = text; Some((xy(emit::text_anchor(text)), text)) } else { None }).collect();
-        let below = |label: [&str; 2], cell: f64, between: &str| -> String {
-            let Some(([x, top], named)) = texts.iter().filter(|(_, text)| label.contains(&text.value.as_str())).min_by(|a, b| a.1.height.total_cmp(&b.1.height)) else { return String::new() };
-            let mm = named.height / SMALL_TEXT;
-            let is_in_the_cell = |at: &XY| (at[0] - x).abs() < 0.1 * mm && at[1] < *top && at[1] > top - (cell - BELOW_THE_LINE) * mm;
-            let mut lines: Vec<&(XY, &Text)> = texts.iter().filter(|(at, _)| is_in_the_cell(at)).collect();
-            lines.sort_by(|a, b| b.0[1].total_cmp(&a.0[1]));
-            let said = lines.iter().map(|(_, text)| text.value.as_str()).collect::<Vec<_>>().join(between);
-            if said == "—" { String::new() } else { said }
-        };
-        let unless = |said: String, usual: &[&str]| if usual.contains(&said.as_str()) { String::new() } else { said };
-        Self {
-            project: unless(below(["project", "project"], 16.0, " "), &[place]),
-            subject: unless(below(["onderwerp", "subject"], 16.0, " "), &["Situatie bestaand", "Existing situation"]),
-            drawn_by: below(["getekend", "drawn by"], 12.0, ""),
-            number: below(["tekeningnummer", "drawing number"], 12.0, ""),
-            ..Self::default()
-        }
+    fn on_the_sheet(cells: &[OldCell; 4]) -> Self {
+        let [project, subject, drawn_by, number] = cells.each_ref().map(|cell| cell.said.clone());
+        Self { project, subject, drawn_by, number, ..Self::default() }
     }
 
-    fn texts_of(&self, parts: &[EntityType]) -> Vec<Handle> {
-        let filled_in = [&self.project, &self.subject, &self.drawn_by, &self.number];
-        let says = |text: &Text| filled_in.iter().any(|value| !text.value.is_empty() && value.contains(text.value.as_str()));
-        parts.iter().filter(|part| matches!(part, EntityType::Text(text) if says(text))).map(|part| part.common().handle).collect()
+    fn taken_over_from(&self, cells: &[OldCell; 4]) -> Vec<Handle> {
+        let says = [&self.project, &self.subject, &self.drawn_by, &self.number];
+        cells.iter().zip(says).filter(|(cell, says)| !cell.said.is_empty() && cell.said == **says).flat_map(|(cell, _)| cell.texts.clone()).collect()
     }
 
     fn or(self, before: Self) -> Self {
@@ -117,6 +100,33 @@ impl SheetInfo {
     fn status_in_words(&self) -> &str {
         if self.stage.is_empty() { self.status.map_or("", nlcs::Status::label) } else { &self.stage }
     }
+}
+
+struct OldCell {
+    said: String,
+    texts: Vec<Handle>,
+}
+
+fn cells_of_the_old_sheet(parts: &[EntityType], place: &str) -> [OldCell; 4] {
+    let texts: Vec<(XY, &Text)> = parts.iter().filter_map(|e| if let EntityType::Text(text) = e { let text: &Text = text; Some((xy(emit::text_anchor(text)), text)) } else { None }).collect();
+    let below = |label: [&str; 2], cell: f64, between: &str, usual: &[&str]| -> OldCell {
+        let named = texts.iter().filter(|(_, text)| label.contains(&text.value.as_str())).min_by(|a, b| a.1.height.total_cmp(&b.1.height));
+        let is_in_the_cell = |at: &XY| named.is_some_and(|([x, top], named)| {
+            let mm = named.height / SMALL_TEXT;
+            (at[0] - x).abs() < 0.1 * mm && at[1] < *top && at[1] > top - (cell - BELOW_THE_LINE) * mm
+        });
+        let mut lines: Vec<&(XY, &Text)> = texts.iter().filter(|(at, _)| is_in_the_cell(at)).collect();
+        lines.sort_by(|a, b| b.0[1].total_cmp(&a.0[1]));
+        let said = lines.iter().map(|(_, text)| text.value.as_str()).collect::<Vec<_>>().join(between);
+        let is_filled_in = said != "—" && !usual.contains(&said.as_str());
+        OldCell { said: if is_filled_in { said } else { String::new() }, texts: lines.iter().map(|(_, text)| text.common.handle).collect() }
+    };
+    [
+        below(["project", "project"], 16.0, " ", &[place]),
+        below(["onderwerp", "subject"], 16.0, " ", &["Situatie bestaand", "Existing situation"]),
+        below(["getekend", "drawn by"], 12.0, "", &[]),
+        below(["tekeningnummer", "drawing number"], 12.0, "", &[]),
+    ]
 }
 
 fn today() -> String {
@@ -954,7 +964,7 @@ fn legend_layer(name: &str, table: Option<&Table<Layer>>, session: &[LayerSpec])
     let spec = session.iter().find(|spec| spec.name.eq_ignore_ascii_case(name)).cloned().map(|spec| LayerSpec { name: name.to_string(), ..spec }).or_else(catalogue).or_else(from_nlcspp);
     match spec {
         Some(spec) => Some(as_drawn(spec, table)),
-        None => table.and_then(|table| table.get(name)).map(|layer| Layer { name: name.to_string(), ..layer.clone() }),
+        None => table.map_or_else(|| Some(Layer::new(name)), |table| table.get(name).map(|layer| Layer { name: name.to_string(), ..layer.clone() })),
     }
 }
 
@@ -1029,8 +1039,9 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: SheetInfo, source: Option<&Leg
     let unit = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.unit_factor;
     let onto = standing::around(site);
     let in_the_model = bridge::sheet_around(site.drawing_rect(unit));
-    let before = onto.as_ref().and_then(Standing::info).unwrap_or_else(|| SheetInfo::on_the_sheet(&in_the_model, &site.label));
-    let gives_way = GivesWay { filled_in: before.texts_of(&in_the_model), stands: !in_the_model.is_empty() };
+    let old_cells = cells_of_the_old_sheet(&in_the_model, &site.label);
+    let before = onto.as_ref().and_then(Standing::info).unwrap_or_else(|| SheetInfo::on_the_sheet(&old_cells));
+    let gives_way = GivesWay { taken_over: before.taken_over_from(&old_cells), stands: !in_the_model.is_empty() };
     let info = info.or(SheetInfo { project: if before.project == site.label { String::new() } else { before.project.clone() }, ..before });
     let beside = crate::beside::the_map();
     let page = match (scale, &onto) {
@@ -1042,7 +1053,7 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: SheetInfo, source: Option<&Leg
 }
 
 struct GivesWay {
-    filled_in: Vec<Handle>,
+    taken_over: Vec<Handle>,
     stands: bool,
 }
 
@@ -1051,7 +1062,7 @@ impl GivesWay {
         if !self.stands {
             return Ok(0);
         }
-        bridge::remove_entities(label, &self.filled_in)?;
+        bridge::remove_entities(label, &self.taken_over)?;
         let made_here = bridge::Delivery::placed(crate::gis::crs::Position::made_in_the_drawing());
         let kept = bridge::refresh_own(label, IN_THE_MODEL, Vec::new(), &bridge::Delivery { one_object_around: Some(area), ..made_here })?.yours;
         standing::show_what_hid_for_a_neighbour(label)?;
@@ -1108,6 +1119,7 @@ fn composed(asked: Asked, page: Page) -> Result<OnPaper, String> {
         let windows: Vec<Window> = map.beside(&over_the_map).map(|area| ground.window(&area)).collect();
         let mut drawn = legend_as_drawn(&windows, source, ground.k);
         drawn.layers.retain(|layer| !left_out(drawn_on(&layer.name)));
+        drawn.pictures.heights_only_of(|layer| !left_out(layer));
         drawn.pictures.typed = onto.map(Standing::typed_names).unwrap_or_default();
         let sources = if info.sources.is_empty() { bridge::sources_in_sight(&|layer| left_out(layer) || unseen(source).contains(&layer.to_uppercase())).join(" · ") } else { info.sources.clone() };
         let seen = SheetInfo { sources: if sources.is_empty() { "—".into() } else { sources }, ..info.clone() };
@@ -1275,8 +1287,8 @@ fn layers_of_nets(ground: &Ground, map: &Area) -> Result<HashSet<String>, String
 fn layers_of_points(ground: &Ground, map: &Area) -> Result<HashSet<String>, String> {
     let is_cloud = |e: &EntityType| matches!(e, EntityType::Extended(extended) if matches!(extended.data, ExtendedEntityData::PointCloudEx(_)));
     let mut layers = HashSet::new();
-    bridge::visit_query(serde_json::json!({"type": "POINTCLOUDEX", "bounds": area_of(&[ground.window(map)])}), |cloud| {
-        layers.insert(cloud.common().layer.clone());
+    bridge::visit_query(serde_json::json!({"type": "Extended Entity", "bounds": area_of(&[ground.window(map)])}), |e| {
+        layers.extend(Some(&e).filter(|e| is_cloud(e)).map(|cloud| cloud.common().layer.clone()));
         Ok(())
     })?;
     without_layers_that_hold(layers, |e| !is_cloud(e))
@@ -1717,6 +1729,7 @@ const WHERE_A_LEGEND_IS_LONG: f64 = 0.7;
 const LEGEND_ROWS: [f64; 4] = [5.0, 4.5, 4.0, 3.5];
 
 const LEGEND_LINE: f64 = 2.6;
+const HEADING: &str = "*";
 
 enum Slot {
     Heading(f64, f64, String),
@@ -1993,10 +2006,15 @@ fn legend(s: &mut Sheet, drawn: &[Layer], pictures: &Pictures, x0: f64, x1: f64,
         }
         marks::add(text, marked);
     };
-    put(x0, y1 - 3.0, crate::lang::tr("LEGENDA", "LEGEND"), 3.5, vec![(marks::ROWS, shown.to_string())], s);
+    let heading = |x: f64, y: f64, of: &str, ours: &str, mm: f64, s: &mut Sheet| {
+        let key = format!("{HEADING}{of}");
+        let typed = pictures.typed.get(&key);
+        put(x, y, typed.map_or(ours, String::as_str), mm, [(marks::ROW, key.clone())].into_iter().chain(typed.map(|_| (marks::TYPED, "1".to_owned()))).collect(), s);
+    };
+    heading(x0, y1 - 3.0, "", crate::lang::tr("LEGENDA", "LEGEND"), 3.5, s);
     for slot in &slots {
         match slot {
-            Slot::Heading(x, y, g) => put(*x, *y, &crate::words::group_in_words(g), 2.5, Vec::new(), s),
+            Slot::Heading(x, y, g) => heading(*x, *y, g, &crate::words::group_in_words(g), 2.5, s),
             Slot::Layer(x, y, i) => {
                 s.sample(&rows[*i].layers, rows[*i].as_bodies, pictures, *x, *y, row);
                 for (at, line) in names[*i].iter().enumerate() {

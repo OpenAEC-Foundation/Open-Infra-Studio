@@ -9,9 +9,10 @@ use crate::bridge;
 use crate::object_data::value;
 use crate::pen::{self, Written};
 
+const OURS: &str = "oi.";
+const DATE: &str = "date";
 pub(super) const CELL: &str = "oi.vak";
 pub(super) const ROW: &str = "oi.rij";
-pub(super) const ROWS: &str = "oi.rijen";
 pub(super) const WHOLE: &str = "oi.voluit";
 pub(super) const LINES: &str = "oi.vakregels";
 pub(super) const TYPED: &str = "oi.getypt";
@@ -184,7 +185,7 @@ fn looks_at(e: &EntityType) -> String {
 }
 
 pub(super) fn drawn_as(e: &EntityType) -> String {
-    format!("{} {} {}", [PLACE, PEN, COLOUR, WORDS, ROW, ROWS, AREA, WHOLE_AREA].map(|key| value(e, key).unwrap_or_default()).join("|"), width(e), looks_at(e))
+    format!("{} {} {}", [PLACE, PEN, COLOUR, WORDS, ROW, AREA, WHOLE_AREA].map(|key| value(e, key).unwrap_or_default()).join("|"), width(e), looks_at(e))
 }
 
 pub(super) fn cells<'a>(parts: impl IntoIterator<Item = &'a EntityType>) -> HashMap<String, String> {
@@ -230,8 +231,33 @@ pub(super) fn typed_names<'a>(parts: impl IntoIterator<Item = &'a EntityType>) -
     rows.into_iter().filter_map(typed).collect()
 }
 
-pub(super) fn has_a_cell(e: &EntityType) -> bool {
-    value(e, CELL).is_some()
+pub(super) fn has_a_cell_we_fill_in(e: &EntityType) -> bool {
+    value(e, CELL).is_some_and(|cell| cell != DATE)
+}
+
+pub(super) fn taken_from_copies(parts: &mut [EntityType]) -> Vec<EntityType> {
+    let mut placed_at: HashMap<(&'static str, String), Vec<&EntityType>> = HashMap::new();
+    for e in parts.iter() {
+        if let Some(at) = value(e, PLACE) {
+            placed_at.entry((e.as_entity().entity_type(), at.to_owned())).or_default().push(e);
+        }
+    }
+    let copies_of = |alike: Vec<&EntityType>| -> Vec<Handle> {
+        let original = alike.iter().min_by_key(|e| (!is_where_we_put_it(e), e.common().handle)).and_then(|e| place(e));
+        let is_elsewhere = |e: &&EntityType| original.zip(place(e)).is_some_and(|(original, at)| !near(original, at));
+        alike.into_iter().filter(is_elsewhere).map(|e| e.common().handle).collect()
+    };
+    let copies: HashSet<Handle> = placed_at.into_values().filter(|alike| alike.len() > 1).flat_map(copies_of).collect();
+    let mut taken = Vec::new();
+    for copy in parts.iter_mut().filter(|e| copies.contains(&e.common().handle)) {
+        let data = &mut copy.common_mut().extended_data;
+        if let Some(mut record) = data.get_record(bridge::XDATA_APP).cloned() {
+            record.values.retain(|known| !matches!(known, XDataValue::String(known) if known.starts_with(OURS) || known.split_once('=').is_some_and(|(key, _)| key == AREA)));
+            data.upsert_record(record);
+        }
+        taken.push(copy.clone());
+    }
+    taken
 }
 
 pub(super) fn is_of_the_legend(e: &EntityType) -> bool {

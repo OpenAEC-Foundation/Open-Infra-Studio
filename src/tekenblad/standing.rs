@@ -31,6 +31,7 @@ pub struct Standing {
     window: Viewport,
     windows: Vec<Viewport>,
     pub(super) parts: Vec<EntityType>,
+    copied: Vec<EntityType>,
 }
 
 pub fn in_the_drawing() -> Vec<Standing> {
@@ -191,17 +192,18 @@ impl Standing {
         if self.page.holds(site) { self.page } else { Page::usual(site, self.page.scale()) }
     }
 
-    fn of(name: &str, space: Handle, says_transparency: bool, parts: Vec<EntityType>) -> Option<Standing> {
+    fn of(name: &str, space: Handle, says_transparency: bool, mut parts: Vec<EntityType>) -> Option<Standing> {
         let on = |e: &EntityType, layer: &str| e.common().layer.to_uppercase().contains(layer);
         if parts.iter().any(|e| crate::object_data::value(e, "bladen").is_some()) {
             return None;
         }
-        let windows: Vec<Viewport> = parts.iter().filter(|e| on(e, WINDOW) || shows_the_sheet_in_the_model(e)).filter_map(|e| if let EntityType::Viewport(window) = e { Some((**window).clone()) } else { None }).filter(|window| window.height > 0.0 && window.view_height > 0.0).collect();
+        let copied = marks::taken_from_copies(&mut parts);
+        let windows: Vec<Viewport> = parts.iter().filter(|e| marks::is_ours(e) && on(e, WINDOW) || shows_the_sheet_in_the_model(e)).filter_map(|e| if let EntityType::Viewport(window) = e { Some((**window).clone()) } else { None }).filter(|window| window.height > 0.0 && window.view_height > 0.0).collect();
         let window = windows.iter().max_by(|a, b| (a.width * a.height).total_cmp(&(b.width * b.height)))?.clone();
         let scale = scale_through(&window)?;
-        let edge = parts.iter().find(|e| on(e, EDGE)).or_else(|| parts.iter().find(|e| shows_the_sheet_in_the_model(e)))?;
+        let edge = parts.iter().find(|e| marks::is_ours(e) && on(e, EDGE)).or_else(|| parts.iter().find(|e| shows_the_sheet_in_the_model(e)))?;
         let page = page_on(edge, &window, scale, &parts)?;
-        Some(Standing { name: name.to_owned(), page, space, says_transparency, window, windows, parts })
+        Some(Standing { name: name.to_owned(), page, space, says_transparency, window, windows, parts, copied })
     }
 
     pub(super) fn unseen_layers(&self, layers: &Layers) -> HashSet<String> {
@@ -222,7 +224,6 @@ impl Standing {
             subject: cell("subject"),
             number: cell("number"),
             revision: cell("revision"),
-            date: cell("date"),
             office: cell("office"),
             drawn_by: cell("drawn_by"),
             checked_by: cell("checked_by"),
@@ -237,7 +238,9 @@ impl Standing {
     }
 
     pub(super) fn exchanged_for(&self, new: Vec<EntityType>, page: Page) -> Exchange {
-        Exchange { beneath: self.drawn_over_it_by_the_user(), ..self.exchange_of_ours(new, page) }
+        let mut exchange = self.exchange_of_ours(new, page);
+        exchange.changed.extend(self.copied.iter().cloned());
+        Exchange { beneath: self.drawn_over_it_by_the_user(), ..exchange }
     }
 
     fn exchange_of_ours(&self, mut new: Vec<EntityType>, page: Page) -> Exchange {
@@ -276,7 +279,7 @@ fn shows_the_sheet_in_the_model(e: &EntityType) -> bool {
 }
 
 fn is_by_hand(e: &EntityType) -> bool {
-    marks::is_ours(e) && !matches!(e, EntityType::Viewport(_)) && !marks::is_of_the_legend(e) && (!marks::is_where_we_put_it(e) || marks::is_retyped(e) && !marks::has_a_cell(e))
+    marks::is_ours(e) && !matches!(e, EntityType::Viewport(_)) && !marks::is_of_the_legend(e) && (!marks::is_where_we_put_it(e) || marks::is_retyped(e) && !marks::has_a_cell_we_fill_in(e))
 }
 
 fn is_of_the_title(e: &EntityType) -> bool {
