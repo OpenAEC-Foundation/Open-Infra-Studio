@@ -1570,6 +1570,9 @@ pub(super) fn revise_in_place(ctx: &Ctx, name: &str, (axis, axis_t): (&LayerSpec
         if let Some(e) = &update {
             crate::bridge::update_drawn(name, vec![e.clone()])?;
             updated.set(true);
+            if let Some(revised) = Alignment::from_entity(e) {
+                super::geotechnics::section::renumbered(*h, old_al, &revised, ctx.f);
+            }
         }
         crate::bridge::index_add("as", name, &[*h], false);
         Ok(handles)

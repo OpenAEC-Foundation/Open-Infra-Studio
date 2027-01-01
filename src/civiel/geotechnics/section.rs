@@ -3,10 +3,10 @@ use std::collections::BTreeMap;
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 
 use super::model::{self, Subsoil};
-use crate::civiel::stationing::Typed;
+use crate::civiel::stationing::{same_up_to, Typed};
 use super::stability::{self, Load, Method, SBand, Search, Section};
 use super::{band_boundaries, band_polygons, coloured, disclaimer, hatch, num, side_text, soil, tf, SoilArgs};
-use crate::civiel::as_profiel;
+use crate::civiel::as_profiel::{self, Alignment};
 use crate::civiel::terrein::Tin;
 use crate::civiel::{api, data_value, nice_step, record, rerun, Ctx, Maaiveld, Out};
 use crate::gis::crs::XY;
@@ -91,7 +91,7 @@ impl Plan {
                     (d, [p[0] + dir.sin() * d * f, p[1] - dir.cos() * d * f])
                 }).collect();
                 let label = format!("{} {}", if al.name.is_empty() { tr("as", "axis") } else { al.name.as_str() }, stations.shown(along));
-                Ok(Self { points, directions: [dir - std::f64::consts::FRAC_PI_2; 2], line, label, station: Some(AtStation { key: if stations.has_equations() { format!("{along:.3} m") } else { format!("{:.3}", stations.raw(along)) }, typed: again, down: stations.counts_down(along) }) })
+                Ok(Self { points, directions: [dir - std::f64::consts::FRAC_PI_2; 2], line, label, station: Some(AtStation { key: if stations.has_equations() { key_by_place(along) } else { key_by_number(stations.raw(along)) }, typed: again, down: stations.counts_down(along) }) })
             }
         }
     }
@@ -112,6 +112,33 @@ impl Plan {
         points.extend_from_slice(&self.points);
         points.extend(self.beyond(1, right, f));
         points
+    }
+}
+
+fn key_by_place(along: f64) -> String {
+    format!("{along:.3} m")
+}
+
+fn key_by_number(raw: f64) -> String {
+    format!("{raw:.3}")
+}
+
+pub fn renumbered(axis: Handle, before: &Alignment, after: &Alignment, unit: f64) {
+    let (was, now) = (before.stationing(unit), after.stationing(unit));
+    if was.has_equations() == now.has_equations() {
+        return;
+    }
+    let on_this_axis = format!("{} ", rerun::key("stabiliteit", &api::handle_text(axis)));
+    for (run, _) in rerun::runs("stabiliteit") {
+        let Some((station, rest)) = run.strip_prefix(&on_this_axis).and_then(|rest| rest.split_once(' ')) else { continue };
+        let by_place = rest.strip_prefix("m ");
+        let Some(written) = station.parse::<f64>().ok().filter(|_| station.contains('.') && by_place.is_some() == was.has_equations()) else { continue };
+        let along = if was.has_equations() { written } else { written - was.raw(0.0) };
+        let key = if now.has_equations() { key_by_place(along) } else { key_by_number(now.raw(along)) };
+        let renamed = format!("{on_this_axis}{key} {}", by_place.unwrap_or(rest));
+        if along >= 0.0 && same_up_to(before, after, along * unit) && rerun::drawn(&renamed).is_empty() {
+            rerun::rename(&run, renamed);
+        }
     }
 }
 

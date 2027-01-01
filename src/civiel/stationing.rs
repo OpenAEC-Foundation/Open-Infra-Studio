@@ -440,7 +440,7 @@ fn renumbered_said(before: &Alignment, after: &Alignment, unit: f64) -> String {
     )
 }
 
-fn same_up_to(before: &Alignment, after: &Alignment, s: f64) -> bool {
+pub fn same_up_to(before: &Alignment, after: &Alignment, s: f64) -> bool {
     if after.length() < s + SAME_LENGTH {
         return false;
     }

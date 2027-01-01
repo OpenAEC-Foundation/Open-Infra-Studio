@@ -658,7 +658,8 @@ impl RunSections {
     fn is_stretch(&self, stations: &Stationing, length: f64, asked: (f64, f64)) -> bool {
         let near = |(a, b): (f64, f64)| (a - asked.0).abs() < SAME_STATION_M && (b - asked.1).abs() < SAME_STATION_M;
         let given = |key: &str| self.drawn_with.get(key).and_then(|v| self.place(stations, v));
-        near(self.span()) || (!self.drawn_with.is_empty() && near(within(length, given("VAN"), given("TOT"))))
+        let by_number = !stations.has_equations() && self.numbered_from.is_none();
+        near(self.span()) || (!self.drawn_with.is_empty() && (by_number || self.shared_with(asked.0, asked.1) > 0.001) && near(within(length, given("VAN"), given("TOT"))))
     }
 }
 
@@ -2067,7 +2068,8 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
             ));
         }
         let old_list = crate::bridge::beside_drawing(&format!("corridor_{}.csv", file_of(r.whole, r.span())));
-        if old_list.exists() {
+        let just_written = stationing.has_equations() && csv_path.as_ref().ok() == Some(&old_list);
+        if !just_written && old_list.exists() {
             overlap_t.push_str(&trf!(" De lijst {} hoort bij de oude corridor.", " The list {} belongs to the old corridor.", old_list.display()));
         }
     }
