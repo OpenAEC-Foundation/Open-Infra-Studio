@@ -745,6 +745,7 @@ struct Opened {
     north_first: bool,
     heights: Option<String>,
     other_themes: usize,
+    private_description: Option<String>,
 }
 
 fn whole(path: &Path, size: u64) -> Result<String, String> {
@@ -767,7 +768,7 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
         Some(code) => Ok(Some(code.to_owned())),
         None => statement.map_err(|said| files::unread_warning(&layer.name, &said)),
     };
-    let plain = |source, crs: Option<String>| Ok(Opened { source, crs, north_first: false, heights: None, other_themes: 0 });
+    let plain = |source, crs: Option<String>| Ok(Opened { source, crs, north_first: false, heights: None, other_themes: 0, private_description: None });
     match (ext.as_str(), &layer.table) {
         ("gpkg", Some(table)) => {
             let db = rusqlite::Connection::open_with_flags(&layer.path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| format!("GeoPackage: {e}"))?;
@@ -821,7 +822,7 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
             }
             let other_themes = count - read.objects.len();
             let features = city::features(read, city::Axes { crs: crs.as_deref(), north_first });
-            Ok(Opened { source: Source::Whole { features, unread }, crs, north_first, heights, other_themes })
+            Ok(Opened { source: Source::Whole { features, unread }, crs, north_first, heights, other_themes, private_description: None })
         }
         ("gml", _) => {
             let text = whole(&layer.path, size)?;
@@ -830,7 +831,7 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
             let code = system(stated.map(|reference| reference.code))?;
             let metres = { let code = code.clone(); move || code.as_deref().map_or(Ok(true), crs::in_metres) };
             let page = gml::read_columns(&text, &metres, server.shape(), server.kept_columns())?;
-            Ok(Opened { source: Source::Whole { features: page.features, unread: 0 }, crs: code, north_first, heights: None, other_themes: 0 })
+            Ok(Opened { source: Source::Whole { features: page.features, unread: 0 }, crs: code, north_first, heights: None, other_themes: 0, private_description: None })
         }
         _ => {
             let mut data = match ext.as_str() {
@@ -840,15 +841,18 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
                 "csv" => files::csv_preferring(&whole(&layer.path, size)?, form_crs.is_some_and(|c| !crs::is_geographic(c)), server.form.csv_columns.as_ref())?,
                 other => return Err(format!(".{other} · {}", tr("dit soort bestand lezen we niet", "we do not read this kind of file"))),
             };
+            let mut private_description = None;
             if matches!(ext.as_str(), "kml" | "kmz") {
                 for feature in &mut data.features {
-                    super::placemark::expand(&mut feature.props);
+                    let withheld = super::placemark::expand_or_withhold(&mut feature.props);
+                    private_description = private_description.or(withheld);
                 }
             }
             let crs = data.crs.clone().or(data.source_crs.clone());
             let unread = data.skipped.saturating_sub(data.without_place.len()) as u64;
             let without_place = data.without_place.into_iter().map(|row| json!({"type": "Feature", "properties": row, "geometry": null}));
-            plain(Source::Whole { features: data.features.into_iter().map(feature_json).chain(without_place).collect(), unread }, crs)
+            let features = data.features.into_iter().map(feature_json).chain(without_place).collect();
+            Ok(Opened { private_description, ..plain(Source::Whole { features, unread }, crs)? })
         }
     }
 }
@@ -1916,6 +1920,13 @@ pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
     let extent = whole.lonlat();
     let mut near = Extent::of(&code, opening.opened.north_first);
     nearest_to_the_first(&sample).into_iter().for_each(|geometry| near.take(geometry));
+    let mut fields = fields(&sample);
+    if let Some(heading) = opening.opened.private_description {
+        match fields.iter_mut().find(|field| field.name == "description") {
+            Some(field) => field.description = Some(heading),
+            None => fields.push(Field { name: "description".into(), description: Some(heading), ..Field::default() }),
+        }
+    }
     Ok(Offered {
         name: opening.layer.name.clone(),
         title: opening.layer.name.clone(),
@@ -1923,7 +1934,7 @@ pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
         objects_in: near.lonlat(),
         crs: vec![code.clone()],
         storage: Some(code),
-        fields: fields(&sample),
+        fields,
         count: Some(count),
         size: Some(opening.copy.about.size),
         said: opening.said.clone(),

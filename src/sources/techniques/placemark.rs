@@ -12,6 +12,7 @@ struct Table {
     row: Option<Vec<String>>,
     in_cell: bool,
     rows: Vec<(String, String)>,
+    private_heading: Option<String>,
     description: String,
     invalid: bool,
 }
@@ -20,6 +21,9 @@ impl Table {
     fn finish_row(&mut self) {
         let Some(row) = self.row.take() else { return };
         self.in_cell = false;
+        if self.private_heading.is_none() {
+            self.private_heading = row.iter().find(|cell| is_private(cell)).cloned();
+        }
         match row.as_slice() {
             [key, value] if !key.trim().is_empty() => {
                 let plain = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -85,23 +89,35 @@ impl TokenSink for Description {
     }
 }
 
-pub(super) fn expand(properties: &mut Map<String, Value>) {
-    let Some(text) = properties.get("description").and_then(Value::as_str) else { return };
+fn is_private(name: &str) -> bool {
+    columns::private(&Field { name: name.to_owned(), ..Field::default() }, &[])
+}
+
+pub(super) fn expand_or_withhold(properties: &mut Map<String, Value>) -> Option<String> {
+    let private_heading = expand(properties).err()??;
+    properties.insert("description".into(), Value::Null);
+    Some(private_heading)
+}
+
+fn expand(properties: &mut Map<String, Value>) -> Result<(), Option<String>> {
+    let Some(text) = properties.get("description").and_then(Value::as_str) else { return Ok(()) };
     if !text.to_ascii_lowercase().contains("<table") {
-        return;
+        return Ok(());
     }
     let input = BufferQueue::default();
     input.push_back(text.into());
     let tokenizer = Tokenizer::new(Description::default(), Default::default());
     let _ = tokenizer.feed(&input);
     tokenizer.end();
-    let table = tokenizer.sink.0.into_inner();
-    if table.invalid || table.depth != 0 || table.rows.is_empty() {
-        return;
+    let mut table = tokenizer.sink.0.into_inner();
+    let whole = table.depth == 0;
+    table.finish_row();
+    if table.invalid || !whole || table.rows.is_empty() {
+        return Err(table.private_heading);
     }
     let mut seen = BTreeSet::new();
     if table.rows.iter().any(|(key, _)| !seen.insert(key.to_lowercase())) {
-        return;
+        return Err(table.private_heading);
     }
     let description = table.description.split_whitespace().collect::<Vec<_>>().join(" ");
     if description.is_empty() {
@@ -112,8 +128,9 @@ pub(super) fn expand(properties: &mut Map<String, Value>) {
     let existing: BTreeSet<_> = properties.keys().map(|name| name.to_lowercase()).collect();
     for (name, value) in table.rows {
         if !existing.contains(&name.to_lowercase()) {
-            let private = columns::private(&Field { name: name.clone(), ..Field::default() }, &[]);
+            let private = is_private(&name);
             properties.insert(name, if private { Value::Null } else { Value::String(value) });
         }
     }
+    Ok(())
 }
