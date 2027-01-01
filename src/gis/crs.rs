@@ -755,6 +755,27 @@ pub fn code_for_name(name: &str) -> Option<String> {
     }
 }
 
+pub(super) fn displacement_in_metres(code: &str, wkt: &str) -> Option<f64> {
+    let stated = super::wkt::projection_for_comparison(wkt)?;
+    let named = Projection::from_proj4(&known(code)?.proj4, 1.0).ok()?;
+    let written = Projection::from_proj4(&stated, 1.0).ok()?;
+    let mut largest = None;
+    for area in areas_of(code) {
+        for (x, y) in [(0.5, 0.5), (0.25, 0.25), (0.75, 0.75), (0.25, 0.75), (0.75, 0.25)] {
+            let lon = (area.w + x * area.width() + 180.0).rem_euclid(360.0) - 180.0;
+            let grid = named.forward([lon, area.s + y * (area.n - area.s)]).ok()?;
+            let a = named.inverse(grid).ok()?;
+            let b = written.inverse(grid).ok()?;
+            let distance = metres_apart(a, super::globe::beside(a, b));
+            if !distance.is_finite() {
+                return None;
+            }
+            largest = Some(distance.max(largest.unwrap_or_default()));
+        }
+    }
+    largest
+}
+
 pub(crate) fn same_plane(a: &str, b: &str, points: impl Iterator<Item = XY>) -> bool {
     if a == b { return true; }
     if let (Some((_, a)), Some((_, b))) = (find(a), find(b)) {
