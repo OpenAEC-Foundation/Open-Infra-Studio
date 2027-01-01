@@ -1,136 +1,202 @@
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 
-use html5ever::tokenizer::{BufferQueue, CharacterTokens, StartTag, TagToken, Token, TokenSink, TokenSinkResult, Tokenizer};
+use html5ever::tokenizer::{BufferQueue, CharacterTokens, StartTag, Tag, TagToken, Token, TokenSink, TokenSinkResult, Tokenizer};
 use serde_json::{Map, Value};
 
 use crate::sources::{columns, fetch::Field};
 
 #[derive(Default)]
-struct Table {
-    depth: usize,
-    row: Option<Vec<String>>,
+struct Row {
+    cells: Vec<String>,
     in_cell: bool,
-    rows: Vec<(String, String)>,
-    private_heading: Option<String>,
-    description: String,
-    invalid: bool,
+    merges_columns: bool,
+    merges_rows: bool,
 }
 
-impl Table {
+#[derive(Default)]
+struct Table {
+    row: Option<Row>,
+    has_pairs: bool,
+}
+
+#[derive(Default)]
+struct Reading {
+    open: Vec<Table>,
+    tables_with_pairs: usize,
+    pairs: Vec<(String, String)>,
+    description: String,
+    personal_column: bool,
+    personal_elsewhere: bool,
+    unreadable: bool,
+}
+
+fn plain(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn is_personal(text: &str) -> bool {
+    columns::private(&Field { name: text.to_owned(), ..Field::default() }, &[])
+}
+
+fn merges(tag: &Tag, attribute: &str) -> bool {
+    tag.attrs.iter().any(|a| &*a.name.local == attribute && a.value.trim() != "1")
+}
+
+impl Reading {
     fn finish_row(&mut self) {
-        let Some(row) = self.row.take() else { return };
-        self.in_cell = false;
-        if self.private_heading.is_none() {
-            self.private_heading = row.iter().find(|cell| is_private(cell)).cloned();
-        }
-        match row.as_slice() {
-            [key, value] if !key.trim().is_empty() => {
-                let plain = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-                self.rows.push((plain(key), plain(value)));
-            }
-            [title] => self.text(title),
+        let Some(table) = self.open.last_mut() else { return };
+        let Some(row) = table.row.take() else { return };
+        let cells: Vec<String> = row.cells.iter().map(|cell| plain(cell)).collect();
+        self.unreadable |= row.merges_rows;
+        match cells.as_slice() {
             [] => {}
-            _ => self.invalid = true,
+            [title] => {
+                self.personal_elsewhere |= is_personal(title);
+                self.description.push_str(title);
+            }
+            [name, value] => {
+                if !table.has_pairs {
+                    table.has_pairs = true;
+                    self.tables_with_pairs += 1;
+                }
+                self.unreadable |= row.merges_columns || name.is_empty();
+                let personal = is_personal(name);
+                let only_a_name = name.split_once(':').is_none_or(|(_, detail)| detail.trim().is_empty());
+                let emptied_address = personal && columns::contains_address(&Value::from(value.as_str()));
+                self.personal_column |= personal;
+                self.personal_elsewhere |= personal && !only_a_name || is_personal(value) && !emptied_address;
+                self.pairs.push((name.clone(), value.clone()));
+            }
+            cells => {
+                self.unreadable = true;
+                self.personal_elsewhere |= cells.iter().any(|cell| is_personal(cell));
+            }
         }
         self.description.push(' ');
     }
 
+    fn start_cell(&mut self, tag: &Tag) {
+        let Some(table) = self.open.last_mut() else { return };
+        let row = table.row.get_or_insert_default();
+        row.cells.push(String::new());
+        row.in_cell = true;
+        row.merges_columns |= merges(tag, "colspan");
+        row.merges_rows |= merges(tag, "rowspan");
+    }
+
     fn text(&mut self, text: &str) {
-        if let Some(cell) = self.row.as_mut().filter(|_| self.in_cell).and_then(|row| row.last_mut()) {
+        let Some(table) = self.open.last_mut() else { return self.description.push_str(text) };
+        if let Some(cell) = table.row.as_mut().filter(|row| row.in_cell).and_then(|row| row.cells.last_mut()) {
             cell.push_str(text);
+        } else if !text.trim().is_empty() {
+            self.unreadable = true;
+            self.personal_elsewhere |= is_personal(text);
+        }
+    }
+
+    fn finish(mut self) -> Result<(Vec<(String, String)>, String), Unread> {
+        self.unreadable |= !self.open.is_empty() || self.tables_with_pairs != 1;
+        while !self.open.is_empty() {
+            self.finish_row();
+            self.open.pop();
+        }
+        let mut seen = BTreeSet::new();
+        self.unreadable |= self.pairs.iter().any(|(name, _)| !seen.insert(name.to_lowercase()));
+        if self.personal_elsewhere || self.unreadable && self.personal_column {
+            Err(Unread::Personal)
+        } else if self.unreadable {
+            Err(Unread::Harmless)
         } else {
-            self.description.push_str(text);
+            Ok((self.pairs, plain(&self.description)))
         }
     }
 }
 
+enum Unread {
+    Personal,
+    Harmless,
+}
+
 #[derive(Default)]
-struct Description(RefCell<Table>);
+struct Description(RefCell<Reading>);
 
 impl TokenSink for Description {
     type Handle = ();
 
     fn process_token(&self, token: Token, _: u64) -> TokenSinkResult<()> {
-        let mut table = self.0.borrow_mut();
+        let mut reading = self.0.borrow_mut();
         match token {
             TagToken(tag) => {
                 let start = tag.kind == StartTag;
                 match &*tag.name {
                     "table" if start => {
-                        table.finish_row();
-                        table.description.push(' ');
-                        table.depth += 1;
+                        reading.description.push(' ');
+                        reading.open.push(Table::default());
                     }
-                    "script" | "style" | "iframe" | "form" => table.invalid = true,
-                    "br" | "p" | "div" | "li" | "caption" => table.text(" "),
-                    _ if table.depth == 0 => {}
                     "table" => {
-                        table.finish_row();
-                        table.depth -= 1;
+                        reading.finish_row();
+                        reading.open.pop();
                     }
-                    "tr" => {
-                        table.finish_row();
-                        table.row = start.then(Vec::new);
+                    "script" | "style" | "iframe" | "form" => reading.unreadable = true,
+                    "br" | "p" | "div" | "li" => reading.text(" "),
+                    "tr" => reading.finish_row(),
+                    "caption" => {
+                        reading.finish_row();
+                        if start {
+                            reading.start_cell(&tag);
+                        }
                     }
+                    "td" | "th" if start => reading.start_cell(&tag),
                     "td" | "th" => {
-                        table.in_cell = start;
-                        if let Some(row) = table.row.as_mut().filter(|_| start) {
-                            row.push(String::new());
+                        if let Some(row) = reading.open.last_mut().and_then(|table| table.row.as_mut()) {
+                            row.in_cell = false;
                         }
                     }
                     _ => {}
                 }
             }
-            CharacterTokens(text) => table.text(&text),
+            CharacterTokens(text) => reading.text(&text),
             _ => {}
         }
         TokenSinkResult::Continue
     }
 }
 
-fn is_private(name: &str) -> bool {
-    columns::private(&Field { name: name.to_owned(), ..Field::default() }, &[])
-}
-
-pub(super) fn expand_or_withhold(properties: &mut Map<String, Value>) -> Option<String> {
-    let private_heading = expand(properties).err()??;
-    properties.insert("description".into(), Value::Null);
-    Some(private_heading)
-}
-
-fn expand(properties: &mut Map<String, Value>) -> Result<(), Option<String>> {
-    let Some(text) = properties.get("description").and_then(Value::as_str) else { return Ok(()) };
+pub(super) fn expand_or_withhold(properties: &mut Map<String, Value>) -> bool {
+    let Some(text) = properties.get("description").and_then(Value::as_str) else { return false };
     if !text.to_ascii_lowercase().contains("<table") {
-        return Ok(());
+        return false;
     }
     let input = BufferQueue::default();
     input.push_back(text.into());
     let tokenizer = Tokenizer::new(Description::default(), Default::default());
     let _ = tokenizer.feed(&input);
     tokenizer.end();
-    let mut table = tokenizer.sink.0.into_inner();
-    let whole = table.depth == 0;
-    table.finish_row();
-    if table.invalid || !whole || table.rows.is_empty() {
-        return Err(table.private_heading);
+    match tokenizer.sink.0.into_inner().finish() {
+        Ok((pairs, description)) => {
+            expand(properties, pairs, description);
+            false
+        }
+        Err(Unread::Personal) => {
+            properties.insert("description".into(), Value::Null);
+            true
+        }
+        Err(Unread::Harmless) => false,
     }
-    let mut seen = BTreeSet::new();
-    if table.rows.iter().any(|(key, _)| !seen.insert(key.to_lowercase())) {
-        return Err(table.private_heading);
-    }
-    let description = table.description.split_whitespace().collect::<Vec<_>>().join(" ");
+}
+
+fn expand(properties: &mut Map<String, Value>, pairs: Vec<(String, String)>, description: String) {
     if description.is_empty() {
         properties.remove("description");
     } else {
         properties.insert("description".into(), Value::String(description));
     }
     let existing: BTreeSet<_> = properties.keys().map(|name| name.to_lowercase()).collect();
-    for (name, value) in table.rows {
+    for (name, value) in pairs {
         if !existing.contains(&name.to_lowercase()) {
-            let private = is_private(&name);
-            properties.insert(name, if private { Value::Null } else { Value::String(value) });
+            let personal = is_personal(&name);
+            properties.insert(name, if personal { Value::Null } else { Value::String(value) });
         }
     }
-    Ok(())
 }
