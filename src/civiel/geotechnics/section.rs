@@ -210,14 +210,14 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
         }
     }
     ground.confirm()?;
-    for (side, metres) in req.extend.into_iter().enumerate() {
+    for (side, metres) in req.extend.into_iter().enumerate().filter(|(_, metres)| *metres > 0.0) {
         let end = drawn.points[side * (drawn.points.len() - 1)].0;
-        let added = |x: f64| if side == 0 { x < end } else { x > end };
-        if surface.iter().filter(|p| added(p[0])).count() < drawn.beyond(side, metres, f).count() {
+        let from_end = |x: f64| if side == 0 { x <= end } else { x >= end };
+        if surface.iter().filter(|p| from_end(p[0])).count() <= drawn.beyond(side, metres, f).count() {
             return Err(if side == 0 {
-                tr("voor het begin van de lijn is er niet genoeg maaiveld om zo ver te verlengen", "there is not enough ground before the start of the line to lengthen it that far")
+                tr("het maaiveld loopt vanaf het begin van de lijn niet zonder gat door tot de gevraagde lengte", "the ground does not run without a gap from the start of the line to the requested length")
             } else {
-                tr("na het einde van de lijn is er niet genoeg maaiveld om zo ver te verlengen", "there is not enough ground past the end of the line to lengthen it that far")
+                tr("het maaiveld loopt vanaf het einde van de lijn niet zonder gat door tot de gevraagde lengte", "the ground does not run without a gap from the end of the line to the requested length")
             }.into());
         }
     }
@@ -423,23 +423,31 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     }
     let mut boundary = limits.warning();
     let mut extend = req.extend;
+    let used = if let Maaiveld::Tin(g) = &ground { Some(g.clone()) } else { None };
     for side in (0..2).filter(|side| limits.ends[*side]) {
         let whole = surface[side * (surface.len() - 1)][0] == plan[side * (plan.len() - 1)].0;
         let furthest = ((extend[side] + 30.0).min(500.0) / STEP).floor() * STEP;
         let beyond: Vec<XY> = drawn.beyond(side, furthest, f).map(|(_, p)| p).collect();
+        if let Some(g) = &used {
+            ground = Maaiveld::Tin(g.clone());
+        }
         ground.load(beyond.iter().copied());
         let covered = |p: &&XY| {
             design.as_ref().and_then(|t| t.height(**p)).is_some()
-                || allow_fill && (ground.height(**p, f).is_some() || matches!(&ground, Maaiveld::Bron(b) if b.could_not_read_ground(**p)))
+                || allow_fill && match (ground.height(**p, f), &ground) {
+                    (Some(_), Maaiveld::Tin(g)) => g.conflict().is_ok() && g.references().resolve().is_ok_and(|r| design.as_ref().is_none_or(|t| !t.reference.known() || !r.known() || t.reference.agrees(&r))),
+                    (None, Maaiveld::Bron(b)) => b.could_not_read_ground(**p),
+                    (height, _) => height.is_some(),
+                }
         };
         let available = if whole { beyond.iter().take_while(covered).count() as f64 * STEP } else { 0.0 };
         if available > extend[side] {
             extend[side] = available;
-        } else {
+        } else if extend[side] < 500.0 {
             boundary.push_str(if side == 0 {
-                tr("Voor het begin van de doorsnede ligt geen maaiveld in de tekening. Voeg daar eerst hoogtes toe.\n", "The drawing has no ground before the start of the section. Add heights there first.\n")
+                tr("Voor het begin van de doorsnede ligt geen aansluitend maaiveld. Voeg daar eerst hoogtes toe.\n", "No ground connects to the start of the section. Add heights there first.\n")
             } else {
-                tr("Na het einde van de doorsnede ligt geen maaiveld in de tekening. Voeg daar eerst hoogtes toe.\n", "The drawing has no ground past the end of the section. Add heights there first.\n")
+                tr("Na het einde van de doorsnede ligt geen aansluitend maaiveld. Voeg daar eerst hoogtes toe.\n", "No ground connects to the end of the section. Add heights there first.\n")
             });
         }
     }
