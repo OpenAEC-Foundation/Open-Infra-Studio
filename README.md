@@ -315,7 +315,7 @@ You choose the map background in a **Leaflet-style layer switcher** at the top r
 
 The NLCS tables and the official NLCS-BGT 5.0 mapping are built in from [`assets/nlcs`](assets/nlcs): objects, colours, linetypes, statuses, disciplines and main groups. The source is DigiGO / Stichting NLCS, under CC BY 4.0. `tools/nlcs_tables.py` regenerates them from a new NLCS publication.
 
-- **Layers:** every object goes on its NLCS layer `STATUS-DISCIPLINE-HOOFDGROEP-OBJECT-ELEMENT`, e.g. `B-XX-VH-GESLOTENVERHARDING_ASFALT-G` or `B-OI-KL-GAS_LD-G`.
+- **Layers:** every object goes on its NLCS layer `STATUS-DISCIPLINE-HOOFDGROEP-OBJECT-ELEMENT`, e.g. `B-WE-VH-GESLOTENVERHARDING_ASFALT-G` or `B-OI-KL-GAS_LD-G`.
   - The layer gets the NLCS colour, lineweight and linetype for the chosen drawing status (B/N/T/V).
   - Linetypes are defined in paper millimetres, and entities get the linetype scale of the plot scale.
   - Elements: G for lines and areas, S for points, T for texts.
@@ -673,7 +673,7 @@ ocs_plugin_api = { path = "../OpenCADStudio/crates/ocs_plugin_api" }
 
 - PDOK, Kadaster, Rijkswaterstaat and ProRail: open data (BGT CC0, BRK CC BY 4.0). The outline of the Netherlands in the program is the national border of the BRK, simplified to 100 m. The outline of the United States is the nation file of the US Census Bureau (cartographic boundaries 2023, public domain), simplified to 1 km and widened over sea. The outlines of France, Great Britain, Belgium, Switzerland with Liechtenstein, and Germany with Denmark come from Natural Earth (1:10m, public domain), simplified to 200 m and widened by 0.1 degree over sea, no further than the nearest coast is theirs. Credit the source; the title block does this for the imports.
 - AHN (Actueel Hoogtebestand Nederland): open data (CC0). Height grids come via the PDOK WCS, point clouds from Het Waterschapshuis' object storage.
-- NLCS tables and the NLCS-BGT mapping: DigiGO / Stichting NLCS, CC BY 4.0 (see [`assets/nlcs/NOTICE.md`](assets/nlcs/NOTICE.md)).
+- NLCS tables and symbols, the NLCS-BGT mapping and the NLCS-GWSW mapping: DigiGO / Stichting NLCS, CC BY 4.0 (see [`assets/nlcs/NOTICE.md`](assets/nlcs/NOTICE.md)).
 - OpenStreetMap: © OpenStreetMap contributors (ODbL), via Overpass, Nominatim and the OSM tile server. Follow their usage policies (light, interactive use).
 - OpenFreeMap: "OpenFreeMap © OpenMapTiles Data from OpenStreetMap". The OpenStreetMap import adds this attribution to its result message.
 - Sentinel-2 cloudless by EOX: the 2016 mosaic CC BY 4.0 (the default of the terrain photo); later years CC BY-NC-SA 4.0 (non-commercial, only when chosen).

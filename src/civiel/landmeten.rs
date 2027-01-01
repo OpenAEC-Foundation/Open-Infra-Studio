@@ -1315,7 +1315,7 @@ mod tests {
                 import_coded(&file, &super::super::CivielOptions::default(), Some(CodeOptions { table: None })).unwrap();
             });
             let _ = std::fs::remove_file(&file);
-            let group = "Landmeten B-XX-GR-BOOM-S B-XX-OG-HOOGTEPUNT-S B-XX-OG-HOOGTEPUNT-T B-XX-VH-KANTOPSLUITING_TROTTOIRBAND-G";
+            let group = "Landmeten B-WE-GR-BOOM-S B-WE-OG-HOOGTEPUNT-S B-WE-OG-HOOGTEPUNT-T B-WE-VH-KANTOPSLUITING_TROTTOIRBAND-G";
             assert_eq!(*drawing.log.lock().unwrap(), ["begin", "record", "record", &format!("LAYERGROUP ADD {group}"), &format!("LAYERGROUP NEW {group}"), "end"]);
         });
     }
@@ -1423,7 +1423,7 @@ mod tests {
     fn applying_codes_again_keeps_a_kerb_line_joined_with_other_work() {
         use crate::bridge::replacement_test_host::Drawing;
         use ocs_plugin_api::host::codec::{CadDocument, Vector3};
-        const KERB: &str = "B-XX-VH-KANTOPSLUITING_TROTTOIRBAND-G";
+        const KERB: &str = "B-WE-VH-KANTOPSLUITING_TROTTOIRBAND-G";
         for (tab, lock) in [(149_502, false), (149_503, true)] {
             crate::settings::with_test_file(|| {
                 let text = "1;105000;425000;1,0;LTRB1 B\n2;105010;425000;1,0;LTRB1\n";
@@ -1537,7 +1537,7 @@ mod tests {
                 let ctx = Ctx::new(&super::super::CivielOptions::default()).unwrap();
                 apply_codes(&ctx, &CodeTable::load(None).unwrap(), &points, "3 punten", true).unwrap();
             });
-            let group = "Landmeten B-XX-GR-BOOM-S B-XX-VH-KANTOPSLUITING_TROTTOIRBAND-G";
+            let group = "Landmeten B-WE-GR-BOOM-S B-WE-VH-KANTOPSLUITING_TROTTOIRBAND-G";
             assert_eq!(*drawing.log.lock().unwrap(), ["begin", "record", &format!("LAYERGROUP ADD {group}"), &format!("LAYERGROUP NEW {group}"), "end"]);
         });
     }

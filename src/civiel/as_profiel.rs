@@ -1646,7 +1646,8 @@ pub(super) fn axes_supplied(doc: &CadDocument, supplied: &[(&str, Option<&str>)]
         revised.extend(same.map(|standing| (i, standing)));
     }
     for (i, (name, _)) in supplied.iter().enumerate() {
-        if let ([only], false) = (named(name).as_slice(), revised.contains_key(&i)) {
+        let unmatched: Vec<usize> = (0..supplied.len()).filter(|j| supplied[*j].0 == *name && !revised.contains_key(j)).collect();
+        if let ([only], true) = (named(name).as_slice(), unmatched == [i]) {
             if only.id.is_none() && free(&revised, only) {
                 revised.insert(i, only);
             }
