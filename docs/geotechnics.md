@@ -228,7 +228,8 @@ or alignment, or asks you to pick one, and shows the ground there.
 - **Soil layers.** Each layer runs from its top down to the next top, the
   first from the ground. Click a layer in the list to fill it in above the
   list. **+ Layer** adds one below it. Type the values, or take typical values.
-  Those stay marked **≈ estimate** until you change them or tick **checked**.
+  Those stay marked **≈ estimate** until you have changed all four or tick
+  **checked**.
   **Saved layers** keeps a set for the next section, on this computer.
 - **Water.** Give the outside water on each side, empty for dry. Choose the
   groundwater in the dike under **Water line**: a straight line from the
@@ -243,7 +244,12 @@ or alignment, or asks you to pick one, and shows the ground there.
   table and the command that repeats the calculation. Soil from a stored model
   or the BRO is available with the command only.
 
-The window builds that same command, so both give the same factors.
+The window builds that same command, so both give the same factors. They are
+rounded down to three decimals, so a factor never looks better than it is.
+
+The window keeps what you filled in for each line until you close Open CAD
+Studio. Another line starts without water, load and lengthening, and the empty
+field says what it was on the line before.
 
 ### The section
 
@@ -401,10 +407,11 @@ on the left and a low polder on the right, `FREATISCH=5` can put 5 m of
 water on the polder too. That water supports the inner slope. When water
 stands on both sides of the crest, the reply and the section label give
 both levels. The reported factor includes support on both sides. With
-water on only one side it can be much lower. If you specified a single
-level, run either command in the reply to try water on one side. Left is
-the start of the section line. On an alignment, look towards increasing
-station.
+water on only one side it can be much lower. The reply warns of this when
+the water on each side, at its deepest, is at least a tenth of the height of
+the crest above the ground there. If you specified a single level, run either
+command in the reply to try water on one side. Left is the start of the
+section line. On an alignment, look towards increasing station.
 
 On a section of a Waal dike with the river at +4.50 m NAP, the Bishop
 factor was 1.72 with water on both sides and 1.27 with water only on the

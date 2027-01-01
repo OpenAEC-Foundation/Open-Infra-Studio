@@ -132,7 +132,7 @@ impl Form {
             for thicker in [0.0, 1.0] {
                 marks.push(line(arc.iter().map(|p| [p[0], p[1] + thicker]).collect(), SLIP));
             }
-            let (factor, wide) = calculation.factor_that_may_be_lower().map_or_else(|| (calculation.factor(), 120.0), |factor| (factor, 200.0));
+            let (factor, wide) = calculation.factor_that_may_be_lower().map_or_else(|| (calculation.factor(), 130.0), |factor| (factor, 212.0));
             marks.push(text([SIZE[0] - wide, 6.0], factor, 18.0, SLIP));
         }
         marks

@@ -15,7 +15,7 @@ use super::section;
 use crate::bridge;
 use crate::civiel::as_profiel;
 use crate::lang::tr;
-use form::Form;
+use form::{Form, LineInDrawing};
 
 type Values = HashMap<String, Value>;
 
@@ -49,8 +49,10 @@ impl Form {
         let doc = bridge::partial_document(&[handle], 1)?;
         let (alignment, line, _) = as_profiel::axis_or_section_line(&doc, Some(handle))?;
         let f = bridge::target().map_or(1.0, |t| t.unit_factor);
-        let along = at.map_or(alignment.length() / 2.0, |p| alignment.station_offset([p[0], p[1]]).0);
-        self.choose(bridge::target().map(|t| t.tab_id), line, !alignment.name.is_empty(), alignment.start + along / f);
+        let station = |along: f64| alignment.start + along / f;
+        let chosen = LineInDrawing::new(bridge::target().map(|t| t.tab_id), line, alignment.at(0.0).0);
+        let pointed_at = at.map(|p| station(alignment.station_offset([p[0], p[1]]).0));
+        self.choose(chosen, !alignment.name.is_empty(), station(alignment.length() / 2.0), pointed_at);
         Ok(())
     }
 }

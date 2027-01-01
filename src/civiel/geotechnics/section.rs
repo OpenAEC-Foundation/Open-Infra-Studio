@@ -408,13 +408,16 @@ pub fn sample(opt: &CivielOptions, place: &Place, source: Surface, extend: XY) -
     ground.confirm()?;
     for (side, metres) in extend.into_iter().enumerate().filter(|(_, metres)| *metres > 0.0) {
         let end = drawn.points[side * (drawn.points.len() - 1)].0;
-        let from_end = |x: f64| if side == 0 { x <= end } else { x >= end };
-        if surface.iter().filter(|p| from_end(p[0])).count() <= drawn.beyond(side, metres, f).count() {
+        let has_ground = |x: f64| surface.iter().any(|p| (p[0] - x).abs() < 1e-9);
+        let beyond: Vec<f64> = drawn.beyond(side, metres, f).map(|(x, _)| x).collect();
+        let reached = std::iter::once(&end).chain(&beyond).take_while(|x| has_ground(**x)).count();
+        if reached <= beyond.len() {
+            let possible = num(reached.checked_sub(2).map_or(0.0, |last| ((beyond[last] - end).abs() * 100.0 + 1e-6).floor() / 100.0), 2);
             return Err(if side == 0 {
-                tr("het maaiveld loopt vanaf het begin van de lijn niet zonder gat door tot de gevraagde lengte", "the ground does not run without a gap from the start of the line to the requested length")
+                tf!("Verlengen aan het begin kan tot {possible} m, daarna ontbreekt maaiveld.", "The start can be lengthened by up to {possible} m, the ground stops there.")
             } else {
-                tr("het maaiveld loopt vanaf het einde van de lijn niet zonder gat door tot de gevraagde lengte", "the ground does not run without a gap from the end of the line to the requested length")
-            }.into());
+                tf!("Verlengen aan het einde kan tot {possible} m, daarna ontbreekt maaiveld.", "The end can be lengthened by up to {possible} m, the ground stops there.")
+            });
         }
     }
     if let (Some(t), Maaiveld::Tin(_)) = (design, ground) {
@@ -455,7 +458,7 @@ pub struct Calculation {
 
 impl Calculation {
     fn water_warning(&self) -> Option<String> {
-        self.sec.phreatic.banks(&self.sec.surface)?;
+        self.sec.phreatic.supporting_banks(&self.sec.surface)?;
         Some(tf!("Deze F geldt voor {}. Met water aan één kant kan F veel lager zijn.", "This F is for {}. With water on one side only it can be much lower.", outer_water(&self.sec)))
     }
 
@@ -500,7 +503,7 @@ impl Calculation {
     pub fn other_text(&self) -> String {
         match (self.other_same, self.other.as_ref()) {
             (Some(o), Some(m)) => {
-                tf!("{} op deze cirkel {}, minimum {}", "{} on this circle {}, minimum {}", self.other_method.label(), meaningful(o, 2), meaningful(m.critical.f, 2))
+                tf!("{} op deze cirkel {}, minimum {}", "{} on this circle {}, minimum {}", self.other_method.label(), meaningful(o), meaningful(m.critical.f))
             }
             _ => String::new(),
         }
@@ -703,7 +706,7 @@ pub fn draw(opt: &CivielOptions, calculation: &Calculation) -> Result<String, St
     let values = [
         ("stabiliteit", name.clone()),
         ("methode", req.method.label().into()),
-        ("veiligheidsfactor", format!("{:.3}", crit.f)),
+        ("veiligheidsfactor", format!("{:.3}", rounded_down(crit.f))),
         ("middelpunt_x", format!("{:.2}", c.xc)),
         ("middelpunt_z", format!("{:.2}", c.zc)),
         ("straal_m", format!("{:.2}", c.r)),
@@ -794,7 +797,7 @@ pub fn draw(opt: &CivielOptions, calculation: &Calculation) -> Result<String, St
         boundary.push_str(&tf!("Verleng de doorsnede met:\n{longer}\n", "Lengthen the section with:\n{longer}\n"));
     }
     let mut warning = calculation.water_warning().unwrap_or_default();
-    if let (Phreatic::Level(_), Some([left, right])) = (&req.phreatic, sec.phreatic.banks(surface)) {
+    if let (Phreatic::Level(_), Some([left, right])) = (&req.phreatic, sec.phreatic.supporting_banks(surface)) {
         let one_side = |shore, direction| command(opt, &place, &["FREATISCH"], &format!("FREATISCH={}", spelled_line(&one_bank(surface, phreatic, shore, direction))));
         warning.push_str(&tf!(
             " Reken dat door met een van deze regels ({}). Ze nemen aan dat het grondwater in een rechte lijn zakt naar het laagste maaiveld aan de andere kant. Hoger grondwater kan F verlagen.\nAlleen links\n{}\nAlleen rechts\n{}",
@@ -914,16 +917,20 @@ fn unrecorded_results() -> Result<String, String> {
 
 fn direction_factor(trial: &Option<stability::Trial>) -> String {
     trial.as_ref().map_or_else(|| tr("geen cirkel gevonden", "no circle found").into(), |t| {
-        tf!("{} van {} tot {} m", "{} at {} to {} m", meaningful(t.f, 3), num(t.entry, 1), num(t.exit, 1))
+        tf!("{} van {} tot {} m", "{} at {} to {} m", meaningful(t.f), num(t.entry, 1), num(t.exit, 1))
     })
 }
 
-fn meaningful(f: f64, decimals: usize) -> String {
-    if f > 10.0 { tr("boven 10", "above 10").into() } else { num(f, decimals) }
+fn rounded_down(f: f64) -> f64 {
+    (f * 1000.0 + 1e-6).floor() / 1000.0
+}
+
+fn meaningful(f: f64) -> String {
+    if f > 10.0 { tr("boven 10", "above 10").into() } else { num(rounded_down(f), 3) }
 }
 
 fn factor(f: f64) -> String {
-    format!("F {}{}", if f > 10.0 { "" } else { "= " }, meaningful(f, 2))
+    format!("F {}{}", if f > 10.0 { "" } else { "= " }, meaningful(f))
 }
 
 fn interp(line: &[[f64; 2]], x: f64) -> f64 {

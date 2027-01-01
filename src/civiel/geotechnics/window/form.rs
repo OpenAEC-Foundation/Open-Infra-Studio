@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -26,6 +26,28 @@ pub(super) const LAYER_TEXTS: [&str; 6] = ["name", "top", "gamma", "sat", "c", "
 const SECTION_TEXTS: [&str; 5] = ["station", "width_left", "width_right", "longer_left", "longer_right"];
 const INPUT_TEXTS: [&str; 9] = ["base", "left", "right", "inside", "points", "load", "from", "to", "depth"];
 const SET_TEXTS: [&str; 1] = ["set_name"];
+const CROSS_SECTION_TEXTS: [&str; 3] = ["station", "width_left", "width_right"];
+const TEXTS_OF_ONE_LINE: [&str; 9] = ["left", "right", "inside", "points", "load", "from", "to", "longer_left", "longer_right"];
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct LineInDrawing {
+    tab: Option<u64>,
+    line: Handle,
+    start_mm: [i64; 2],
+}
+
+impl LineInDrawing {
+    pub fn new(tab: Option<u64>, line: Handle, start: XY) -> Self {
+        Self { tab, line, start_mm: start.map(|v| (v * 1000.0).round() as i64) }
+    }
+}
+
+#[derive(Clone)]
+struct LineInputs {
+    texts: BTreeMap<&'static str, String>,
+    water: usize,
+    across: bool,
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Change {
@@ -51,7 +73,9 @@ struct LayerSet {
 
 #[derive(Clone)]
 pub(super) struct Form {
-    tab: Option<u64>,
+    inputs_of: Option<LineInDrawing>,
+    other_lines: HashMap<LineInDrawing, LineInputs>,
+    cleared: BTreeMap<&'static str, String>,
     pub line: Option<Handle>,
     pub across: bool,
     texts: BTreeMap<&'static str, String>,
@@ -78,7 +102,9 @@ impl Default for Form {
     fn default() -> Self {
         let settings = crate::civiel::settings();
         Self {
-            tab: None,
+            inputs_of: None,
+            other_lines: HashMap::new(),
+            cleared: BTreeMap::new(),
             line: None,
             across: false,
             texts: BTreeMap::from([("depth", typed(0.5)), ("width_left", typed(settings.left)), ("width_right", typed(settings.right))]),
@@ -232,17 +258,43 @@ impl Form {
         self.sampled += 1;
     }
 
-    pub fn choose(&mut self, tab: Option<u64>, line: Handle, across: bool, station: f64) {
-        if (self.tab, self.line) != (tab, Some(line)) {
-            self.across = across;
-            for key in ["left", "right", "inside", "points", "load", "from", "to", "longer_left", "longer_right"] {
-                self.texts.remove(key);
+    pub fn choose(&mut self, chosen: LineInDrawing, across: bool, middle: f64, pointed_at: Option<f64>) {
+        self.line = Some(chosen.line);
+        let mut station = pointed_at;
+        if self.inputs_of != Some(chosen) {
+            self.leave_line();
+            match self.other_lines.remove(&chosen) {
+                Some(LineInputs { texts, water, across }) => {
+                    self.texts.extend(texts);
+                    (self.water, self.across) = (water, across);
+                    self.cleared.clear();
+                }
+                None => {
+                    (self.water, self.across) = (NOT_CHOSEN, across);
+                    station = station.or(Some(middle));
+                }
             }
-            self.water = NOT_CHOSEN;
+            self.inputs_of = Some(chosen);
         }
-        self.tab = tab;
-        self.line = Some(line);
-        self.texts.insert("station", typed((station * 100.0).round() / 100.0));
+        if let Some(station) = station {
+            self.texts.insert("station", typed((station * 100.0).round() / 100.0));
+        }
+    }
+
+    fn leave_line(&mut self) {
+        let mut texts: BTreeMap<_, _> = CROSS_SECTION_TEXTS.into_iter().filter_map(|key| Some((key, self.texts.get(key)?.clone()))).collect();
+        self.cleared = TEXTS_OF_ONE_LINE.into_iter().filter_map(|key| self.texts.remove_entry(key)).collect();
+        texts.extend(self.cleared.clone());
+        if let Some(line) = self.inputs_of {
+            self.other_lines.insert(line, LineInputs { texts, water: self.water, across: self.across });
+        }
+    }
+
+    pub fn when_empty(&self, key: &str, meaning: &str) -> String {
+        match self.cleared.get(key).map(|was| was.trim()).filter(|was| !was.is_empty()) {
+            Some(was) => format!("{meaning} (was {was})").trim_start().into(),
+            None => meaning.into(),
+        }
     }
 
     pub fn next_run(&mut self) -> u64 {

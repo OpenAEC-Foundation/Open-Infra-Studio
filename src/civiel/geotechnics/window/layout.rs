@@ -1,6 +1,6 @@
 use ocs_plugin_api::dialog::{ButtonStyle, ControlWidth, DialogControl as Control, DialogDef, DialogRow, DialogValue as Value, TableColumnKind as Column, TextStyle, VerticalAlign};
 
-use super::super::{num, tf};
+use super::super::{num, stability::Water, tf};
 use super::form::{self, Form, LAYER_TEXTS};
 use super::{sketch, title, Values};
 use crate::lang::tr;
@@ -65,11 +65,13 @@ impl Form {
             .with_row(columns.with_align_v(VerticalAlign::Top))
             .disabled("not_yet")
             .column_widths("layers", vec![24, 240, 90, 90, 100, 80, 70, 126])
-            .placeholder("left", tr("droog", "dry"))
-            .placeholder("right", tr("droog", "dry"))
-            .placeholder("load", tr("geen", "none"))
-            .placeholder("longer_left", "0")
-            .placeholder("longer_right", "0")
+            .placeholder("left", self.when_empty("left", tr("droog", "dry")))
+            .placeholder("right", self.when_empty("right", tr("droog", "dry")))
+            .placeholder("load", self.when_empty("load", tr("geen", "none")))
+            .placeholder("from", self.when_empty("from", ""))
+            .placeholder("to", self.when_empty("to", ""))
+            .placeholder("longer_left", self.when_empty("longer_left", "0"))
+            .placeholder("longer_right", self.when_empty("longer_right", "0"))
             .placeholder("points", "0:2,5; 40:0")
             .tooltip("depth", tr("Glijcirkels die ondieper blijven dan dit tellen niet mee.", "Slip circles that stay shallower than this do not count."));
         for (key, v) in self.live() {
@@ -276,7 +278,7 @@ impl Form {
     }
 
     fn both_banks_warning(&self) -> Option<String> {
-        matches!(self.levels(), Ok([Some(_), Some(_)])).then(|| {
+        Water::new(self.surface()?, self.water_line().ok()?).supporting_banks(self.surface()?).map(|_| {
             tr(
                 "Water aan beide kanten steunt de dijk. Met water aan één kant kan F veel lager zijn, reken dat ook door.",
                 "Water on both sides supports the dike. With water on one side only F can be much lower, so calculate that too.",
