@@ -1,10 +1,13 @@
-use super::{area2, CadDocument, Handle, HashMap, HashSet, HeightReferences, Tin, TinSource, P3};
+use super::{area2, CadDocument, Handle, HashMap, HashSet, HeightReferences, Plan, Tin, TinSource, P3, STEPS_PER_MILLIMETRE, XY};
 use crate::civiel::landmeten::{collect_lines, place_in_survey, CodeDef, CodeTable, SurveyPoint};
+use crate::gis::vector::segment_distance;
 use crate::lang::tr;
 use crate::object_data::DrawingPoint;
-use spade::{ConstrainedDelaunayTriangulation, Point2, Triangulation};
+use spade::{handles::FixedVertexHandle, ConstrainedDelaunayTriangulation, Point2, Triangulation};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+const ON_LINE: f64 = STEPS_PER_MILLIMETRE;
 
 impl TinSource {
     pub fn with_roles(self, roles: Option<&str>, table: Option<&str>) -> Result<Self, String> {
@@ -270,25 +273,99 @@ pub(super) fn survey(
     Ok(Input { points, lines, report })
 }
 
+struct Survey {
+    vertices: Vec<P3>,
+    at: Vec<XY>,
+    by_axis: [Vec<usize>; 2],
+}
+
+impl Survey {
+    fn of(vertices: Vec<P3>, at: Vec<XY>) -> Self {
+        let by_axis = [0, 1].map(|i| {
+            let mut sorted: Vec<_> = (0..at.len()).collect();
+            sorted.sort_unstable_by(|&a, &b| at[a][i].total_cmp(&at[b][i]));
+            sorted
+        });
+        Self { vertices, at, by_axis }
+    }
+
+    fn along(&self, [a, b]: [usize; 2]) -> Vec<(f64, usize)> {
+        let (from, to) = (self.at[a], self.at[b]);
+        let [x, y] = [0, 1].map(|i| {
+            let sorted = &self.by_axis[i];
+            let lo = from[i].min(to[i]) - ON_LINE;
+            let hi = from[i].max(to[i]) + ON_LINE;
+            &sorted[sorted.partition_point(|&v| self.at[v][i] < lo)..sorted.partition_point(|&v| self.at[v][i] <= hi)]
+        });
+        let mut found: Vec<_> = (if x.len() <= y.len() { x } else { y })
+            .iter()
+            .filter(|&&v| segment_distance(self.at[v], from, to) <= ON_LINE)
+            .map(|&v| (self.share([a, b], v), v))
+            .collect();
+        found.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        found
+    }
+
+    fn share(&self, [a, b]: [usize; 2], v: usize) -> f64 {
+        let ([ax, ay], [bx, by], [x, y]) = (self.at[a], self.at[b], self.at[v]);
+        let (dx, dy) = (bx - ax, by - ay);
+        ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)
+    }
+
+    fn check_height(&self, [a, b]: [usize; 2], v: usize, z_tol: f64) -> Result<(), String> {
+        let t = self.share([a, b], v).clamp(0., 1.);
+        let [x, y, z] = self.vertices[v];
+        if (z - (1. - t) * self.vertices[a][2] - t * self.vertices[b][2]).abs() > z_tol {
+            return Err(format!("{}: {x}, {y}", tr("afwijkende hoogte op breuklijn", "conflicting height on breakline")));
+        }
+        Ok(())
+    }
+
+    fn route(&self, ends: [usize; 2], z_tol: f64) -> Result<Vec<usize>, String> {
+        let mut route = ends.to_vec();
+        let mut passed = HashSet::from(ends);
+        let mut i = 0;
+        while i + 1 < route.len() {
+            let mut between = Vec::new();
+            for (t, v) in self.along([route[i], route[i + 1]]) {
+                if passed.contains(&v) {
+                    continue;
+                }
+                self.check_height(ends, v, z_tol)?;
+                if t > 0. && t < 1. {
+                    passed.insert(v);
+                    between.push(v);
+                }
+            }
+            if between.is_empty() {
+                i += 1;
+            } else {
+                route.splice(i + 1..i + 1, between);
+            }
+        }
+        Ok(route)
+    }
+}
+
 pub(super) fn constrained(
     points: &[P3],
     lines: &[Breakline],
     max_edge: f64,
     units_per_metre: f64,
 ) -> Result<Tin, String> {
-    let xy_tol = 0.001 * units_per_metre;
     let same_point_z_tol = 1e-8 * units_per_metre;
     let breakline_z_tol = 0.05 * units_per_metre;
+    let plan = Plan::of(points, units_per_metre);
     let mut mesh = ConstrainedDelaunayTriangulation::<Point2<f64>>::new();
     let mut vertices: Vec<P3> = Vec::new();
+    let mut at = Vec::new();
     let mut ids = HashMap::new();
-    let key = |p: P3| ((p[0] * 1000.).round() as i64, (p[1] * 1000.).round() as i64);
-    let samples = points.iter().chain(lines.iter().flat_map(|line| &line.points));
-    for &p in samples.clone() {
+    for &p in points.iter().chain(lines.iter().flat_map(|line| &line.points)) {
         if !p.iter().all(|v| v.is_finite()) {
             return Err(tr("ongeldig meetpunt", "invalid survey point").into());
         }
-        if let Some(&i) = ids.get(&key(p)) {
+        let here = plan.at(p);
+        if let Some(&i) = ids.get(&Plan::millimetre(here)) {
             let q: P3 = vertices[i];
             if (q[2] - p[2]).abs() > same_point_z_tol {
                 return Err(format!(
@@ -301,71 +378,40 @@ pub(super) fn constrained(
             continue;
         }
         let id = mesh
-            .insert(Point2::new(p[0], p[1]))
+            .insert(Point2::new(here[0], here[1]))
             .map_err(|e| format!("TIN: {e:?}"))?;
-        ids.insert(key(p), id.index());
+        ids.insert(Plan::millimetre(here), id.index());
         vertices.push(p);
+        at.push(here);
     }
-    let by_axis = [0, 1].map(|i| {
-        let mut sorted: Vec<_> = samples.clone().collect();
-        sorted.sort_unstable_by(|a, b| a[i].total_cmp(&b[i]));
-        sorted
-    });
+    let survey = Survey::of(vertices, at);
     let edge = |a: usize, b: usize| (a.min(b), a.max(b));
     let mut required = HashMap::new();
     for line in lines {
         for pair in line.points.windows(2) {
-            let [a, b] = [pair[0], pair[1]].map(|p| spade::handles::FixedVertexHandle::from_index(ids[&key(p)]));
-            if a == b {
+            let ends = [pair[0], pair[1]].map(|p| ids[&Plan::millimetre(plan.at(p))]);
+            if ends[0] == ends[1] {
                 return Err(tr("breuklijn zonder lengte", "collapsed breakline").into());
             }
-            let edges = mesh.try_add_constraint(a, b);
-            if edges.is_empty() {
-                let reason = tr(
-                    "kruisende breuklijnen zonder gedeeld meetpunt",
-                    "crossing breaklines without a shared survey point",
-                );
-                for hit in spade::LineIntersectionIterator::new_from_handles(&mesh, a, b) {
-                    let spade::Intersection::EdgeIntersection(e) = hit else {
-                        continue;
-                    };
-                    let (i, j) = (e.from().index(), e.to().index());
-                    let Some(other) = required.get(&edge(i, j)) else {
-                        continue;
-                    };
-                    let [start, end] = [vertices[a.index()], vertices[b.index()]];
-                    let d = area2(vertices[i], vertices[j], start);
-                    let t = d / (d - area2(vertices[i], vertices[j], end));
-                    let [x, y] = [0, 1].map(|k| start[k] + t * (end[k] - start[k]));
-                    return Err(format!("{reason}: {other} × {} @ X={x:.3}, Y={y:.3}", line.name));
+            for part in survey.route(ends, breakline_z_tol)?.windows(2) {
+                let [a, b] = [part[0], part[1]].map(FixedVertexHandle::from_index);
+                let edges = mesh.try_add_constraint(a, b);
+                if edges.is_empty() {
+                    return Err(crossing(&mesh, &survey, &required, [a, b], &line.name));
                 }
-                return Err(format!("{reason}: {}", line.name));
-            }
-            check_heights(&by_axis, pair[0], pair[1], xy_tol, breakline_z_tol)?;
-            let mesh_segment = [vertices[a.index()], vertices[b.index()]];
-            if edges.len() > 1 && mesh_segment != pair {
-                check_heights(&by_axis, mesh_segment[0], mesh_segment[1], 0., breakline_z_tol)?;
-            }
-            for h in edges {
-                let e = mesh.directed_edge(h);
-                required
-                    .entry(edge(e.from().index(), e.to().index()))
-                    .or_insert(line.name.as_str());
+                for h in edges {
+                    let e = mesh.directed_edge(h);
+                    required
+                        .entry(edge(e.from().index(), e.to().index()))
+                        .or_insert(line.name.as_str());
+                }
             }
         }
     }
     let mut triangles = Vec::new();
     for face in mesh.inner_faces() {
         let t = face.vertices().map(|v| v.index());
-        let [a, b, c] = t.map(|i| vertices[i]);
-        if area2(a, b, c).abs() < 1e-12 {
-            continue;
-        }
-        if max_edge > 0.
-            && [(a, b), (b, c), (c, a)]
-                .iter()
-                .any(|(p, q)| (p[0] - q[0]).hypot(p[1] - q[1]) > max_edge)
-        {
+        if !plan.keeps(t.map(|i| survey.at[i]), max_edge) {
             continue;
         }
         for i in 0..3 {
@@ -380,35 +426,66 @@ pub(super) fn constrained(
         )
         .into());
     }
-    Ok(Tin::assemble(vertices, triangles))
+    Ok(Tin::assemble(survey.vertices, triangles))
 }
 
-fn check_heights(by_axis: &[Vec<&P3>; 2], a: P3, b: P3, xy_tol: f64, z_tol: f64) -> Result<(), String> {
-    let scale = [a[0], a[1], b[0], b[1]].into_iter().map(f64::abs).fold(0., f64::max);
-    let radius = xy_tol + 2. * f64::EPSILON * scale;
-    let [x, y] = [0, 1].map(|i| {
-        let sorted = &by_axis[i];
-        let lo = a[i].min(b[i]) - radius;
-        let hi = a[i].max(b[i]) + radius;
-        &sorted[sorted.partition_point(|p| p[i] < lo)..sorted.partition_point(|p| p[i] <= hi)]
-    });
-    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-    let length2 = dx * dx + dy * dy;
-    for p in if x.len() <= y.len() { x } else { y } {
-        let (px, py) = (p[0] - a[0], p[1] - a[1]);
-        let t = ((px * dx + py * dy) / length2).clamp(0., 1.);
-        if (px - t * dx).hypot(py - t * dy) > radius {
+fn crossing(
+    mesh: &ConstrainedDelaunayTriangulation<Point2<f64>>,
+    survey: &Survey,
+    required: &HashMap<(usize, usize), &str>,
+    [a, b]: [FixedVertexHandle; 2],
+    name: &str,
+) -> String {
+    let reason = tr(
+        "kruisende breuklijnen zonder gedeeld meetpunt",
+        "crossing breaklines without a shared survey point",
+    );
+    for hit in spade::LineIntersectionIterator::new_from_handles(mesh, a, b) {
+        let spade::Intersection::EdgeIntersection(e) = hit else {
             continue;
-        }
-        let z = (1. - t) * a[2] + t * b[2];
-        if (p[2] - z).abs() > z_tol {
-            return Err(format!(
-                "{}: {}, {}",
-                tr("afwijkende hoogte op breuklijn", "conflicting height on breakline"),
-                p[0],
-                p[1]
-            ));
+        };
+        let (i, j) = (e.from().index(), e.to().index());
+        let Some(other) = required.get(&(i.min(j), i.max(j))) else {
+            continue;
+        };
+        let side = |v: FixedVertexHandle| area2(survey.at[i], survey.at[j], survey.at[v.index()]);
+        let t = side(a) / (side(a) - side(b));
+        let [start, end] = [a, b].map(|v| survey.vertices[v.index()]);
+        let [x, y] = [0, 1].map(|k| start[k] + t * (end[k] - start[k]));
+        return format!("{reason}: {other} × {name} @ X={x:.3}, Y={y:.3}");
+    }
+    format!("{reason}: {name}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{level_tin, volume_between};
+    use super::*;
+
+    #[test]
+    fn a_survey_gives_the_same_quantity_wherever_it_lies() {
+        let shot = [20., 0.1, 10.02];
+        let kerb = [[0., 0., 10.], [40., 0.2, 10.]];
+        let sides = [[20., -20., 10.], [20., 20., 10.]];
+        let pyramid = 800. * 0.02 / 3.;
+        let (cos, sin) = (0.8660254037844387, 0.5);
+        let turned: Vec<P3> = (0..100).map(|i| {
+            let (x, y) = (f64::from(i % 10) * 10., f64::from(i / 10) * 10.);
+            let six_decimals = |v: f64| (v * 1_000_000.).round() / 1_000_000.;
+            [six_decimals(x * cos - y * sin), six_decimals(x * sin + y * cos), 10. + f64::from(i * 37 % 19) / 20.]
+        }).collect();
+        let cut = |tin: &Tin| volume_between(tin, &level_tin(tin.extent(), 10.).unwrap(), 1.).cut;
+        let mut grid = None;
+        for [e, n] in [[0., 0.], [420_000., 5_700_000.], [136_500., 456_000.], [185_123.4, 433_211.7]] {
+            let moved = |p: P3| [p[0] + e, p[1] + n, p[2]];
+            let line = |name: &str, points: &[P3]| Breakline { name: name.into(), points: points.iter().copied().map(moved).collect() };
+            let points: Vec<P3> = kerb.into_iter().chain([shot]).chain(sides).map(moved).collect();
+            for lines in [vec![line("kerb", &kerb)], vec![line("kerb", &kerb), line("crossing", &[sides[0], shot, sides[1]])]] {
+                let found = cut(&constrained(&points, &lines, 0., 1.).unwrap());
+                assert!((found - pyramid).abs() < 1e-6, "{found} m³ at {e}, {n}");
+            }
+            let found = cut(&Tin::build(&turned.iter().copied().map(moved).collect::<Vec<_>>(), 0., 1.).unwrap());
+            assert!((found - *grid.get_or_insert(found)).abs() < 1e-5, "{found} m³ at {e}, {n}");
         }
     }
-    Ok(())
 }
