@@ -95,12 +95,12 @@ impl Plan {
         })
     }
 
-    fn extend(&mut self, [left, right]: XY, f: f64) {
+    fn extended(&self, [left, right]: XY, f: f64) -> Vec<(f64, XY)> {
         let mut points: Vec<_> = self.beyond(0, left, f).collect();
         points.reverse();
         points.extend_from_slice(&self.points);
         points.extend(self.beyond(1, right, f));
-        self.points = points;
+        points
     }
 }
 
@@ -177,9 +177,9 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
         Place::Axis { axis, .. } => axis.iter().copied().collect(),
     };
     let doc = crate::civiel::document(&["tin", "as"], &extra)?;
-    let mut path = Plan::new(&ctx, &doc, &req.place)?;
-    path.extend(req.extend, f);
-    let (plan, line, where_) = (&path.points, path.line, &path.label);
+    let drawn = Plan::new(&ctx, &doc, &req.place)?;
+    let plan = &drawn.extended(req.extend, f);
+    let (line, where_) = (drawn.line, &drawn.label);
     let handle = api::handle_text(line);
     let (mut along, place) = match &req.place {
         Place::Line(_) => (handle.clone(), format!("LIJN={handle}")),
@@ -210,8 +210,16 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
         }
     }
     ground.confirm()?;
-    if req.extend != [0.0; 2] && surface.len() != plan.len() {
-        return Err(tr("onvoldoende maaiveld voor de verlengde doorsnede", "ground does not cover the extended section").into());
+    for (side, metres) in req.extend.into_iter().enumerate() {
+        let end = drawn.points[side * (drawn.points.len() - 1)].0;
+        let added = |x: f64| if side == 0 { x < end } else { x > end };
+        if surface.iter().filter(|p| added(p[0])).count() < drawn.beyond(side, metres, f).count() {
+            return Err(if side == 0 {
+                tr("voor het begin van de lijn is er niet genoeg maaiveld om zo ver te verlengen", "there is not enough ground before the start of the line to lengthen it that far")
+            } else {
+                tr("na het einde van de lijn is er niet genoeg maaiveld om zo ver te verlengen", "there is not enough ground past the end of the line to lengthen it that far")
+            }.into());
+        }
     }
     if let (Some(t), Maaiveld::Tin(_)) = (&design, &ground) {
         t.reference.check_against(&ground.reference())?;
@@ -417,17 +425,17 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     let mut extend = req.extend;
     for side in (0..2).filter(|side| limits.ends[*side]) {
         let whole = surface[side * (surface.len() - 1)][0] == plan[side * (plan.len() - 1)].0;
-        let more = ((500.0 - extend[side]).min(30.0) / STEP).floor() * STEP;
-        let available = match &ground {
-            _ if !whole => 0.0,
-            Maaiveld::Tin(g) => {
-                let mut tin = g.clone();
-                path.beyond(side, more, f).take_while(|(_, p)| design.as_ref().and_then(|t| t.height(*p)).is_some() || tin.sample(*p).is_some()).count() as f64 * STEP
-            }
-            Maaiveld::Bron(_) | Maaiveld::Puntenwolk(_) => more,
+        let furthest = ((extend[side] + 30.0).min(500.0) / STEP).floor() * STEP;
+        let beyond: Vec<XY> = drawn.beyond(side, furthest, f).map(|(_, p)| p).collect();
+        ground.load(beyond.iter().copied());
+        let covered = |p: &&XY| {
+            design.as_ref().and_then(|t| t.height(**p)).is_some()
+                || allow_fill && (ground.height(**p, f).is_some() || matches!(&ground, Maaiveld::Bron(b) if b.could_not_read_ground(**p)))
         };
-        extend[side] += available;
-        if available == 0.0 {
+        let available = if whole { beyond.iter().take_while(covered).count() as f64 * STEP } else { 0.0 };
+        if available > extend[side] {
+            extend[side] = available;
+        } else {
             boundary.push_str(if side == 0 {
                 tr("Voor het begin van de doorsnede ligt geen maaiveld in de tekening. Voeg daar eerst hoogtes toe.\n", "The drawing has no ground before the start of the section. Add heights there first.\n")
             } else {
