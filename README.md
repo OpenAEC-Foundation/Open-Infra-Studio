@@ -403,7 +403,7 @@ GIS_SHEET Situatie bestaand - BGT, kadaster en kabels en leidingen
 
 ## IFC 4.3 export
 
-**GIS → Output → IFC 4x3**, **Civil design → 3D model → IFC 4x3**, or `GIS_IFC` / `CIV_IFC [BESTAND=<pad>] [SELECTIE] [TEKST=nee]` writes the drawing as IFC 4.3 (IFC4X3_ADD2) beside it, as `<drawing>_IFC4X3.ifc`. The MCP tool is `ifc_export`. Each object becomes the IFC entity of what it is, read from its NLCS layer and its object data:
+**GIS → Output → IFC 4x3**, **Civil design → 3D model → IFC 4x3**, or `GIS_IFC` / `CIV_IFC [BESTAND=<pad>] [SELECTIE] [TEKST=nee] [STELSEL=<code>]` writes the drawing as IFC 4.3 (IFC4X3_ADD2) beside it, as `<drawing>_IFC4X3.ifc`. The MCP tool is `ifc_export`. Each object becomes the IFC entity of what it is, read from its NLCS layer and its object data:
 
 | In the drawing | In IFC 4.3 |
 |---|---|
@@ -524,7 +524,7 @@ For the command line, scripts and automation:
 | NLCS base data | `GIS_Q_BGT`, `GIS_Q_BRK`, `GIS_Q_CPT [BRON=]` (BRO CPTs and boreholes in plan), `GIS_KLIC [file]` (opens the page), `GIS_KLIC_IMPORT <file>`, `GIS_KLIC_REQUEST [SOORT=orientatie\|graaf\|calamiteit] [REFERENTIE=] [START=yyyy-mm-dd] [EIND=] [WERK=proefsleuvenGraven,…] [OMSCHRIJVING=] [PAD=]`, `GIS_KLIC_FOLDER [MAP=] [VOLGEN=ja\|nee]`, `GIS_KLIC_WATCH [MAP=]`, `GIS_SHEET [subject]` |
 | AHN | `GIS_AHN` (page), `GIS_SPOT_HEIGHTS`, `GIS_CONTOURS`, `GIS_PROFILE`, `GIS_POINT_CLOUD` |
 | NLCS | `GIS_NLCS_CHECK`, `GIS_NLCS_REPORT`, `GIS_NLCS_REPAIR`, `GIS_QUANTITIES`, `GIS_QUANTITIES_CSV`, `GIS_QUANTITIES_TABLE`, `GIS_PROPERTY`, `GIS_BGT_MUTATION [BRONHOUDER=G0505] [GEREALISEERD] [SELECTIE]` |
-| IFC 4.3 | `GIS_IFC`, `CIV_IFC` `[BESTAND=<pad>] [SELECTIE] [TEKST=nee]` |
+| IFC 4.3 | `GIS_IFC`, `CIV_IFC` `[BESTAND=<pad>] [SELECTIE] [TEKST=nee] [STELSEL=<code>]` |
 | Civil design tab | `CIV_POINTS_IMPORT`, `CIV_POINT`, `CIV_POINTS_EXPORT`, `CIV_LANDXML`, `CIV_TIN`, `CIV_TERRAIN_ORDER`, `CIV_CONTOURS`, `CIV_ELEVATION_ANALYSIS`, `CIV_VOLUME`, `CIV_ALIGNMENT`, `CIV_ALIGNMENT_OFFSET`, `CIV_STATION`, `CIV_LONG_PROFILE`, `CIV_DESIGN_PROFILE`, `CIV_CROSS_SECTIONS`, `CIV_CORRIDOR`, `CIV_BAG3D`, `CIV_AERIAL_TERRAIN`, `CIV_BGT3D`, `CIV_WATER_LEVEL`, `CIV_CITYGML`, `CIV_KLIC3D`, `CIV_SEE_THROUGH`, `CIV_CPT3D`, `CIV_3DMODEL`, `CIV_INFO`, `CIV_SETTINGS` |
 | Imports | `GIS_IMPORT_REMOVE` (pick an element of the import), `GIS_IMPORT_REMOVE LIST`, `GIS_IMPORT_REMOVE <id>`: removes only what that import drew. `GIS_IMPORT_REMOVE FOLDERS` takes the folder names of a PC out of an older drawing |
 | Help | `GIS_HELP`, `CIV_HELP` |

@@ -180,7 +180,7 @@ fn plane_system(said: &str, site: &Site) -> Option<String> {
     plane_code(&files::named_system(said).ok()??)
 }
 
-fn local_name(name: &str) -> bool {
+pub(super) fn local_name(name: &str) -> bool {
     ["Local", "Assumed", "Arbitrary", "Site", "OfPlan"].iter().any(|label| name.eq_ignore_ascii_case(label))
 }
 
@@ -252,7 +252,7 @@ fn plane_named<L: Iterator<Item = XY>>(stated: &[String], unit: f64, locations: 
     }
 }
 
-pub(super) fn stands_in_the_project_system(part: &super::uitwisseling::Supplied, site: &Site) -> bool {
+pub(super) fn stands_in_the_project_system(part: &super::herkomst::Supplied, site: &Site) -> bool {
     let locations = || part.at.iter().copied();
     !local_name(&part.system)
         && plane_named(std::slice::from_ref(&part.system), 1.0, locations, site).ok().flatten()
@@ -415,7 +415,7 @@ const SHARP_BEND: f64 = 0.02;
 const STEPS_LOST_TO_ROUNDING: f64 = 3.0;
 const NAMED: usize = 5;
 
-fn first_few<T: AsRef<str>>(items: &[T], between: &str) -> String {
+pub(super) fn first_few<T: AsRef<str>>(items: &[T], between: &str) -> String {
     let named = items.iter().take(NAMED).map(AsRef::as_ref).collect::<Vec<_>>().join(between);
     match items.len().saturating_sub(NAMED) {
         0 => named,
@@ -999,7 +999,7 @@ fn state_system<S: Iterator<Item = (&'static str, String)>>(label: &str, standin
     let handles: Vec<Handle> = standing.iter().map(|(h, _)| *h).collect();
     let mut stated = Vec::new();
     for (e, (_, at)) in crate::bridge::entities(&handles)?.into_iter().zip(standing) {
-        let Some(mut e) = e.filter(|e| !super::uitwisseling::states_its_system(e)) else { continue };
+        let Some(mut e) = e.filter(|e| !super::herkomst::states_its_system(e)) else { continue };
         let mut pairs = super::grading::data_pairs(&e);
         let known = pairs.len();
         pairs.extend(supplied(*at).map(|(key, value)| (key.to_owned(), value)));
@@ -1048,7 +1048,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     let given = ctx.given_system()?;
     let position = ctx.site.as_ref().map(|site| convert_to(site, given, path, opt.typed.as_deref(), &mut x)).transpose()?.unwrap_or_else(|| position_without_a_project(&x));
     let system = x.system_as_placed(ctx.site.as_ref(), given);
-    let supplied = |at: XY| system.as_deref().map(|system| super::uitwisseling::supplied_in(system, at)).into_iter().flatten();
+    let supplied = |at: XY| system.as_deref().map(|system| super::herkomst::supplied_in(system, at)).into_iter().flatten();
     let existing_status = ctx.opt.nlcs.status;
     let design_ctx = if existing_status != crate::nlcs::Status::N {
         let mut o = opt.clone();
@@ -1660,49 +1660,21 @@ pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> Result<String, St
     Ok(x)
 }
 
-fn why_no_system(parts: &[super::uitwisseling::Supplied], site: Option<&Site>) -> String {
-    let named = parts.iter().map(|part| format!("{} ({})", part.system, first_few(&part.names(), ", "))).collect::<Vec<_>>().join("; ");
-    match (site.map(|site| &site.crs), parts) {
-        (Some(project), _) => {
-            let (local, mapped): (Vec<_>, Vec<_>) = parts.iter().partition(|part| local_name(&part.system));
-            let again = (!mapped.is_empty()).then(|| if mapped.iter().any(|part| part.stays_when_read_again()) {
-                trf!("Wis deze punten en oppervlakken en lees hun bestanden opnieuw in, nu de projectlocatie is ingesteld", "Erase these points and surfaces and import their files again, now that the project location is set")
-            } else {
-                trf!("Lees hun bestanden opnieuw in, nu de projectlocatie is ingesteld", "Import their files again, now that the project location is set")
-            });
-            let to_move = (!local.is_empty()).then(|| trf!("Verplaats de onderdelen met lokale coördinaten met bekende punten", "Move the parts with local coordinates using known points"));
-            let advice = again.into_iter().chain(to_move).collect::<Vec<_>>().join(". ");
-            trf!(
-                "het coördinatenstelsel staat niet in het bestand, want niet alles staat in {project}. Binnengekomen in een ander stelsel en niet omgerekend: {named}. {advice}. Of selecteer de andere onderdelen en exporteer die",
-                "the file does not state its coordinate system, because not everything is in {project}. Came in from another system and was not converted: {named}. {advice}. Or select the other parts and export those"
-            )
-        }
-        (None, []) => trf!(
-            "het coördinatenstelsel staat niet in het bestand, want de tekening heeft geen projectlocatie; stel die in met het stelsel van deze coördinaten (GIS → Locatie, of GIS_SITE) en exporteer opnieuw",
-            "the file does not state its coordinate system, because the drawing has no project location; set it in the system of these coordinates (GIS → Location, or GIS_SITE) and export again"
-        ),
-        (None, [one]) if local_name(&one.system) => trf!(
-            "het coördinatenstelsel staat niet in het bestand, want de coördinaten zijn lokaal: {named}. Verplaats de onderdelen met bekende punten naar hun plaats op de kaart, stel de projectlocatie in (GIS → Locatie, of GIS_SITE) en exporteer opnieuw",
-            "the file does not state its coordinate system, because the coordinates are local: {named}. Move the parts to their place on the map using known points, set the project location (GIS → Location, or GIS_SITE) and export again"
-        ),
-        (None, [_]) => trf!(
-            "het coördinatenstelsel staat niet in het bestand, want de tekening heeft geen projectlocatie; stel die in met het stelsel van deze coördinaten (GIS → Locatie, of GIS_SITE) en exporteer opnieuw. Binnengekomen in {named}",
-            "the file does not state its coordinate system, because the drawing has no project location; set it in the system of these coordinates (GIS → Location, or GIS_SITE) and export again. Came in from {named}"
-        ),
-        (None, _) => trf!(
-            "het coördinatenstelsel staat niet in het bestand, want de tekening heeft geen projectlocatie en de coördinaten komen uit verschillende stelsels: {named}. Stel de projectlocatie in (GIS → Locatie, of GIS_SITE) en exporteer opnieuw; het antwoord noemt dan wat je opnieuw moet inlezen",
-            "the file does not state its coordinate system, because the drawing has no project location and its coordinates come from different systems: {named}. Set the project location (GIS → Location, or GIS_SITE) and export again; the answer then names what to import again"
-        ),
-    }
-}
-
-pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>, all: bool, progress: &dyn Fn(String)) -> Result<String, String> {
+pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>, all: bool, moved_into: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
     use crate::lang::tr;
     let ctx = Ctx::new(opt)?;
-    let m = super::uitwisseling::gather(&ctx, all, progress)?;
+    let mut m = super::uitwisseling::gather(&ctx, all, progress)?;
     if m.is_empty() {
         return Err(tr("niets om te exporteren: geen meetpunten, TIN's, assen of corridors (in de selectie)", "nothing to export: no survey points, TINs, alignments or corridors (in the selection)").into());
     }
+    let confirmed = moved_into.map(|system| super::herkomst::confirm(system, &m.supplied, ctx.site.as_ref())).transpose()?.flatten();
+    if confirmed.is_some() {
+        m.crs = ctx.site.as_ref().map(super::uitwisseling::Crs::of_site);
+    }
+    let command = {
+        let file = path.as_ref().map(|path| format!(" BESTAND={}", super::api::quoted(&path.to_string_lossy()))).unwrap_or_default();
+        format!("CIV_LANDXML_EXPORT{file} ALLES={}", if all { "ja" } else { "nee" })
+    };
     let path = path.unwrap_or_else(|| crate::bridge::beside_drawing("landxml.xml"));
     progress(tr("LandXML schrijven…", "Writing LandXML…").into());
     let text = write(&m, &Stamp::now())?;
@@ -1748,7 +1720,11 @@ pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>, all:
     let mut warnings = Vec::new();
     if m.crs.is_none() {
         api("stelsels", m.supplied.iter().map(|part| json!({"stelsel": part.system, "onderdelen": part.names()})).collect::<Vec<_>>());
-        warnings.push(why_no_system(&m.supplied, ctx.site.as_ref()));
+        warnings.push(super::herkomst::why_no_system(&m.supplied, ctx.site.as_ref(), &command));
+    }
+    if let Some(confirmed) = confirmed {
+        api("bevestigd", confirmed.clone());
+        parts.push(confirmed);
     }
     if let Some(warning) = m.ground_warning {
         warnings.push(warning);

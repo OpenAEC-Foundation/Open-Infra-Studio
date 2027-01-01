@@ -2011,12 +2011,13 @@ fn run(host: &mut dyn HostApi, cmd: &str, args: &Args, id: Option<api::Reply>) -
             job(host, open_infra::lang::tr("3D-mesh", "3D mesh"), id, move |p| civiel::mesh::create(&o, &v, p));
         }
         "CIV_LANDXML_EXPORT" => {
-            let o = opt(&["BESTAND", "PAD", "ALLES"])?;
+            let o = opt(&["BESTAND", "PAD", "ALLES", "STELSEL"])?;
+            let moved_into = args.str("STELSEL").map(str::to_string);
             let file = args.str("BESTAND").or(args.str("PAD")).map(str::to_string).or_else(|| args.words.iter().find(|w| !w.eq_ignore_ascii_case("ALLES") && !w.eq_ignore_ascii_case("ALL")).cloned());
             let all = args.words.iter().any(|w| w.eq_ignore_ascii_case("ALLES") || w.eq_ignore_ascii_case("ALL"))
                 || args.str("ALLES").is_some_and(|v| !matches!(v.to_ascii_lowercase().as_str(), "nee" | "no" | "0" | "false"));
             let path = file.map(std::path::PathBuf::from);
-            job(host, "LandXML export", id, move |p| landxml::export(&o, path, all, p));
+            job(host, "LandXML export", id, move |p| landxml::export(&o, path, all, moved_into.as_deref(), p));
         }
         "CIV_CPT3D" => {
             let o = opt(&["BRON", "MAX", "STRAAL", "QC", "MINLAAG"])?;
@@ -2033,9 +2034,9 @@ fn run(host: &mut dyn HostApi, cmd: &str, args: &Args, id: Option<api::Reply>) -
         }
         "CIV_SOIL_PROFILE" | "CIV_SLOPE_STABILITY" | "CIV_SETTLEMENT" | "CIV_SOIL_UNITS" => run_geotechnics(host, verb, args, id)?,
         "CIV_IFC" => {
-            opt(&["BESTAND", "PAD", "TEKST"])?;
-            let (file, selection, texts) = open_infra::ifc::args(args);
-            job(host, "IFC 4x3", id, move |p| open_infra::ifc::command(file, selection, texts, p));
+            opt(&["BESTAND", "PAD", "TEKST", "STELSEL"])?;
+            let request = open_infra::ifc::Request::of(args);
+            job(host, "IFC 4x3", id, move |p| open_infra::ifc::command("CIV_IFC", request, p));
         }
         "CIV_SHEETS" => {
             use open_infra::lang::tr;

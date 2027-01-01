@@ -676,11 +676,11 @@ fn mutation_command(host: &mut dyn HostApi, cmd: &str) {
 
 fn ifc_command(host: &mut dyn HostApi, cmd: &str) {
     let args = civiel::api::Args::parse(cmd.split_once(char::is_whitespace).map(|(_, a)| a).unwrap_or(""));
-    let (path, selection, texts) = ifc::args(&args);
+    let request = ifc::Request::of(&args);
     bridge::tell(host, lang::tr("[Open Infra] IFC 4x3 exporteren …", "[Open Infra] Exporting IFC 4x3 …"));
     bridge::spawn_command(move || {
         let _ = civiel::api::take();
-        match ifc::command(path, selection, texts, &|_| {}) {
+        match ifc::command("GIS_IFC", request, &|_| {}) {
             Ok(m) => bridge::info(&m),
             Err(e) => bridge::error(&format!("GIS_IFC: {e}")),
         }

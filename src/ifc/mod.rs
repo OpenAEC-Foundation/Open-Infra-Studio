@@ -11,6 +11,7 @@ use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle};
 use crate::civiel::as_profiel::{Alignment, Pvi, DESIGN_POINTS, POINTS_WITH_LENGTHS};
 use crate::civiel::spoor::{CANT_APPLIED, CANT_GIVEN};
 use crate::civiel::heights::{HeightReference, HeightReferences};
+use crate::civiel::herkomst;
 use crate::civiel::terrein::{overlap_within, surfaces_overlap, Tin};
 use crate::gis::gwsw;
 use crate::datum::Datum;
@@ -33,6 +34,7 @@ pub struct Options {
     pub only: Option<HashSet<Handle>>,
     pub no_texts: bool,
     pub things: bool,
+    pub without_location: Option<String>,
 }
 
 pub struct Source<'a> {
@@ -59,6 +61,8 @@ pub struct Report {
     pub things_skipped: BTreeMap<String, usize>,
     pub datums: Vec<String>,
     pub left_out: Vec<String>,
+    pub without_location: Option<String>,
+    pub confirmed: Option<String>,
 }
 
 fn left_out(reason: &str) -> &str {
@@ -96,6 +100,7 @@ impl Report {
             tr("as(sen)", "alignment(s)"),
             match &self.crs {
                 Some(c) => format!("{} {c}", tr("georeferentie", "georeferenced in")),
+                None if self.without_location.is_some() => tr("zonder georeferentie", "not georeferenced").to_string(),
                 None => tr("zonder georeferentie (geen projectlocatie)", "not georeferenced (no project location)").to_string(),
             },
             self.path.display()
@@ -118,7 +123,7 @@ impl Report {
         if !self.things_skipped.is_empty() {
             s.push_str(&format!("; {}: {}", tr("dingen niet in IFC", "things not in IFC"), listed(&self.things_skipped)));
         }
-        for sentence in self.datums.iter().chain(&self.left_out) {
+        for sentence in self.datums.iter().chain(&self.left_out).chain(&self.confirmed).chain(&self.without_location) {
             s.push_str(&format!(". {sentence}"));
         }
         if let Some(warning) = &self.height_warning {
@@ -145,7 +150,8 @@ fn stage(src: &Source, opt: &Options, path: &Path) -> Result<(Report, crate::out
 
 pub fn export<W: Write>(src: &Source, opt: &Options, out: W, report: &mut Report) -> io::Result<W> {
     let plan = opt.things && src.doc.model_space_entities().any(|e| crate::things::record::carried_by(e));
-    let mut x = Exporter::new(src, out, plan)?;
+    let mut x = Exporter::new(src, src.site.filter(|_| opt.without_location.is_none()), out, plan)?;
+    report.without_location = opt.without_location.clone();
     x.run(opt, report)?;
     report.instances = x.step.count();
     x.step.finish()
@@ -742,6 +748,7 @@ struct Plan2D {
 
 struct Exporter<'a, W: Write> {
     src: &'a Source<'a>,
+    location: Option<&'a Site>,
     step: Step<W>,
     fr: Frame,
     base: [f64; 2],
@@ -763,8 +770,8 @@ fn is_line_index(mids: &[Option<[f64; 3]>]) -> bool {
 }
 
 impl<'a, W: Write> Exporter<'a, W> {
-    fn new(src: &'a Source<'a>, out: W, plan: bool) -> io::Result<Self> {
-        let (fr, base) = Frame::new(src.f, src.site);
+    fn new(src: &'a Source<'a>, location: Option<&'a Site>, out: W, plan: bool) -> io::Result<Self> {
+        let (fr, base) = Frame::new(src.f, location);
         let time = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S").to_string();
         let system = format!("Open Infra Studio {}", env!("CARGO_PKG_VERSION"));
         let mut step = Step::new(out, "Alignment-basedReferenceView", &src.name, &time, "", "OpenAEC Foundation", &system, SCHEMA)?;
@@ -814,7 +821,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         )?;
         let site_placement = step.add("IFCLOCALPLACEMENT", &format!("$,{world}"))?;
         let placement = step.add("IFCLOCALPLACEMENT", &format!("{site_placement},{world}"))?;
-        let (lat, lon) = match src.site {
+        let (lat, lon) = match location {
             Some(s) => (compound(s.lat), compound(s.lon)),
             None => ("$".into(), "$".into()),
         };
@@ -826,6 +833,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         let c = Common { world, z_axis, identity2, line2, model, body, axis, footprint, annotation, reference, placement, metre, plan: plan.map(|(_, p)| p) };
         let mut x = Exporter {
             src,
+            location,
             step,
             fr,
             base,
@@ -865,7 +873,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                 "$".into()
             }
         };
-        let Some(site) = self.src.site else { return Ok(()) };
+        let Some(site) = self.location else { return Ok(()) };
         let unit = site.crs_unit_in_metres();
         let (map_unit, scale) = if (unit - 1.0).abs() < 1e-12 {
             (self.c.metre.clone(), "$".to_owned())
@@ -2367,18 +2375,34 @@ fn nlcs_colour(layer: &str) -> Option<(u8, u8, u8)> {
     Some(spec.true_color.unwrap_or(spec.rgb))
 }
 
-pub fn args(a: &crate::civiel::api::Args) -> (Option<PathBuf>, bool, bool) {
-    let path = a.str("BESTAND").or_else(|| a.str("PAD")).map(PathBuf::from);
-    let selection = a.words.iter().any(|w| w.eq_ignore_ascii_case("SELECTIE") || w.eq_ignore_ascii_case("SELECTION"));
-    let texts = !a.str("TEKST").is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "nee" | "no" | "0" | "uit"));
-    (path, selection, texts)
+pub struct Request {
+    path: Option<PathBuf>,
+    selection: bool,
+    texts: bool,
+    moved_into: Option<String>,
 }
 
-pub fn command(path: Option<PathBuf>, selection: bool, texts: bool, progress: &dyn Fn(String)) -> Result<String, String> {
+impl Request {
+    pub fn of(a: &crate::civiel::api::Args) -> Request {
+        Request {
+            path: a.str("BESTAND").or_else(|| a.str("PAD")).map(PathBuf::from),
+            selection: a.words.iter().any(|w| w.eq_ignore_ascii_case("SELECTIE") || w.eq_ignore_ascii_case("SELECTION")),
+            texts: !a.str("TEKST").is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "nee" | "no" | "0" | "uit")),
+            moved_into: a.str("STELSEL").map(str::to_owned),
+        }
+    }
+
+    fn spelled(&self, verb: &str) -> String {
+        let path = self.path.as_ref().map(|path| format!(" BESTAND={}", crate::civiel::api::quoted(&path.to_string_lossy()))).unwrap_or_default();
+        format!("{verb}{path}{}{}", if self.selection { " SELECTIE" } else { "" }, if self.texts { "" } else { " TEKST=nee" })
+    }
+}
+
+pub fn command(verb: &str, request: Request, progress: &dyn Fn(String)) -> Result<String, String> {
     let t = crate::bridge::target().ok_or(crate::lang::tr("geen tekening actief — klik in Open CAD Studio op een knop van het GIS-tabblad", "no active drawing — click a button of the GIS tab in Open CAD Studio"))?;
     progress(crate::lang::tr("Tekening lezen…", "Reading the drawing…").into());
     let doc = crate::bridge::snapshot()?;
-    let only = if selection {
+    let only = if request.selection {
         let s: HashSet<Handle> = crate::bridge::selection()?.into_iter().collect();
         if s.is_empty() {
             return Err(crate::lang::tr("selecteer eerst de objecten (of laat SELECTIE weg)", "select the objects first (or leave out SELECTIE)").into());
@@ -2389,11 +2413,19 @@ pub fn command(path: Option<PathBuf>, selection: bool, texts: bool, progress: &d
     };
     let site = crate::bridge::site();
     let name = t.doc_path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "tekening".into());
-    let path = path.unwrap_or_else(|| crate::bridge::beside_drawing("IFC4X3.ifc"));
+    let wanted = |h: Handle| match &only {
+        Some(chosen) => chosen.contains(&h),
+        None => doc.get_entity(h).is_some_and(|e| crate::civiel::levering::superseded_by(e).is_none()),
+    };
+    let outside = if site.is_some() { herkomst::unresolved(&doc, site.as_ref(), t.unit_factor, &wanted) } else { Vec::new() };
+    let confirmed = request.moved_into.as_deref().map(|system| herkomst::confirm(system, &outside, site.as_ref())).transpose()?.flatten();
+    let without_location = (!outside.is_empty() && confirmed.is_none()).then(|| herkomst::why_no_system(&outside, site.as_ref(), &request.spelled(verb)));
+    let path = request.path.clone().unwrap_or_else(|| crate::bridge::beside_drawing("IFC4X3.ifc"));
     progress(format!("IFC 4x3 → {}", path.display()));
     let drawing = crate::identity::DrawingId::read();
     let src = Source { doc: &doc, f: t.unit_factor, site: site.as_ref(), name, drawing: Some(drawing.id) };
-    let (mut report, file) = stage(&src, &Options { only, no_texts: !texts, things: crate::settings::things() }, &path)?;
+    let (mut report, file) = stage(&src, &Options { only, no_texts: !request.texts, things: crate::settings::things(), without_location }, &path)?;
+    report.confirmed = confirmed;
     let kept = drawing.keep()?;
     report.path = file.publish().inspect_err(|_| {
         if kept {
