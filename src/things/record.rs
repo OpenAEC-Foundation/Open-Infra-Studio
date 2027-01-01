@@ -126,6 +126,36 @@ pub enum Cell {
     Text(String),
 }
 
+pub(crate) fn source_date(field: &str, value: &Json) -> Option<String> {
+    let count = value.as_f64()?;
+    if !super::kinds::tokens(field).iter().any(|w| matches!(w.as_str(), "date" | "datum" | "timestamp")) { return None; }
+    super::moment::since_1970(count, &super::moment::DateFrom::EpochMs, false)
+}
+
+pub(crate) fn source_label(field: &str, value: &Json) -> String {
+    if crate::sources::meaning::blank(value) { return tr("onbekend", "unknown").into(); }
+    source_date(field, value).map_or_else(|| source_text(value), |date| format!("{date} ({value})"))
+}
+
+pub fn source_text(value: &Json) -> String {
+    match value {
+        Json::Null => tr("leeg", "empty").into(),
+        Json::String(text) => text.clone(),
+        _ => value.to_string(),
+    }
+}
+
+impl Cell {
+    pub fn from_source(value: &Json) -> Option<Cell> {
+        match value {
+            Json::Null => None,
+            Json::String(text) => Some(Cell::Text(text.clone())),
+            Json::Number(n) if n.as_f64().is_some_and(|x| x.abs() < 2f64.powi(53)) => n.as_f64().map(Cell::Number),
+            _ => Some(Cell::Text(value.to_string())),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase", tag = "type", content = "value")]
 pub enum Value {
@@ -208,6 +238,10 @@ pub enum Read {
 }
 
 impl Record {
+    pub fn source_columns(&self) -> impl Iterator<Item = (&String, &Json)> {
+        self.origin.iter().filter_map(|o| o.more.get("columns")?.as_object()).flatten()
+    }
+
     pub fn new(kind: &str) -> Record {
         Record { kind: kind.into(), rev: 1, fp: 0, status: Vec::new(), origin: None, properties: BTreeMap::new(), relations: Vec::new(), measured: BTreeMap::new(), class: None, predefined: None, others: Map::new(), members: Map::new(), kept: BTreeMap::new() }
     }

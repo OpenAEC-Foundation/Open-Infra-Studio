@@ -671,6 +671,8 @@ pub fn show_in(d: &Drawing, id: Uuid) -> Result<(Json, String), String> {
     for (name, values) in &properties {
         lines.push(format!("{}: {}", property_word(kind.as_ref(), name), each(values)));
     }
+    let columns: serde_json::Map<_, _> = t.record.iter().flat_map(Record::source_columns).map(|(k, v)| (k.clone(), v.clone())).collect();
+    lines.extend(columns.iter().map(|(key, value)| format!("{} · {key} = {}", tr("Bron", "Source"), record::source_label(key, value))));
     lines.extend(conflicts.iter().map(|c| format!("{}: {}", tr("hoogtes spreken elkaar tegen", "levels contradict each other"), c.says())));
     for s in &steps {
         lines.push(format!("{} {} · {}", tr("wijziging", "change"), s.change, s.when).to_string() + " · " + &s.says);
@@ -678,7 +680,7 @@ pub fn show_in(d: &Drawing, id: Uuid) -> Result<(Json, String), String> {
     if !open.is_empty() {
         lines.push(format!("{} GIS_CHANGES", tr("Open vragen over dit object; zie", "Open questions about this object; see")));
     }
-    Ok((json!({"thing": id, "kind": t.kind, "rev": t.rev, "status": status, "properties": properties, "history": steps, "questions": open, "levels_conflict": conflicts}), lines.join("\n")))
+    Ok((json!({"thing": id, "kind": t.kind, "rev": t.rev, "status": status, "properties": properties, "source_columns": columns, "history": steps, "questions": open, "levels_conflict": conflicts}), lines.join("\n")))
 }
 
 pub enum Set {
