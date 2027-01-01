@@ -575,6 +575,10 @@ struct Object {
 }
 
 impl Object {
+    fn search_bounds(&self, margin: f64) -> Option<Bounds> {
+        self.bounds.map(|[a, b, c, d]| [a - margin, b - margin, c + margin, d + margin])
+    }
+
     fn whole(self, id: String) -> Whole {
         let mut whole = Whole { id, attributes: self.attributes, ..Default::default() };
         let mut plan = Vec::new();
@@ -711,7 +715,7 @@ struct Selection {
     wanted: HashSet<u64>,
     meshes: Vec<Mesh>,
     incomplete: BTreeSet<String>,
-    uncertain: Vec<Json>,
+    uncertain: Vec<(Json, usize)>,
 }
 
 impl Selection {
@@ -840,7 +844,7 @@ impl Selection {
             }
             let identifier = |row: &Map<String, Json>| oid.and_then(|name| row.get(name)).and_then(Json::as_u64);
             if oid.is_some() && rows.iter().any(|row| identifier(row).is_none()) {
-                self.uncertain.push(mesh.bounds);
+                self.uncertain.push((mesh.bounds, mesh.rows));
                 continue;
             }
             let targets: Vec<_> = mesh
@@ -895,13 +899,11 @@ impl Selection {
             }
         }
         let [w, s, e, n] = self.area;
-        let margin = self.margin;
         Ok(changed
             .into_iter()
             .map(|key| &self.objects[&key])
             .filter(|object| object.touches)
-            .filter_map(|object| object.bounds)
-            .map(|[a, b, c, d]| [a - margin, b - margin, c + margin, d + margin])
+            .filter_map(|object| object.search_bounds(self.margin))
             .filter(|b| b[0] < w || b[1] < s || b[2] > e || b[3] > n)
             .collect())
     }
@@ -1075,7 +1077,7 @@ impl Selection {
                     let shape = &mesh["geometry"];
                     if shape.is_null() {
                         if !mesh["attribute"].is_null() {
-                            self.uncertain.push(node);
+                            self.uncertain.push((node, 1));
                         }
                         reading.empty_leaf();
                         continue;
@@ -1093,7 +1095,7 @@ impl Selection {
                     let resources = list(&node, "geometryData")?;
                     if resources.is_empty() {
                         if node["attributeData"].as_array().is_some_and(|a| !a.is_empty()) {
-                            self.uncertain.push(node.clone());
+                            self.uncertain.push((node.clone(), 1));
                         }
                         reading.empty_leaf();
                     }
@@ -1116,21 +1118,21 @@ impl Selection {
 
     fn withhold_incomplete(&mut self, layer: &Layer, reading: &mut Reading) -> Result<()> {
         if !self.uncertain.is_empty() {
-            let unknown = self.uncertain.len();
+            let unknown = self.uncertain.iter().map(|(_, rows)| rows).sum();
             reading.omissions.add(
                 tr("Delen zonder herkenbaar object, aangrenzende gebouwen kunnen ontbreken", "Parts without an identifiable object, adjacent buildings may be withheld"),
                 unknown,
             );
             for (key, object) in self.objects.range(layer.prefix.clone()..).take_while(|(key, _)| key.starts_with(&layer.prefix)) {
-                let Some(bounds) = object.bounds else { continue };
-                for node in &self.uncertain {
+                let Some(bounds) = object.search_bounds(self.margin) else { continue };
+                for (node, _) in &self.uncertain {
                     if self.center(node, bounds)?.is_some() {
                         self.incomplete.insert(key.clone());
                         break;
                     }
                 }
             }
-            reading.nowhere.unread(unknown.saturating_sub(self.incomplete.len()) as u64);
+            reading.nowhere.unread(unknown as u64);
             self.uncertain.clear();
         }
         if !self.incomplete.is_empty() {
