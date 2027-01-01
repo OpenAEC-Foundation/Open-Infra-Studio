@@ -512,13 +512,17 @@ pub(crate) fn read_nodes<Fetch: FnMut(u64, u64) -> Result<Vec<u8>, String>>(
     mut each: impl FnMut(Sample) -> bool,
 ) -> Result<bool, String> {
     let runs = copc::runs(nodes, BLOCK);
+    let failure = std::sync::OnceLock::new();
     let unpack = || {
         let mut fetch = source();
-        let runs = &runs;
+        let (runs, failure) = (&runs, &failure);
         move |run: usize| -> Result<Vec<Sample>, String> {
+            if let Some(why) = failure.get() {
+                return Err(String::clone(why));
+            }
             let nodes = &nodes[runs[run].clone()];
             let (first, last) = (nodes[0], nodes[nodes.len() - 1]);
-            let packed = fetch(first.offset, last.offset + last.bytes - first.offset)?;
+            let packed = fetch(first.offset, last.offset + last.bytes - first.offset).inspect_err(|why| drop(failure.set(why.clone())))?;
             let mut samples = Vec::new();
             for node in nodes {
                 let start = (node.offset - first.offset) as usize;
