@@ -1,6 +1,6 @@
 use serde_json::Value as Json;
 
-use super::{arcgis_map, geotiff};
+use super::{arcgis_map, geotiff, height_tiles};
 use crate::sources::image::{Asked, Pictured, Pictures};
 use crate::gis::{arcgis, http};
 use crate::lang::tr;
@@ -31,6 +31,7 @@ struct Image {
     url: String,
     crs: String,
     wkid: Option<u32>,
+    tiles: Option<crate::gis::tilegrid::TileGrid>,
     cell: Option<f64>,
     most: usize,
     extent: Option<[f64; 4]>,
@@ -102,21 +103,31 @@ impl Coverage for Image {
     }
 }
 
+fn tiles_only(json: &Json) -> bool {
+    json["capabilities"].as_str().is_some_and(|s| s.split(',').any(|c| c.trim().eq_ignore_ascii_case("TilesOnly")))
+}
+
 fn describe(server: &Server) -> Result<(Image, Json), Fault> {
     let url = service_of(&server.form.url).ok_or_else(|| Fault::Failed(format!("url · {}", tr("een adres dat eindigt op /ImageServer", "an address ending in /ImageServer"))))?;
     let json = super::arcgis::described(server, &url, answer)?;
-    let (crs, wkid) = arcgis::service_system(&json).ok_or_else(|| Fault::Failed(tr("de dienst noemt geen stelsel", "the service names no CRS").into()))?;
+    let (service_crs, wkid) = arcgis::service_system(&json).ok_or_else(|| Fault::Failed(tr("de dienst noemt geen stelsel", "the service names no CRS").into()))?;
     let e = &json["extent"];
     let extent = (|| Some([e["xmin"].as_f64()?, e["ymin"].as_f64()?, e["xmax"].as_f64()?, e["ymax"].as_f64()?]))();
     let side = |k: &str| json[k].as_u64().unwrap_or(4000) as usize;
+    let format = json["tileInfo"]["format"].as_str().unwrap_or_default();
+    let tiled = tiles_only(&json) && format.to_ascii_uppercase().starts_with("LERC");
+    let tiles = tiled.then(|| arcgis::grid_of(&url, &json)).transpose()?;
+    let crs = tiles.as_ref().map_or_else(|| service_crs.clone(), |grid| grid.crs.clone());
+    let extent = extent.and_then(|bbox| Area { crs: arcgis::system_of(&e["spatialReference"]).unwrap_or(service_crs), bbox }.within(&crs).ok());
     let image = Image {
         url,
         crs,
         wkid,
-        cell: json["pixelSizeX"].as_f64().filter(|c| *c > 0.0),
+        cell: tiles.as_ref().map(|grid| grid.finest()).or_else(|| json["pixelSizeX"].as_f64().filter(|c| *c > 0.0)),
+        tiles,
         most: side("maxImageWidth").min(side("maxImageHeight")).pow(2),
         extent,
-        nodata: heights::nodata(server.form).into_iter().chain([EMPTY]).chain(json["noDataValue"].as_f64()).chain(json["noDataValues"].as_array().into_iter().flatten().filter_map(Json::as_f64)).collect(),
+        nodata: heights::nodata(server.form).into_iter().chain((!tiled).then_some(EMPTY)).chain(json["noDataValue"].as_f64()).chain(json["noDataValues"].as_array().into_iter().flatten().filter_map(Json::as_f64)).collect(),
         band: heights::band(server.form, server.layer),
         said: crate::sources::fetch::said(&json),
     };
@@ -148,7 +159,14 @@ pub(crate) fn described(server: &Server) -> Result<(Offered, Json), Fault> {
 
 impl Grids for Reader {
     fn coverage(&self, server: &Server) -> Result<Box<dyn Coverage>, Fault> {
-        Ok(Box::new(describe(server)?.0))
+        let (image, json) = describe(server)?;
+        if let Some(grid) = image.tiles {
+            return height_tiles::lerc(grid, image.band, image.nodata, image.extent, image.said);
+        }
+        if tiles_only(&json) {
+            return Err(tr("Deze dienst levert alleen tegels. Kies een hoogtedienst met LERC-tegels of exportImage.", "This service only delivers tiles. Choose a height service with LERC tiles or exportImage.").into());
+        }
+        Ok(Box::new(image))
     }
 }
 
