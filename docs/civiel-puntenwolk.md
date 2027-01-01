@@ -16,7 +16,7 @@ Civiel → **Puntenwolk** (Point cloud):
 
 | Button | Command | What it does |
 |---|---|---|
-| **TIN uit AHN-punten** (only with the Dutch modules on) | `CIV_POINT_CLOUD_TIN` | A TIN from the AHN5 ground points of the project area, or of the selected closed polyline. |
+| **TIN uit AHN-punten** (only with the Dutch modules on) | `CIV_POINT_CLOUD_TIN` | A TIN from the ground points of the newest AHN edition available for the project area, or of the selected closed polyline. |
 | **TIN uit puntenwolk** | `CIV_POINT_CLOUD_FILE <file>` | A file dialog; a TIN from the ground of the file. |
 | **3D-mesh** | `CIV_MESH` | A closed 3D mesh of the points inside the selected closed polyline. |
 
@@ -34,7 +34,7 @@ CIV_TIN BRON=PUNTENWOLK [BESTAND=<las/laz/e57/ply/pts/xyz>] [EPSG:code] [EDITIE=
 |---|---|---|
 | `BESTAND` | (AHN) | A point cloud file. Without it, the AHN COPC tiles of Het Waterschapshuis. |
 | `EPSG:code` | what the file states | The coordinate system of the file, when what it states is missing or wrong. The project's own code takes the numbers as they stand. |
-| `EDITIE` | AHN5 | AHN edition; a tile that AHN5 lacks comes from AHN4. The source and the credit name the edition the points come from: `AHN5`, `AHN4`, or `AHN4+AHN5` where the points come from both. |
+| `EDITIE` | the newest available | `AHN5` or `AHN4` reads only that edition. Without the point cloud, for example with `BRON=AHN`, the command refuses `EDITIE` and gives the line that does work. If the server refuses or lacks a tile that the area or the strip touches, the command stops and draws nothing. With `NIEUWSTE` or without `EDITIE` each tile comes from AHN5, or from AHN4 where the server does not give AHN5, and the reply starts by saying so. The source and the credit name the edition the points come from: `AHN5`, `AHN4`, or `AHN4+AHN5` where the points come from both. The server answers HTTP 403 both when it refuses and when a tile is not there. |
 | `GEBIED` | selection, else the project area (AHN) or the whole file | Enter two opposite corners or a polygon in project coordinates. You can also select a closed polyline or circle before starting the command. The terrain is cut along that outline. |
 | `KLASSEN` | Ground and water, with automatic filtering if ground is missing | A numeric list uses only those ASPRS classes. `AUTO` runs the ground filter. |
 | `CEL` | 0.5 m | Thinning cell: one point per cell. |

@@ -1611,10 +1611,14 @@ fn run(host: &mut dyn HostApi, cmd: &str, args: &Args, id: Option<api::Reply>) -
                     _ => return Err(tr("BRON: AHN, SELECTIE, PUNTEN, PUNTENWOLK of AUTO (of LAAG=<laagnaam>)", "BRON: AHN, SELECTIE, PUNTEN, PUNTENWOLK or AUTO (or LAAG=<layer name>)").into()),
                 },
             };
-            let mut o = cloud_options(&own, match &source {
+            let cloud = match &source {
                 terrein::TinSource::Puntenwolk(cloud) => Some(&cloud.invoer),
                 _ => None,
-            })?;
+            };
+            if cloud.is_none() {
+                civiel::puntenwolk::Invoer::refuse_an_edition_without_points(verb, args)?;
+            }
+            let mut o = cloud_options(&own, cloud)?;
             o.ahn_spacing = resolution.unwrap_or(o.ahn_spacing);
             let source = source.with_roles(args.str("ROLLEN"), args.str("CODETABEL"))?;
             job(host, tr("TIN maken", "Create TIN"), id, move |p| terrein::create(&o, source, large, &choice, p));
@@ -1685,6 +1689,9 @@ fn run(host: &mut dyn HostApi, cmd: &str, args: &Args, id: Option<api::Reply>) -
             let mut own = vec!["AS", "PLAATS"];
             own.extend(civiel::puntenwolk::Grondbron::ARGS);
             let cloud = civiel::puntenwolk::Grondbron::from_args(args)?;
+            if cloud.is_none() {
+                civiel::puntenwolk::Invoer::refuse_an_edition_without_points(verb, args)?;
+            }
             let mut o = cloud_options(&own, cloud.as_ref().map(|g| &g.invoer))?;
             o.puntenwolk = cloud;
             o.grond = civiel::GivenGround::from_args(args);

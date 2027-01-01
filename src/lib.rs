@@ -494,12 +494,10 @@ fn ahn_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
     let mut opt = hoogte::settings();
     let initial = opt.cloud.clone();
     if verb == "GIS_POINT_CLOUD" {
-        if let Some(value) = civiel::api::Args::of_a_line(cmd).str("KLASSEN") {
-            if let Err(msg) = opt.cloud.select_classes(value) {
-                bridge::warn(host, msg);
-                bridge::reply(false, msg);
-                return;
-            }
+        if let Err(msg) = choose_points(&mut opt.cloud, &civiel::api::Args::of_a_line(cmd)) {
+            bridge::warn(host, &msg);
+            bridge::reply(false, &msg);
+            return;
         }
     }
     let verb = verb.to_string();
@@ -517,6 +515,16 @@ fn ahn_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
         };
         report_ahn(&verb, result);
     });
+}
+
+fn choose_points(cloud: &mut gis::pointcloud::Options, args: &civiel::api::Args) -> Result<(), String> {
+    if let Some(classes) = args.str("KLASSEN") {
+        cloud.select_classes(classes)?;
+    }
+    if let Some(edition) = args.str("EDITIE") {
+        cloud.edition = gis::pointcloud::AskedEdition::named(Some(edition))?;
+    }
+    Ok(())
 }
 
 fn ask_point_cloud(site: &gis::site::Site, opt: &hoogte::AhnOptions, initial: gis::pointcloud::Options) -> bool {

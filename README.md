@@ -356,7 +356,8 @@ The NLCS tables and the official NLCS-BGT 5.0 mapping are built in from [`assets
   - The profile band (`AL-PROFIELBALK`) lists distances and heights. The NAP line is drawn when it is in range, and the section line A–A' in plan.
   - The profile breaks where AHN has no ground level (buildings, water).
 - **Point cloud (`GIS_POINT_CLOUD`):**
-  - AHN5 or AHN4 is read as COPC (Cloud Optimized Point Cloud) from Het Waterschapshuis' 1 km tiles. Only the octree nodes in the import area are downloaded, at the chosen point spacing.
+  - The newest AHN edition available, AHN5 or else AHN4, is read per tile and named in the reply. `EDITIE=AHN5` or `EDITIE=AHN4` reads only that edition and stops when the server does not give it.
+  - It is read as COPC (Cloud Optimized Point Cloud) from Het Waterschapshuis' 1 km tiles. Only the octree nodes in the import area are downloaded, at the chosen point spacing.
   - The cloud is coloured by class (ground, buildings, water, structures, other), by height or by RGB.
   - It is saved as `.rcs` next to the drawing and attached with POINTCLOUDATTACH.
   - Example: 300 × 250 m at 0.25 m spacing is about 1.4 million points and a 29 MB file.
