@@ -1131,6 +1131,15 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         let found = match supplied_axis {
             Supplied::Again(h, standing) => Some((h, standing)),
             Supplied::New => None,
+            Supplied::BesideItsId { named, standing, layer } => {
+                x.warnings.push(crate::lang::tr_format!(
+                    "as {} heeft hetzelfde oID ({}) als as {named} ({standing}) in de tekening. Zo'n kort oID kan ook bij een andere as horen, dus {named} staat er nog in, naast de nieuwe. Vervangt de nieuwe {named}, ontgrendel dan eerst laag {layer} en wis {standing}",
+                    "alignment {} has the same oID ({}) as alignment {named} ({standing}) in the drawing. An oID this short can also belong to another alignment, so {named} is still there, beside the new one. If the new one replaces {named}, unlock layer {layer} first and then erase {standing}",
+                    a.name,
+                    a.id.as_deref().unwrap_or_default()
+                ));
+                None
+            }
             Supplied::BesideNamesakes { standing, .. } if standing.is_empty() => {
                 x.warnings.push(crate::lang::tr_format!(
                     "het bestand heeft meer assen {} dan de tekening: een ervan heeft de bestaande as herzien, deze is als nieuwe as getekend",

@@ -1615,6 +1615,14 @@ pub(super) enum Supplied {
     Again(Handle, Alignment),
     New,
     BesideNamesakes { standing: String, layers: String },
+    BesideItsId { named: String, standing: String, layer: String },
+}
+
+const UNIQUE_BY_ITSELF: usize = 16;
+
+fn numbered_by_an_export(supplied: &str, drawn: &str) -> bool {
+    let number = supplied.strip_prefix(drawn).and_then(|rest| rest.strip_prefix(" (")?.strip_suffix(')'));
+    number.is_some_and(|number| number.parse::<u32>().is_ok())
 }
 
 struct Standing<'a> {
@@ -1647,9 +1655,13 @@ pub(super) fn axes_supplied(doc: &CadDocument, supplied: &[(&str, Option<&str>)]
         };
         revised.extend(same.map(|standing| (i, standing)));
     }
-    for (i, (_, id)) in supplied.iter().enumerate().filter(|(_, (_, id))| id.is_some()) {
-        if !revised.contains_key(&i) {
-            let renamed = drawn.iter().find(|standing| standing.id == *id && free(&revised, standing) && super::uitwisseling::owns_its_id(standing.line, &lines));
+    let with_its_id = |revised: &BTreeMap<usize, &Standing>, id: &str| {
+        drawn.iter().find(|standing| standing.id == Some(id) && free(revised, standing) && super::uitwisseling::owns_its_id(standing.line, &lines))
+    };
+    for (i, (name, id)) in supplied.iter().enumerate() {
+        if let (Some(id), false) = (id, revised.contains_key(&i)) {
+            let renamed = with_its_id(&revised, id)
+                .filter(|standing| id.chars().count() >= UNIQUE_BY_ITSELF || standing.name.is_some_and(|drawn| numbered_by_an_export(name, drawn)));
             revised.extend(renamed.map(|standing| (i, standing)));
         }
     }
@@ -1661,9 +1673,16 @@ pub(super) fn axes_supplied(doc: &CadDocument, supplied: &[(&str, Option<&str>)]
             }
         }
     }
-    Ok(supplied.iter().enumerate().map(|(i, (name, _))| match revised.get(&i) {
+    Ok(supplied.iter().enumerate().map(|(i, (name, id))| match revised.get(&i) {
         Some(standing) => Supplied::Again(standing.axis.0, standing.axis.1.clone()),
-        None if named(name).is_empty() => Supplied::New,
+        None if named(name).is_empty() => match id.and_then(|id| with_its_id(&revised, id)) {
+            Some(standing) => Supplied::BesideItsId {
+                named: standing.name.unwrap_or_default().to_owned(),
+                standing: super::api::handle_text(standing.axis.0),
+                layer: standing.layer.clone(),
+            },
+            None => Supplied::New,
+        },
         None => {
             let left: Vec<&Standing> = named(name).into_iter().filter(|standing| free(&revised, standing)).collect();
             let layers: BTreeSet<&str> = left.iter().map(|standing| standing.layer.as_str()).collect();
