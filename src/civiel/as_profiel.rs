@@ -8,7 +8,8 @@ use std::f64::consts::{FRAC_PI_2, PI};
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle, LwPolyline, Vector2};
 
-use super::{nice_step, record, station, Ctx, Maaiveld, Out};
+use super::stationing::{Equations, Stationing, Typed};
+use super::{nice_step, record, Ctx, Maaiveld, Out};
 use crate::gis::crs::XY;
 use crate::hoogte::nap;
 use crate::nlcs::{Element, LayerSpec};
@@ -304,6 +305,7 @@ pub struct Alignment {
     pub name: String,
     pub start: f64,
     pub segs: Vec<Seg>,
+    pub equations: Equations,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -317,7 +319,9 @@ impl Alignment {
         let segs = Self::segs_as_drawn(e)?;
         let name = line_name(e);
         let start = super::data_value(e, "beginstation").and_then(|s| s.replace(',', ".").parse().ok()).unwrap_or(0.0);
-        Some(Alignment { name, start, segs }.turning_one_way_per_piece())
+        let mut al = Alignment { name, start, segs, equations: Equations::default() }.turning_one_way_per_piece();
+        al.equations = super::stationing::read(e, &al);
+        Some(al)
     }
 
     pub fn turning_one_way_per_piece(self) -> Alignment {
@@ -328,15 +332,15 @@ impl Alignment {
         let Some(before) = drawn_before else { return self };
         let numbers = Self::seg_numbers(before);
         let mut segs: Vec<Seg> = Vec::new();
-        let al = self.turning_one_way_per_piece();
-        for (i, seg) in al.segs.into_iter().enumerate() {
+        let mut al = self.turning_one_way_per_piece();
+        for (i, seg) in std::mem::take(&mut al.segs).into_iter().enumerate() {
             let second_half = numbers.get(i).is_some_and(|number| number.ends_with(SECOND_HALF));
             match segs.last().and_then(|last| last.continued_by(&seg)).filter(|_| second_half) {
                 Some(whole) => *segs.last_mut().unwrap() = whole,
                 None => segs.push(seg),
             }
         }
-        Alignment { segs, name: al.name, start: al.start }
+        Alignment { segs, ..al }
     }
 
     pub fn seg_numbers(e: &EntityType) -> Vec<String> {
@@ -653,7 +657,7 @@ impl Alignment {
         if (last[0] - from[0]).hypot(last[1] - from[1]) > 1e-9 {
             segs.push(Seg::Line { a: from, b: last });
         }
-        Ok(Alignment { name: String::new(), start: 0.0, segs })
+        Ok(Alignment { name: String::new(), start: 0.0, segs, equations: Equations::default() })
     }
 
     pub fn chord_tolerance(&self) -> f64 {
@@ -1144,6 +1148,7 @@ pub(super) struct Origin {
     line: Option<EntityType>,
     axis: Option<EntityType>,
     reshaped: bool,
+    before: Option<Alignment>,
 }
 
 impl Origin {
@@ -1153,6 +1158,10 @@ impl Origin {
 
     pub fn existing(&self) -> Option<&EntityType> {
         self.axis.as_ref()
+    }
+
+    pub fn before(&self) -> Option<&Alignment> {
+        self.before.as_ref()
     }
 
     pub fn kept_as_drawn(&self) -> Option<&EntityType> {
@@ -1192,9 +1201,9 @@ impl AxisInput {
             if to_round && laid.corners().is_some() {
                 return Err(tr("er is geen hoek om met R= af te ronden", "there is no corner to round with R=").into());
             }
-            Alignment { segs: laid.segs, ..before }
+            Alignment { segs: laid.segs, equations: Equations::default(), ..before.clone() }
         } else {
-            made.as_ref().filter(|made| made.line_unchanged).and_then(|made| Alignment::from_entity(&made.axis)).unwrap_or(before)
+            made.as_ref().filter(|made| made.line_unchanged).and_then(|made| Alignment::from_entity(&made.axis)).unwrap_or_else(|| before.clone())
         };
         if let Some(name) = name_before {
             al.name = name;
@@ -1203,9 +1212,9 @@ impl AxisInput {
             al.start = own.start;
         }
         let from = match made {
-            _ if existing => Origin { line: None, axis: Some(given), reshaped: new_shape },
-            Some(made) => Origin { line: Some(given), axis: Some(made.axis), reshaped: new_shape || !made.line_unchanged },
-            None => Origin { line: Some(given), ..Origin::default() },
+            _ if existing => Origin { line: None, axis: Some(given), reshaped: new_shape, before: Some(before) },
+            Some(made) => Origin { line: Some(given), axis: Some(made.axis), reshaped: new_shape || !made.line_unchanged, before: None },
+            None => Origin { line: Some(given), before: Some(before), ..Origin::default() },
         };
         Ok((al, from))
     }
@@ -1244,12 +1253,14 @@ fn has_curves(existing: bool) -> String {
 
 pub(super) fn with_name_and_start(axis: &EntityType, al: &Alignment, data: &[(String, String)]) -> Result<Option<EntityType>, String> {
     let mut pairs = vec![("as".to_string(), al.name.clone()), ("beginstation".to_string(), format!("{:.3}", al.start))];
+    pairs.extend(super::stationing::records(al, axis));
     pairs.extend(data.iter().cloned());
-    if pairs.iter().all(|(key, value)| super::data_value(axis, key).unwrap_or_default() == *value) {
+    let dropped = al.equations.list.is_empty() && super::stationing::KEYS.iter().any(|key| super::data_value(axis, key).is_some());
+    if !dropped && pairs.iter().all(|(key, value)| super::data_value(axis, key).unwrap_or_default() == *value) {
         return Ok(None);
     }
     let before = super::grading::data_pairs(axis);
-    pairs.extend(before.into_iter().filter(|(key, _)| !["as", "beginstation"].contains(&key.as_str()) && data.iter().all(|(k, _)| k != key)));
+    pairs.extend(before.into_iter().filter(|(key, _)| !["as", "beginstation"].iter().chain(&super::stationing::KEYS).any(|own| own == key) && data.iter().all(|(k, _)| k != key)));
     let mut named = axis.clone();
     named.common_mut().extended_data.upsert_record(super::whole_record(&pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>())?);
     Ok(Some(named))
@@ -1310,6 +1321,8 @@ pub fn draw_axis(ctx: &Ctx, al: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec
     let mut pairs: Vec<(&str, String)> = vec![("as", al.name.clone()), ("beginstation", format!("{:.3}", al.start)), ("lengte_m", format!("{:.3}", len / f))];
     pairs.extend(data.iter().map(|(k, v)| (k.as_str(), v.clone())));
     pairs.extend(spiral_data.iter().map(|(k, v)| (k.as_str(), v.clone())));
+    let equations = super::stationing::records_of(al, &poly, &pairs)?;
+    pairs.extend(equations.iter().map(|(k, v)| (k.as_str(), v.clone())));
     let d = super::whole_record(&pairs)?;
     let km = ctx.layer("AM", "KILOMETRERING", Element::G)?;
     let km_t = ctx.layer("AM", "KILOMETRERING", Element::T)?;
@@ -1321,20 +1334,28 @@ pub fn draw_axis(ctx: &Ctx, al: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec
     let normal = |dir: f64| [-(dir.sin()), dir.cos()];
     let tick = opt.tick.max(1.0) * f;
     let label_every = opt.label_every.max(opt.tick) * f;
+    let stations = al.stationing(f);
+    let equation = stations.first_equation().map_or(f64::INFINITY, |s| s * f - 1e-6 * f);
+    let mut ticks: Vec<(f64, f64)> = Vec::new();
     let mut s = 0.0;
-    while s <= len + 1e-9 {
+    while s <= len + 1e-9 && s < equation {
+        ticks.push((s, al.start + s / f));
+        s += tick;
+    }
+    if equation.is_finite() {
+        ticks.extend(stations.rounds(tick).into_iter().filter(|(s, _)| *s >= equation));
+    }
+    for (s, st) in ticks {
         let (p, dir) = al.at(s);
         let n = normal(dir);
-        let st = al.start + s / f;
         let big = ((st * f / label_every).round() * label_every - st * f).abs() < 1e-6 * f.max(1.0);
         let half = if big { 2.5 * k } else { 1.0 * k };
         out.put(&km, [line([p[0] - n[0] * half, p[1] - n[1] * half], [p[0] + n[0] * half, p[1] + n[1] * half], &km, k)]);
         if big {
             let at = [p[0] + n[0] * 3.5 * k, p[1] + n[1] * 3.5 * k];
-            let t = ctx.text(at, &station(st), 1.8, crate::emit::readable(dir + FRAC_PI_2), &km_t, None);
+            let t = ctx.text(at, &stations.shown(s / f), 1.8, crate::emit::readable(dir + FRAC_PI_2), &km_t, None);
             out.put(&km_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
         }
-        s += tick;
     }
     for m in al.marks() {
         let (p, dir) = al.at(m.s);
@@ -1342,7 +1363,7 @@ pub fn draw_axis(ctx: &Ctx, al: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec
         let half = 4.0 * k;
         out.put(&tp, [line([p[0] - n[0] * half, p[1] - n[1] * half], [p[0] + n[0] * half, p[1] + n[1] * half], &tp, k)]);
         let at = [p[0] - n[0] * 5.0 * k, p[1] - n[1] * 5.0 * k];
-        let t = ctx.text(at, &format!("{} {}", mark_label(m.code), station(al.start + m.s / f)), 1.8, crate::emit::readable(dir + FRAC_PI_2), &tp_t, None);
+        let t = ctx.text(at, &format!("{} {}", mark_label(m.code), stations.shown(m.s / f)), 1.8, crate::emit::readable(dir + FRAC_PI_2), &tp_t, None);
         out.put(&tp_t, [aligned(t, TextHorizontalAlignment::Right, TextVerticalAlignment::Middle)]);
     }
     let mut drawing = AxisDrawing { curves: 0, spirals: Vec::new() };
@@ -1407,6 +1428,7 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     opt.nlcs.status = status;
     let ctx = Ctx::new(&opt)?;
     let f = ctx.f;
+    let dropped = super::stationing::settle(&mut al, revised.as_ref().map(|(_, before)| before).or(from.before()), f);
     let len = al.length();
     let axis = ctx.layer("AM", "AS", Element::G)?;
     let axis_t = ctx.layer("AM", "AS", Element::T)?;
@@ -1437,6 +1459,7 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     if let (Some((h, before)), true) = (&revised, drawn || data_changed) {
         after = revised_note(*h, &al.name, Some(before.name.as_str()).filter(|was| !was.is_empty()), changed, from_file.as_deref(), unmatched);
     }
+    after.push_str(&dropped);
     after.push_str(from.how_to_make_a_second(renamed));
     if !others.is_empty() {
         let list = others.iter().map(|s| s.code()).collect::<Vec<_>>().join(", ");
@@ -1454,9 +1477,15 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     super::api::note("lengte_m", len / f);
     super::api::note("beginstation", al.start);
     super::api::note("eindstation", al.start + len / f);
+    let stations = al.stationing(f);
+    if stations.has_equations() {
+        super::api::note("stationssprongen", stations.listed());
+        super::api::note("beginstation_tekst", stations.shown(0.0));
+        super::api::note("eindstation_tekst", stations.shown(len / f));
+    }
     super::api::note("bogen", curves);
     super::api::note("overgangsbogen", drawing.spirals.iter().map(|(a, l)| serde_json::json!({"A": a, "L": l})).collect::<Vec<_>>());
-    super::api::note("raakpunten", al.marks().iter().map(|m| serde_json::json!({"code": m.code, "station": al.start + m.s / f})).collect::<Vec<_>>());
+    super::api::note("raakpunten", al.marks().iter().map(|m| stations.beside(serde_json::json!({"code": m.code, "station": al.start + m.s / f}), &[("station", m.s / f)])).collect::<Vec<_>>());
     let spirals = if drawing.spirals.is_empty() { String::new() } else { format!(", {} {}", drawing.spirals.len(), crate::lang::tr("overgangsbogen", "transition curves")) };
     Ok(tr_format!(
         "{}: {} m, {} bocht(en){spirals}, stationering {} tot {} — {written} elementen.{after}",
@@ -1464,8 +1493,8 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
         al.name,
         format!("{:.2}", len / f).with_decimal_mark(),
         curves,
-        station(al.start),
-        station(al.start + len / f)
+        stations.shown(0.0),
+        stations.shown(len / f)
     ))
 }
 
@@ -2132,6 +2161,7 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: &super
     let label = nice_step(20.0 * opt.nlcs.scale / 1000.0).max(opt.step) * f;
     let mut cols: Vec<f64> = al.stations(label, true);
     cols.dedup_by(|a, b| (*a - *b).abs() < 6.0 * k);
+    let stations = al.stationing(f);
     let height_at = |s: f64| -> Option<f64> {
         ss.iter().zip(&zs).min_by(|a, b| (a.0 - s).abs().total_cmp(&(b.0 - s).abs())).and_then(|(_, z)| *z)
     };
@@ -2142,7 +2172,7 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: &super
             out.put(&frame, pl(vec![[x, gy(base)], [x, y1]], false, &frame));
         }
         let rot = FRAC_PI_2;
-        let st = station(al.start + s / f);
+        let st = stations.shown(s / f);
         out.put(&frame_t, [ctx.text([x - 1.0 * k, y0 + band - 0.5 * row], &st, 1.8, rot, &frame_t, None)]);
         if let Some(z) = height_at(*s) {
             out.put(&frame_t, [ctx.text([x - 1.0 * k, y0 + band - 1.5 * row], &nap(z, 2), 1.8, rot, &frame_t, None)]);
@@ -2390,12 +2420,13 @@ pub fn draw_section_views(ctx: &Ctx, al: &Alignment, views: &[SectionView], left
         let spot = crate::bridge::layout_spot("rechts", size, clear_area(ctx, al), 40.0 * k);
         [spot[0], spot[1] - 12.0 * k]
     });
+    let stations = al.stationing(f);
     for (i, sct) in views.iter().enumerate() {
         let (col, row) = (i % per_row, i / per_row);
         let ox = at[0] + 20.0 * k + col as f64 * cell_w;
         let oy = at[1] - (row as f64 + 1.0) * cell_h + 10.0 * k;
         let z = zs_of(i, sct);
-        let st = station(al.start + sct.s / f);
+        let st = stations.shown(sct.s / f);
         let zlo = if z.is_empty() { 0.0 } else { z.iter().cloned().fold(f64::MAX, f64::min) };
         let base = (zlo / hstep).floor() * hstep - hstep;
         let gx = |d: f64| ox + (d + left) * f;
@@ -2524,7 +2555,7 @@ pub fn offsets(opt: &super::CivielOptions, handle: Option<Handle>) -> Result<Str
 pub fn station_offset_text(al: &Alignment, p: XY, f: f64) -> String {
     let (s, off) = al.station_offset(p);
     let side = if off.abs() < 0.005 * f { tr("op de as", "on the alignment").to_string() } else { format!("{} m {}", format!("{:.2}", off.abs() / f).with_decimal_mark(), if off < 0.0 { tr("links", "left") } else { tr("rechts", "right") }) };
-    format!("{} {} · {side}", if al.name.is_empty() { tr("As", "Alignment") } else { &al.name }, station(al.start + s / f))
+    format!("{} {} · {side}", if al.name.is_empty() { tr("As", "Alignment") } else { &al.name }, al.stationing(f).shown(s / f))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2720,7 +2751,7 @@ fn data_f64(e: &EntityType, key: &str) -> Option<f64> {
     super::data_value(e, key).and_then(|v| v.parse().ok())
 }
 
-pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, axis_h: Option<Handle>, pvi: Option<Vec<(f64, f64)>>) -> Result<String, String> {
+pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, axis_h: Option<Handle>, pvi: Option<Vec<(Typed, f64)>>) -> Result<String, String> {
     if drawn_line.is_some() && pvi.is_some() {
         return Err(tr("geef LIJN= of PVI= voor de ontwerplijn, niet beide", "give LIJN= or PVI= for the design line, not both").into());
     }
@@ -2731,7 +2762,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
         .model_space_entities()
         .filter_map(|e| Some((e, long_section(e)?)))
         .collect();
-    let (frame, pvi_mode, drawn): (&EntityType, bool, Vec<(f64, f64)>) = match pvi {
+    let (frame, drawn): (&EntityType, Result<Vec<(Typed, f64)>, Vec<XY>>) = match pvi {
         Some(list) => {
             let (al, h, _) = axis(&doc, axis_h)?;
             let (frame, _) = frames
@@ -2739,7 +2770,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
                 .rev()
                 .find(|(e, _)| made_for(e, h, &al.name))
                 .ok_or_else(|| tr_format!("maak eerst een lengteprofiel van {} (CIV_LONG_PROFILE)", "make a long section of {} first (CIV_LONG_PROFILE)", if al.name.is_empty() { tr("deze as", "this alignment") } else { &al.name }))?;
-            (*frame, true, list)
+            (*frame, Ok(list))
         }
         None => {
             let sel: HashSet<Handle> = match drawn_line {
@@ -2782,15 +2813,15 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
             } else {
                 return Err(tr_format!("lijn {line} ligt in meer lengteprofielen. Kies de as met AS=: {}", "line {line} lies in several long sections. Choose the alignment with AS=: {}", choices()));
             };
-            (frame, false, pts.iter().map(|p| (p[0], p[1])).collect())
+            (frame, Err(pts))
         }
     };
     let place = Graph::of(frame)?;
     let length = data_f64(frame, "lengte_m").ok_or_else(|| lacks("lengte_m"))?;
-    let mut pts: Vec<(f64, f64)> = if pvi_mode {
-        drawn.iter().map(|(st, z)| ((st - place.start).clamp(0.0, length), *z)).collect()
-    } else {
-        drawn.iter().map(|(x, y)| (((x - place.x_nul) / place.f).clamp(0.0, length), place.basis + (y - place.y_basis) / (place.v * place.f))).collect()
+    let stations = place.stationing(&doc, frame, length);
+    let mut pts: Vec<(f64, f64)> = match drawn {
+        Ok(typed) => typed.into_iter().map(|(at, z)| Ok((stations.distance(at)?.clamp(0.0, length), z))).collect::<Result<_, String>>()?,
+        Err(drawn) => drawn.iter().map(|[x, y]| (((x - place.x_nul) / place.f).clamp(0.0, length), place.basis + (y - place.y_basis) / (place.v * place.f))).collect(),
     };
     pts.sort_by(|a, b| a.0.total_cmp(&b.0));
     pts.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-3);
@@ -2802,8 +2833,8 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     let as_name = &of.name;
     let points = pvis.iter().map(|p| format!("{:.3}:{:.3}", p.s, p.z)).collect::<Vec<_>>().join(";");
     let records = with_one_length(points, format!("{}", opt.vertical_curve));
-    let n = draw_design(&ctx, &doc, &place, &of, &pvis, records, None)?.len();
-    super::api::note("pvi", pvis.iter().map(|p| serde_json::json!({"station": place.start + p.s, "hoogte": p.z, "boog_m": p.l})).collect::<Vec<_>>());
+    let n = draw_design(&ctx, &doc, (&place, &stations), &of, &pvis, records, None)?.len();
+    super::api::note("pvi", pvis.iter().map(|p| stations.beside(serde_json::json!({"station": place.start + p.s, "hoogte": p.z, "boog_m": p.l}), &[("station", p.s)])).collect::<Vec<_>>());
     super::api::note("hellingen_pct", pvis.windows(2).map(|w| grade(&w[0], &w[1]) * 100.0).collect::<Vec<_>>());
     let grades: Vec<String> = pvis.windows(2).map(|w| format!("{:+.2} %", grade(&w[0], &w[1]) * 100.0).with_decimal_mark()).collect();
     Ok(tr_format!("Ontwerpprofiel {as_name}: {} PVI's, hellingen {} — {n} elementen.", "Design profile {as_name}: {} PVIs, grades {} — {n} elements.", pvis.len(), grades.join(" / ")))
@@ -2827,6 +2858,12 @@ impl Graph {
     fn of(frame: &EntityType) -> Result<Graph, String> {
         let get = |k: &str| data_f64(frame, k).ok_or_else(|| lacks(k));
         Ok(Graph { x_nul: get("x_nul")?, y_basis: get("y_basis")?, basis: get("basis")?, v: get("overhoging")?, f: get("eenheid")?, start: get("beginstation")? })
+    }
+
+    fn stationing(&self, doc: &CadDocument, frame: &EntityType, length: f64) -> Stationing {
+        recorded_line(doc, frame)
+            .and_then(|axis| Alignment::from_entity(&axis))
+            .map_or_else(|| Stationing::without_equations(self.start, length), |axis| axis.stationing(self.f).with_start(self.start))
     }
 
     fn below_the_axis(ctx: &Ctx, al: &Alignment, pvis: &[Pvi]) -> Graph {
@@ -2892,7 +2929,7 @@ pub(super) fn supply_design(ctx: &Ctx, doc: &CadDocument, axis: Handle, al: &Ali
     let of = ProfiledAxis { name: al.name.clone(), handle: Some(super::api::handle_text(axis)) };
     let mut records: Vec<(&str, String)> = supplied_records(pvis).into_iter().chain([("bron", file.to_owned())]).collect();
     heights.write(&mut records);
-    let n = draw_design(ctx, doc, &place, &of, pvis, records, title.as_deref())?.len();
+    let n = draw_design(ctx, doc, (&place, &al.stationing(ctx.f).with_start(place.start)), &of, pvis, records, title.as_deref())?.len();
     Ok(if here.is_some() { SuppliedDesign::Revised(n) } else { SuppliedDesign::Drawn(n) })
 }
 
@@ -2917,13 +2954,13 @@ fn bring_design_into_section(opt: &super::CivielOptions, al: &Alignment, axis: H
     let of = ProfiledAxis { name: al.name.clone(), handle: Some(super::api::handle_text(axis)) };
     let carried = super::grading::data_pairs(line);
     let records = carried.iter().filter(|(key, _)| !["ontwerpprofiel", "as", "as_handle"].contains(&key.as_str())).map(|(key, value)| (key.as_str(), value.clone())).collect();
-    draw_design(&Ctx::new(opt)?, &doc, &place, &of, &pvis, records, None)?;
+    draw_design(&Ctx::new(opt)?, &doc, (&place, &al.stationing(place.f).with_start(place.start)), &of, &pvis, records, None)?;
     Ok(Brought::Drawn)
 }
 
-fn draw_design(ctx: &Ctx, doc: &CadDocument, place: &Graph, of: &ProfiledAxis, pvis: &[Pvi], records: Vec<(&str, String)>, title: Option<&str>) -> Result<Vec<Handle>, String> {
+fn draw_design(ctx: &Ctx, doc: &CadDocument, (place, stations): (&Graph, &Stationing), of: &ProfiledAxis, pvis: &[Pvi], records: Vec<(&str, String)>, title: Option<&str>) -> Result<Vec<Handle>, String> {
     let (as_name, as_handle) = (&of.name, &of.handle);
-    let (k, v, start) = (ctx.k, place.v, place.start);
+    let (k, v) = (ctx.k, place.v);
     let spec = ctx.layer("AM", "AS", Element::G)?;
     let spec_t = ctx.layer("AM", "AS", Element::T)?;
     let to = |s: f64, z: f64| place.to(s, z);
@@ -2965,7 +3002,7 @@ fn draw_design(ctx: &Ctx, doc: &CadDocument, place: &Graph, of: &ProfiledAxis, p
     for (j, p) in pvis.iter().enumerate() {
         let at = to(p.s, p.z);
         out.put(&spec, crate::emit::polylines(&[(vec![at, [at[0], at[1] + 6.0 * k]], false)], &spec.name, k, Some(&tag)));
-        let mut label = format!("{} {}", station(start + p.s), nap(p.z, 2));
+        let mut label = format!("{} {}", stations.shown(p.s), nap(p.z, 2));
         if p.l > 0.0 {
             let (g1, g2) = (grade(&pvis[j - 1], p), grade(p, &pvis[j + 1]));
             let dg = (g2 - g1).abs();
@@ -3345,7 +3382,7 @@ mod tests {
     fn a_curve_drawn_as_one_that_changes_direction_keeps_its_line_and_turns_its_cant() {
         use crate::civiel::{landxml, spoor, uitwisseling};
         let drawn = |segs: Vec<Seg>| {
-            let (line, data) = Alignment { name: "as".into(), start: 100.0, segs }.to_polyline_data(0.001);
+            let (line, data) = Alignment { name: "as".into(), start: 100.0, segs, equations: Equations::default() }.to_polyline_data(0.001);
             let pairs: Vec<(&str, String)> = data.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
             let mut e = EntityType::LwPolyline(line);
             e.common_mut().extended_data.add_record(record(&pairs));
@@ -3357,7 +3394,7 @@ mod tests {
             let text = landxml::write(&uitwisseling::Model { axes: vec![axis], ..Default::default() }, &landxml::Stamp::now()).unwrap();
             let read = landxml::parse(&text).unwrap();
             assert!(read.warnings.is_empty(), "{first} to {last}: {:?}", read.warnings);
-            let line = Alignment { name: "as".into(), start: 0.0, segs: read.alignments[0].segs.clone() };
+            let line = Alignment { name: "as".into(), start: 0.0, segs: read.alignments[0].segs.clone(), equations: Equations::default() };
             assert!((line.length() - len).abs() < 1e-4, "{first} to {last}: {} m", line.length());
             for i in 0..=20 {
                 let along = len * f64::from(i) / 20.0;

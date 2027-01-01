@@ -32,6 +32,7 @@ pub mod puntenwolk;
 pub mod uitwisseling;
 pub mod ontwerpcriteria;
 pub mod spoor;
+pub mod stationing;
 pub mod zicht;
 pub mod geotechnics;
 

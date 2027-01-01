@@ -267,7 +267,7 @@ pub fn turnout_track(main: &Alignment, s: f64, t: &Turnout, left: bool, forward:
     if tail > 1e-9 {
         segs.push(Seg::Line { a: arc_end, b: [arc_end[0] + out_dir.cos() * tail, arc_end[1] + out_dir.sin() * tail] });
     }
-    Ok((Alignment { name: String::new(), start: 0.0, segs }, [p0, ms, we]))
+    Ok((Alignment { name: String::new(), start: 0.0, segs, equations: Default::default() }, [p0, ms, we]))
 }
 
 fn nl() -> bool {
