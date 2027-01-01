@@ -238,7 +238,7 @@ fn tekenblad_kiest_het_formaat() {
         let mut s = site(l);
         s.width = breedte;
         s.height = hoogte;
-        assert_eq!(tekenblad::paper_for(&s, schaal).0, formaat, "{breedte} × {hoogte} m op 1:{schaal}");
+        assert_eq!(tekenblad::Page::at_scale(&s, schaal).paper(), formaat, "{breedte} × {hoogte} m op 1:{schaal}");
     }
 }
 

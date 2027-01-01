@@ -389,7 +389,7 @@ pub fn osm_place(site: &Site, theme_ids: &[&str], fetched: &osm::Fetched, labels
         Ok((summary, placed))
     })?;
     bridge::show_project_area();
-    Ok(placed.tell(format!("OpenStreetMap — {} ({}).", summary.join(", "), fetched.attribution(crate::lang::current()))))
+    Ok(placed.tell(format!("OpenStreetMap via {} — {} ({}).", fetched.servers(), summary.join(", "), fetched.attribution(crate::lang::current()))))
 }
 
 pub fn osm(site: &Site, theme_ids: &[&str], labels: bool, text_m: f64, clip: bool, progress: &dyn Fn(String)) -> Result<String, String> {

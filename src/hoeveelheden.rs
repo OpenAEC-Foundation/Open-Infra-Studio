@@ -81,6 +81,40 @@ impl Row {
     fn label_of_its_kind(&self) -> String {
         Row { product: String::new(), ..self.clone() }.object_label()
     }
+    fn of_its_object(&self) -> Row {
+        Row {
+            layer: if self.is_thing() { self.layer.clone() } else { format!("{}-{}-{}-{}", self.status, self.discipline, self.group, self.object) },
+            quantity_unit: self.quantity_unit.clone(),
+            kind: self.kind.clone(),
+            rules: self.rules.clone(),
+            status: self.status.clone(),
+            discipline: self.discipline.clone(),
+            group: self.group.clone(),
+            object: self.object.clone(),
+            product: self.product.clone(),
+            material: self.material.clone(),
+            unstated: self.unstated.clone(),
+            ..Default::default()
+        }
+    }
+    fn take_in(&mut self, r: &Row) {
+        self.klic_detail |= r.klic_detail;
+        self.count += r.count;
+        self.length += r.length;
+        self.perimeter += r.perimeter;
+        self.area += r.area;
+        if let Some(v) = r.volume {
+            *self.volume.get_or_insert_default() += v;
+        }
+        self.closed += r.closed;
+        self.symbols += r.symbols;
+        self.bodies += r.bodies;
+        self.duplicates += r.duplicates;
+        self.duplicate_length += r.duplicate_length;
+        if r.element == "A" {
+            self.element = "A".into();
+        }
+    }
     pub fn is_found_by(&self, words: &str) -> bool {
         let words = words.trim().to_lowercase();
         [self.layer.clone(), self.object_label(), self.label_of_its_kind()].iter().any(|told| told.to_lowercase().contains(&words))
@@ -1457,11 +1491,11 @@ fn sewer_as_ordered(layer: &str, fields: &BTreeMap<String, String>) -> String {
     }
     let number = |key: &str| told(key).and_then(|value| value.parse::<f64>().ok());
     let shape = number("diameter").and_then(|across| Vorm::unless_round(told("vorm").unwrap_or_default(), across, number("hoogte_leiding")));
-    let layer_ends_in = |across: &str| nlcs::parse_layer(layer).is_ok_and(|named| named.object.ends_with(&format!("_{across}")));
+    let material = told("materiaal").and_then(Materiaal::parse).filter(|_| told("rol") == Some("leiding"));
+    let is_told_with_the_size = |part: &str| material.is_some_and(|material| material.code() == part) || told("diameter") == Some(part);
     let size = match told("rol") {
-        Some("leiding") if shape.is_none() && told("diameter").is_some_and(layer_ends_in) => return String::new(),
         Some("leiding") => {
-            let material = told("materiaal").and_then(Materiaal::parse).map(|material| material.label().to_owned());
+            let material = material.map(|material| material.label().to_owned());
             let named = shape.as_ref().filter(|shape| !shape.soort.is_empty()).map(|shape| shape.told().to_owned());
             let size = told("diameter").map(|across| match (&shape, told("hoogte_leiding")) {
                 (None, _) => format!("Ø{across} mm"),
@@ -1473,7 +1507,7 @@ fn sewer_as_ordered(layer: &str, fields: &BTreeMap<String, String>) -> String {
         Some("put") => told("afmeting").filter(|size| size.starts_with(|first: char| first.is_ascii_digit())).map(|size| if size.contains('x') { format!("{} mm", size.replace('x', "×")) } else { format!("Ø{size} mm") }).unwrap_or_default(),
         _ => String::new(),
     };
-    let object = nlcs::parse_layer(layer).map_or_else(|_| layer.to_owned(), |named| crate::words::plain_name(&named.object));
+    let object = nlcs::parse_layer(layer).map_or_else(|_| layer.to_owned(), |named| crate::words::plain_name(&named.object.split('_').filter(|part| !is_told_with_the_size(part)).collect::<Vec<_>>().join("_")));
     if size.is_empty() { size } else { format!("{object} – {size}") }
 }
 
@@ -1772,39 +1806,21 @@ pub fn left_out_per_object(q: &Quantities) -> Option<String> {
 }
 
 pub fn per_object(q: &Quantities) -> Vec<Row> {
-    let mut m: BTreeMap<_, Row> = BTreeMap::new();
-    for r in q.rows.iter().filter(|r| r.has_an_object() && r.is_quantity()) {
-        let e = m.entry((!r.nlcs(), r.group.clone(), r.object.clone(), r.status.clone(), r.discipline.clone(), r.quantity_unit.clone(), r.kind.clone(), r.product.clone(), r.material.clone(), r.unstated.clone())).or_insert_with(|| Row {
-            layer: if r.is_thing() { r.layer.clone() } else { format!("{}-{}-{}-{}", r.status, r.discipline, r.group, r.object) },
-            kind: r.kind.clone(),
-            rules: r.rules.clone(),
-            status: r.status.clone(),
-            discipline: r.discipline.clone(),
-            group: r.group.clone(),
-            object: r.object.clone(),
-            product: r.product.clone(),
-            material: r.material.clone(),
-            unstated: r.unstated.clone(),
-            element: String::new(),
-            ..Default::default()
+    per_object_found_by(q, "")
+}
+
+pub fn per_object_found_by(q: &Quantities, words: &str) -> Vec<Row> {
+    let reads_as = |r: &Row| (r.object_label(), r.status.clone(), r.quantity_unit.clone(), r.kind.clone());
+    let mut told: Vec<Row> = Vec::new();
+    let mut at: HashMap<_, usize> = HashMap::new();
+    for r in q.rows.iter().filter(|r| r.has_an_object() && r.is_quantity() && r.of_its_object().is_found_by(words)) {
+        let at = *at.entry(reads_as(r)).or_insert_with(|| {
+            told.push(r.of_its_object());
+            told.len() - 1
         });
-        e.klic_detail |= r.klic_detail;
-        e.count += r.count;
-        if !r.quantity_unit.is_empty() { e.quantity_unit = r.quantity_unit.clone(); }
-        e.length += r.length;
-        e.perimeter += r.perimeter;
-        e.area += r.area;
-        if let Some(v) = r.volume { *e.volume.get_or_insert_default() += v; }
-        e.closed += r.closed;
-        e.symbols += r.symbols;
-        e.bodies += r.bodies;
-        e.duplicates += r.duplicates;
-        e.duplicate_length += r.duplicate_length;
-        if r.element == "A" {
-            e.element = "A".into();
-        }
+        told[at].take_in(r);
     }
-    m.into_values().collect()
+    told
 }
 
 fn without_material(r: &Row) -> String {

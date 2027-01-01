@@ -1,6 +1,9 @@
 use serde_json::{json, Value};
 
 use super::{check_text, number, Mode, Text};
+use crate::civiel::api::Args;
+use crate::gis::pointcloud::AskedEdition;
+use crate::lang::{tr, tr_format};
 
 #[derive(Clone, Copy)]
 pub enum Ty {
@@ -292,6 +295,27 @@ pub fn find(name: &str) -> Option<&'static Cmd> {
     COMMANDS.iter().filter(|c| offered(c)).find(|c| c.name.eq_ignore_ascii_case(name))
 }
 
+pub fn refuse_an_unlisted_option(verb: &str, line: &str) -> Result<(), String> {
+    let Some(cmd) = find(verb).filter(|cmd| cmd.args.is_empty() || cmd.name == "GIS_POINT_CLOUD") else { return Ok(()) };
+    let args = Args::of_a_line(line);
+    let listed: Vec<&str> = cmd.args.iter().filter_map(|arg| if let Emit::Key(key) = arg.emit { Some(key) } else { None }).collect();
+    let mut unlisted: Vec<&str> = args.keys().filter(|key| *key != "ID" && !listed.contains(key)).collect();
+    if unlisted.is_empty() {
+        return Ok(());
+    }
+    unlisted.sort_unstable();
+    let works = match (cmd.name, args.str("EDITIE")) {
+        ("GIS_CONTOURS", Some(edition)) => {
+            let edition = AskedEdition::named(Some(edition)).map_or_else(|_| String::new(), |_| format!(" EDITIE={edition}"));
+            tr_format!("CIV_TIN BRON=PUNTENWOLK{edition}, en daarna CIV_CONTOURS", "CIV_TIN BRON=PUNTENWOLK{edition}, and then CIV_CONTOURS")
+        }
+        _ => args.line_with(cmd.name, &[], &unlisted),
+    };
+    let page = if matches!(cmd.name, "GIS_CONTOURS" | "GIS_SPOT_HEIGHTS") { tr(" De instellingen staan op de AHN-pagina (GIS_AHN).", " Its settings are on the AHN page (GIS_AHN).") } else { "" };
+    let unlisted = unlisted.join("=, ");
+    Err(tr_format!("{verb} kent {unlisted}= niet.{page} Er is niets gedaan. Geef: {works}", "{verb} does not know {unlisted}=.{page} Nothing was done. Enter: {works}"))
+}
+
 pub fn of(prefix: &str) -> impl Iterator<Item = &'static Cmd> + '_ {
     COMMANDS.iter().filter(move |c| c.name.starts_with(prefix) && offered(c))
 }
@@ -357,6 +381,7 @@ const SLOPE_STABILITY_ARGS: &[Arg] = &[
     k("method", "METHODE", Ty::Choice(&["bishop", "fellenius"]), "Bishop simplified (default) or the ordinary method of slices"),
     k("surface", "OPPERVLAK", Ty::Choice(&["AUTO", "B", "N"]), "Surface of the section"),
     k("min_depth", "MINDIEPTE", Ty::Num, "Shallowest slip circle (m)"),
+    k("extend", "VERLENG", Ty::Colon(2), "Metres to lengthen the section [at the start, at the end], 0 to 500 each"),
     NAME,
     AT,
     SOIL_LAYERS,
@@ -568,7 +593,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd { name: "GIS_Q_OSM", doc: "Import OpenStreetMap vectors of the project area.", args: &[] },
     Cmd { name: "GIS_Q_OSM_MAP", doc: "Import the OpenStreetMap map of the project area as an image.", args: &[] },
     Cmd { name: "GIS_Q_SATELLITE", doc: "Import a satellite image of the project area.", args: &[] },
-    Cmd { name: "GIS_SHEET", doc: "Draw a title block (tekenblad) around the project area.", args: &[] },
+    Cmd { name: "GIS_SHEET", doc: "Make or update the drawing sheet (tekenblad) of the project area: a layout with a window on the map, a legend and a title block.", args: &[w("subject", Ty::Text, "Subject in the title block")] },
     Cmd { name: "GIS_CONTOURS", doc: "Contour lines from AHN in the project area.", args: &[] },
     Cmd { name: "GIS_SPOT_HEIGHTS", doc: "Spot heights from AHN in the project area.", args: &[] },
     Cmd { name: "GIS_POINT_CLOUD", doc: "The AHN point cloud of the project area. By default, skips points marked as noise (7 and 18).", args: &[k("classes", "KLASSEN", Ty::Text, "Class numbers such as 2;9 or ALL for all classes"), k("edition", "EDITIE", Ty::Choice(&["NIEUWSTE", "AHN5", "AHN4"]), "AHN5 or AHN4: only this edition, or stop. NIEUWSTE: the newest available, named in the answer. Empty: the choice on the AHN page, at first NIEUWSTE")] },

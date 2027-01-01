@@ -54,7 +54,7 @@ impl Found {
     pub fn says(&self) -> String {
         match self {
             Found::Recognised(_) => tr("Herkend.", "Recognised.").into(),
-            Found::Choose(spots) => format!("{}\n{}", tr("Kies een dienst", "Choose a service"), spots.iter().map(|spot| format!("ADDRESS={}", crate::civiel::api::quoted(&spot.url))).collect::<Vec<_>>().join("\n")),
+            Found::Choose(spots) => format!("{}\n{}", if spots.iter().all(is_file) { tr("Kies een bestand", "Choose a file") } else { tr("Kies een dienst", "Choose a service") }, spots.iter().map(|spot| format!("ADDRESS={}", crate::civiel::api::quoted(&spot.url))).collect::<Vec<_>>().join("\n")),
             Found::Dataset(listing) => format!("{} {}", tr("Dit is een dataset in een portaal; GIS_FORM_FIND noemt wat ze aanbiedt:", "This is a dataset in a portal; GIS_FORM_FIND names what it offers:"), listing.entries.len()),
             Found::NeedsKey { refusal: Some(refusal), .. } => format!("{} {refusal}", Found::NeedsKey { spot: None, refusal: None }.says()),
             Found::NeedsKey { .. } => tr("Deze bron vraagt een sleutel. De gebruiker vult hem zelf in op het paneel Bronnen; hij komt niet in het formulier en niet in een opdracht.", "This source needs a key. The person fills it in on the Sources panel; it goes neither into the form nor into a command.").into(),
@@ -159,6 +159,10 @@ fn shown(caller: &Caller, fetched: &http::Fetched) -> String {
     }
 }
 
+fn is_file(spot: &Spot) -> bool {
+    matches!(spot.technique, "file" | "cog" | "points" | "parquet")
+}
+
 fn known(address: &str, answer: Option<&Answer>) -> Option<Spot> {
     techniques::recognisers().into_iter().find_map(|(name, technique)| technique.recognise(address, answer).map(|(url, layer)| Spot { technique: name, url, layer, own: None, ..Spot::default() }))
 }
@@ -207,13 +211,16 @@ fn on_this_computer(path: PathBuf) -> Found {
     if let Err(e) = std::fs::File::open(&path).and_then(|file| file.take(HEAD).read_to_end(&mut head)) {
         return Found::Elsewhere(format!("{name} · {e}"));
     }
+    if let Some(why) = techniques::file::unsupported(&head, None) {
+        return Found::Elsewhere(format!("{name} · {why}"));
+    }
     let text = String::from_utf8_lossy(&head);
     let start = Answer { json: &Json::Null, text: &text };
     let spot = [None, Some(&start)].into_iter().flat_map(|answer| own_file::TECHNIQUES.map(|technique| (technique, answer))).find_map(|(technique, answer)| {
         let (url, layer) = techniques::find(technique).ok()?.recognise(&name, answer)?;
         Some(Spot { technique, url, layer, own: Some(path.clone()), ..Spot::default() })
     });
-    spot.map_or_else(|| Found::NotRecognised(name), Found::Recognised)
+    spot.map_or_else(|| Found::Elsewhere(format!("{name} · {}", tr("Onbekend bestandsformaat. Kies bijvoorbeeld GeoPackage, GeoJSON of een shapefile in een zipbestand.", "Unknown file format. Choose a GeoPackage, GeoJSON or a zipped shapefile."))), Found::Recognised)
 }
 
 pub fn recognise(caller: &Caller, text: &str) -> Found {
@@ -222,9 +229,14 @@ pub fn recognise(caller: &Caller, text: &str) -> Found {
     }
     let (addresses, layer) = clean(text);
     let with_layer = |spot: Spot| Spot { layer: spot.layer.or_else(|| layer.clone()), ..spot };
+    if let [address] = addresses.as_slice() {
+        if techniques::xyz::is_vector_template(address) {
+            return Found::Elsewhere(techniques::file::refusal(tr("vectortegels", "vector tiles")));
+        }
+    }
     let spots: Vec<Spot> = addresses.iter().filter_map(|a| known(a, None)).map(with_layer).collect();
     match (addresses.as_slice(), spots.len()) {
-        ([], _) => return Found::NotRecognised(tr("geen webadres, en geen bestand op deze computer (geef dan het hele pad)", "no web address, and no file on this computer (for a file, give the whole path)").into()),
+        ([], _) => return Found::Elsewhere(tr("Geen webadres of bestand gevonden. Geef voor een bestand het volledige pad.", "No web address or file found. For a file, give the full path.").into()),
         (_, 1) => {
             let spot = spots.into_iter().next().unwrap();
             return Found::Recognised(catalogue_behind(caller, text, &spot).map_or(spot, Spot::from));
@@ -292,6 +304,9 @@ fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
         Err(error) => return refused(error),
     };
     let json: Option<Json> = serde_json::from_slice(&fetched.body).ok();
+    if let Some(why) = techniques::file::unsupported(&fetched.body, json.as_ref()) {
+        return Found::Elsewhere(why);
+    }
     if matches!(json.as_ref().and_then(|j| j["error"]["code"].as_i64()), Some(401 | 403 | 498 | 499)) {
         return Found::NeedsKey { spot: None, refusal: None };
     }
@@ -327,9 +342,15 @@ fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
                 return found;
             }
         }
+        let safe = |url: &str| {
+            let plain = decoded(url);
+            let query = plain.split_once('?').map_or("", |(_, query)| query);
+            caller.to_be_kept(url) == url && http::without_the_signature(&plain) == plain
+                && !query.split('&').any(|pair| matches!(pair.split('=').next().unwrap_or("").to_ascii_lowercase().as_str(), "key" | "api_key" | "apikey" | "api-key" | "password" | "secret"))
+        };
         let links = clean(&whole.replace("&amp;", "&")).0;
-        let linked: Vec<Spot> = links.iter().filter(|link| !describes_the_standard(link)).filter_map(|a| known(a, None)).collect();
-        if linked.iter().any(|spot| !matches!(spot.technique, "file" | "cog" | "points")) {
+        let linked: Vec<Spot> = links.iter().filter(|link| !describes_the_standard(link) && safe(link)).filter_map(|a| known(a, None)).collect();
+        if linked.iter().any(|spot| !is_file(spot)) {
             return choose(linked);
         }
         let mut rows = Shape::Html.rows(&whole, &fetched.url);
@@ -337,13 +358,25 @@ fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
             let mut seen = std::collections::HashSet::new();
             files.retain(|row| seen.insert(row["href"].clone()));
         }
-        if let Some(found) = rows.as_ref().ok().and_then(|rows| catalogue::index(address, Shape::Html, rows)) {
-            return Found::Recognised(found.into());
-        }
-        if !linked.is_empty() {
-            return choose(linked);
+        let index = rows.as_ref().ok().and_then(|rows| catalogue::index(address, Shape::Html, rows));
+        if let Some(found) = index.as_ref().filter(|found| found.says_where_files_lie() || found.technique == "cog") {
+            return Found::Recognised(found.clone().into());
         }
         let lower = whole.to_ascii_lowercase();
+        let buttons = if lower.contains("onclick") || lower.contains("javascript:") {
+            crate::gis::web::file_buttons(&whole, &fetched.url)
+        } else { Vec::new() };
+        let anchors = rows.as_ref().ok().and_then(Json::as_array).into_iter().flatten().filter_map(|row| row["href"].as_str());
+        let mut seen = std::collections::HashSet::new();
+        let choices: Vec<_> = anchors.chain(buttons.iter().map(|link| link.href.as_str()))
+            .filter(|url| safe(url)).filter_map(|url| known(url, None)).filter(is_file)
+            .chain(linked).filter(|spot| seen.insert(spot.url.clone())).collect();
+        if !choices.is_empty() {
+            return Found::Choose(choices);
+        }
+        if let Some(found) = index {
+            return Found::Recognised(found.into());
+        }
         if lower.contains("type=\"password\"") || lower.contains("login") && lower.contains("<form") {
             return Found::BrowserOnly;
         }

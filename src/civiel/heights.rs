@@ -4,7 +4,9 @@ use ocs_plugin_api::host::codec::{EntityType, Handle};
 use ocs_plugin_api::host::XDataValue;
 
 use crate::{bridge, object_data};
+use crate::datum::Datum;
 use crate::lang::tr;
+use crate::things::record::{self, Read};
 
 const DATUM: &str = "oi.height.v1.datum";
 const SYSTEM: &str = "oi.height.v1.system";
@@ -16,6 +18,7 @@ const FIXED_DATUM: &str = "oi.height.v1.fixed.datum";
 const FIXED_SYSTEM: &str = "oi.height.v1.fixed.system";
 const FOLLOWS: &str = "oi.height.v1.follows";
 const FOLLOWS_GROUND: &str = "ground";
+const UNKNOWN: [&str; 2] = ["peil onbekend", "datum unknown"];
 pub(super) const OBSERVATIONS: &str = "punt_handles";
 
 pub(super) fn observation_key(h: Handle) -> String {
@@ -67,7 +70,7 @@ impl HeightReference {
         !self.datum.is_empty() || !self.system.is_empty()
     }
 
-    pub(super) fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         if self.datum.is_empty() { &self.system } else { &self.datum }
     }
 
@@ -165,6 +168,23 @@ impl HeightReference {
         } else {
             !self.system.is_empty() && name(&self.system) == name(&other.system)
         }
+    }
+}
+
+pub(crate) fn datum_said_by(e: &EntityType) -> Option<String> {
+    let reference = HeightReference::from_object(e);
+    if reference.known() {
+        return Some(crate::things::ground::datum_of(&reference).map_or_else(|| reference.name().to_owned(), Datum::name));
+    }
+    if object_data::fields(e).any(|(key, height)| key.ends_with("_nap") && !height.is_empty()) {
+        return Some(HeightReference::nap().datum);
+    }
+    if object_data::value(e, "height_m").is_some() {
+        return object_data::value(e, "datum").filter(|datum| !UNKNOWN.contains(datum)).map(str::to_owned);
+    }
+    match record::of(e) {
+        Some(Read::Thing(thing)) => thing.datum().map(Datum::name),
+        _ => None,
     }
 }
 

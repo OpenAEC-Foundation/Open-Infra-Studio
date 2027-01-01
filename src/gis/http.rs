@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -622,6 +622,7 @@ pub struct Caller {
     credential: Option<Credential>,
     own: Option<OwnFile>,
     guessing: bool,
+    one_left: Option<Arc<AtomicBool>>,
     way: Way,
     signed: Option<Arc<Mutex<Signed>>>,
 }
@@ -664,10 +665,18 @@ impl Way {
 }
 
 impl Caller {
-    pub const ANONYMOUS: Caller = Caller { credential: None, own: None, guessing: false, way: Way::AsTyped, signed: None };
+    pub const ANONYMOUS: Caller = Caller { credential: None, own: None, guessing: false, one_left: None, way: Way::AsTyped, signed: None };
 
     pub fn no_nearer_than(up_to: Nearness) -> Caller {
         Caller { way: Way::NoNearerThan(up_to), ..Caller::ANONYMOUS }
+    }
+
+    pub(crate) fn one_request(self) -> Caller {
+        Caller { one_left: Some(Arc::new(AtomicBool::new(true))), ..self }
+    }
+
+    pub(crate) fn may_retry(&self) -> bool {
+        self.one_left.is_none()
     }
 
     pub fn guessing(self) -> Caller {
@@ -824,6 +833,9 @@ impl Caller {
     }
 
     fn follow(&self, url: &str, asking: Asking, send: impl Fn(Nearness, &str, Option<(&str, &str)>) -> Result<Response, ureq::Error>) -> Result<Response, Error> {
+        if !self.may_retry() {
+            return self.once(url, asking, &send);
+        }
         for _ in 0..MOMENTS {
             match self.once(url, asking, &send) {
                 Err(error) if error.asks_for_a_moment().is_some() => error.asks_for_a_moment().into_iter().for_each(wait),
@@ -846,6 +858,9 @@ impl Caller {
                 return Err(self.cleaned(Error::unanswered(&at, why)));
             }
             self.may_ask(&at, asking)?;
+            if self.one_left.as_ref().is_some_and(|left| !left.swap(false, Ordering::Relaxed)) {
+                return Err(tr("Geen extra verzoek na de tweede poging.", "No further request after the second attempt.").into());
+            }
             let sent = heard(|| {
                 reach::checked_before_a_proxy(&at, up_to)?;
                 match credential {
@@ -1058,7 +1073,7 @@ impl Caller {
         said_in(&response, "content-length").and_then(|v| v.parse().ok()).ok_or_else(|| self.cleaned(Error::unanswered(url, crate::lang::tr("geen bestandsgrootte", "no file size"))))
     }
 
-    pub fn download_to(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path, most: Option<u64>, cancelled: &dyn Fn() -> bool, wanted: &dyn Fn(u64) -> bool) -> Result<Downloaded, Error> {
+    pub fn download_to(&self, url: &str, headers: &[(&str, &str)], to: &std::path::Path, most: Option<u64>, cancelled: &dyn Fn(u64, Option<u64>) -> bool, wanted: &dyn Fn(u64) -> bool) -> Result<Downloaded, Error> {
         use std::io::{Read, Write};
         const RESUMES: usize = 5;
         const ASKED_PER_UNTOLD: u64 = 101_000_000;
@@ -1085,11 +1100,12 @@ impl Caller {
         if got.unchanged {
             return Ok(got);
         }
-        let mut told_at = match resp.body().content_length() {
+        let total = resp.body().content_length();
+        let mut told_at = match total {
             Some(_) => u64::MAX,
             None => ASKED_PER_UNTOLD,
         };
-        got.held_back = resp.body().content_length().filter(|size| !wanted(*size));
+        got.held_back = total.filter(|size| !wanted(*size));
         if got.held_back.is_some() {
             return Ok(got);
         }
@@ -1100,7 +1116,7 @@ impl Caller {
         loop {
             let mut reader = resp.body_mut().with_config().limit(u64::MAX).reader();
             let broke = loop {
-                if cancelled() {
+                if cancelled(got.size, total) {
                     return Err("cancelled".into());
                 }
                 match reader.read(&mut buffer) {
@@ -1185,7 +1201,8 @@ pub fn without_the_signature(url: &str) -> String {
         let plain = name.to_ascii_lowercase();
         !signing.contains(name) && !["x-amz-", "x-goog-"].iter().any(|start| plain.starts_with(start)) && plain != "expires" && !(signing.contains("sig") && HOW_LONG_AZURE_LETS_IN.contains(&plain.as_str()))
     };
-    std::iter::once(path).chain(query.split('&').filter(lasts)).collect::<Vec<_>>().join("&")
+    let kept = query.split('&').filter(lasts).collect::<Vec<_>>().join("&");
+    if kept.is_empty() { path.to_owned() } else { format!("{path}?{kept}") }
 }
 
 pub fn origin(url: &str) -> Option<String> {

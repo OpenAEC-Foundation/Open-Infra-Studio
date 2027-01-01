@@ -20,6 +20,7 @@ pub enum Why {
     SourceHasNoFiner,
     LargeArea,
     FinerIsMissing,
+    FinerWasBlank,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -89,7 +90,7 @@ pub fn thousands(n: u64) -> String {
 
 impl Detail {
     pub fn needs_a_word(&self) -> bool {
-        matches!(self.why, Why::SourceHasNoFiner | Why::FinerIsMissing) || self.lighter.is_some() || self.fetches_much || self.most_here.is_some()
+        matches!(self.why, Why::SourceHasNoFiner | Why::FinerIsMissing | Why::FinerWasBlank) || self.lighter.is_some() || self.fetches_much || self.most_here.is_some()
     }
 
     pub fn called(&self, metres: f64) -> String {
@@ -140,6 +141,7 @@ impl Detail {
             Why::Asked if self.unit == Unit::Points && self.asked.is_some_and(|asked| asked > self.used) => tr_format!("Gekozen is één punt per {}. De bestanden zijn in stappen opgeslagen; de stap die daaraan voldoet geeft {}.", "One point per {} was chosen. The files are stored in steps; the step that meets it gives {}.", asked, used),
             Why::Asked => tr_format!("Dit gebied komt op {}, zoals gekozen.", "This area comes at {}, as chosen.", used),
             Why::SourceHasNoFiner => tr_format!("Gekozen is {}, maar fijner dan {} levert de bron niet.", "{} was chosen, but the source delivers nothing finer than {}.", asked, used),
+            Why::FinerWasBlank => tr_format!("Het fijnere beeld was leeg. De tweede poging was op {} per pixel.", "The finer picture was empty. The second attempt used {} per pixel.", used),
             Why::FinerIsMissing => tr_format!("Een deel van dit gebied heeft de bron niet fijner; het beeld komt op {}.", "The source has part of this area no finer; the image comes at {}.", size(self.used)),
             Why::LargeArea => tr_format!("Dit gebied is groot en komt daarom op {}. Kies zelf een maat of een kleiner gebied voor meer detail.", "This area is large and therefore comes at {}. Choose a size yourself or a smaller area for more detail.", used),
         }

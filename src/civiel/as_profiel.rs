@@ -1242,17 +1242,17 @@ fn has_curves(existing: bool) -> String {
     }
 }
 
-pub(super) fn with_name_and_start(axis: &EntityType, al: &Alignment, data: &[(String, String)]) -> Option<EntityType> {
+pub(super) fn with_name_and_start(axis: &EntityType, al: &Alignment, data: &[(String, String)]) -> Result<Option<EntityType>, String> {
     let mut pairs = vec![("as".to_string(), al.name.clone()), ("beginstation".to_string(), format!("{:.3}", al.start))];
     pairs.extend(data.iter().cloned());
     if pairs.iter().all(|(key, value)| super::data_value(axis, key).unwrap_or_default() == *value) {
-        return None;
+        return Ok(None);
     }
     let before = super::grading::data_pairs(axis);
     pairs.extend(before.into_iter().filter(|(key, _)| !["as", "beginstation"].contains(&key.as_str()) && data.iter().all(|(k, _)| k != key)));
     let mut named = axis.clone();
-    named.common_mut().extended_data.upsert_record(record(&pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>()));
-    Some(named)
+    named.common_mut().extended_data.upsert_record(super::whole_record(&pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>())?);
+    Ok(Some(named))
 }
 
 pub(super) fn name_taken(name: &str, by: Handle) -> String {
@@ -1310,7 +1310,7 @@ pub fn draw_axis(ctx: &Ctx, al: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec
     let mut pairs: Vec<(&str, String)> = vec![("as", al.name.clone()), ("beginstation", format!("{:.3}", al.start)), ("lengte_m", format!("{:.3}", len / f))];
     pairs.extend(data.iter().map(|(k, v)| (k.as_str(), v.clone())));
     pairs.extend(spiral_data.iter().map(|(k, v)| (k.as_str(), v.clone())));
-    let d = record(&pairs);
+    let d = super::whole_record(&pairs)?;
     let km = ctx.layer("AM", "KILOMETRERING", Element::G)?;
     let km_t = ctx.layer("AM", "KILOMETRERING", Element::T)?;
     let tp = ctx.layer("AM", "TANGENTPUNT", Element::G)?;
@@ -1420,7 +1420,7 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     let guideline = from.drawn_line().filter(|line| !chosen_before.is_some_and(|axis| super::ontwerpcriteria::chosen_later(axis, line.common().handle))).and_then(guideline_of);
     let drawing = draw_axis(&ctx, &al.clone().in_the_pieces_of(old.as_ref()), &axis, &axis_t, drawn, guideline.as_slice(), &mut out)?;
     let from_file = old.as_ref().filter(|_| drawn).and_then(|e| super::data_value(e, "bron"));
-    let along = from.kept_as_drawn().map(|axis| Along { line: axis.common().handle, changed: with_name_and_start(axis, &al, guideline.as_slice()) });
+    let along = from.kept_as_drawn().map(|axis| Ok::<_, String>(Along { line: axis.common().handle, changed: with_name_and_start(axis, &al, guideline.as_slice())? })).transpose()?;
     let data_changed = along.as_ref().is_some_and(|along| along.changed.is_some());
     let Laid { handles, axis: axis_h, changed, unmatched } = crate::bridge::with_import_undo(&al.name, || {
         let laid = lay(&ctx, &al.name, (&axis, &axis_t), revised.as_ref(), old.as_ref(), along, out)?;
@@ -2480,10 +2480,8 @@ pub fn fit_curves(points: &[(f64, f64)], wanted: f64) -> Vec<Pvi> {
 const CURVES_MEET: f64 = 0.01;
 const AS_SUPPLIED: &str = "oi.landxml.v1.profile";
 const ONE_CURVE_LENGTH: &str = "boog_m";
-const POINTS_OF_ONE_LENGTH: &str = "pvi";
-const POINT_COUNT: &str = "oi.profile.v1.count";
-const POINTS: &str = "oi.profile.v1.points";
-const LONGEST_FIELD: usize = 255;
+pub const DESIGN_POINTS: &str = "pvi";
+pub const POINTS_WITH_LENGTHS: &str = "oi.profile.v1.points";
 
 pub(super) fn curves_overlap(pvis: &[Pvi]) -> Option<(&Pvi, &Pvi)> {
     pvis.windows(2).map(|w| (&w[0], &w[1])).find(|(a, b)| (a.l + b.l) / 2.0 > b.s - a.s + CURVES_MEET)
@@ -2511,37 +2509,21 @@ pub(super) fn points_written(pvis: &[Pvi]) -> String {
 }
 
 fn supplied_records(pvis: &[Pvi]) -> Vec<(&'static str, String)> {
-    let mut records = design_records(pvis, single_length(pvis).map(|l| (points_written(pvis), written_out(l))));
+    let mut records = match single_length(pvis) {
+        Some(length) => with_one_length(points_written(pvis), written_out(length)),
+        None => vec![(POINTS_WITH_LENGTHS, pvis.iter().map(|p| [p.s, p.z, p.l].map(written_out).join(":")).collect::<Vec<_>>().join(";"))],
+    };
     let print = design_print(records.iter().map(|(key, value)| (*key, value.as_str())));
     records.push((AS_SUPPLIED, print));
     records
 }
 
-fn design_records(pvis: &[Pvi], with_one_length: Option<(String, String)>) -> Vec<(&'static str, String)> {
-    match with_one_length.filter(|(points, _)| field_length(POINTS_OF_ONE_LENGTH, points) < LONGEST_FIELD) {
-        Some((points, length)) => vec![(POINTS_OF_ONE_LENGTH, points), (ONE_CURVE_LENGTH, length)],
-        None => over_several_fields(pvis),
-    }
-}
-
-fn over_several_fields(pvis: &[Pvi]) -> Vec<(&'static str, String)> {
-    let short = |v: f64| written_out(v).trim_end_matches('0').trim_end_matches('.').to_owned();
-    let mut fields: Vec<String> = Vec::new();
-    for point in pvis.iter().map(|p| [p.s, p.z, p.l].map(short).join(":")) {
-        match fields.last_mut().filter(|field| field_length(POINTS, field) + 1 + point.len() < LONGEST_FIELD) {
-            Some(field) => field.extend([";", point.as_str()]),
-            None => fields.push(point),
-        }
-    }
-    std::iter::once((POINT_COUNT, pvis.len().to_string())).chain(fields.into_iter().map(|field| (POINTS, field))).collect()
-}
-
-fn field_length(key: &str, value: &str) -> usize {
-    key.len() + 1 + value.len()
+fn with_one_length(points: String, length: String) -> Vec<(&'static str, String)> {
+    vec![(DESIGN_POINTS, crate::object_data::pieces::complete(DESIGN_POINTS, points)), (ONE_CURVE_LENGTH, length)]
 }
 
 fn design_print<'a>(fields: impl Iterator<Item = (&'a str, &'a str)>) -> String {
-    let of_the_design = fields.filter(|(key, _)| [POINTS_OF_ONE_LENGTH, ONE_CURVE_LENGTH, POINT_COUNT, POINTS].contains(key));
+    let of_the_design = fields.filter(|(key, _)| [DESIGN_POINTS, ONE_CURVE_LENGTH, POINTS_WITH_LENGTHS].contains(key));
     format!("{:016x}", crate::identity::hash(&of_the_design.map(|(key, value)| format!("{key}={value}")).collect::<Vec<_>>().join("\n")))
 }
 
@@ -2549,74 +2531,68 @@ fn as_supplied(e: &EntityType) -> bool {
     crate::object_data::value(e, AS_SUPPLIED).is_some_and(|print| print == design_print(crate::object_data::fields(e)))
 }
 
-fn points_of_several_fields(e: &EntityType) -> Result<Option<Vec<Pvi>>, String> {
-    let fields: Vec<&str> = crate::object_data::fields(e).filter(|(key, _)| *key == POINTS).map(|(_, value)| value).collect();
-    let count = crate::object_data::value(e, POINT_COUNT);
-    if fields.is_empty() && count.is_none() {
-        return Ok(None);
-    }
-    let read = |point: &str| match point.split(':').map(str::parse).collect::<Result<Vec<f64>, _>>().ok()?[..] {
-        [s, z, l] => Some(Pvi { s, z, l }),
-        _ => None,
-    };
-    let pvis: Vec<Pvi> = fields.iter().flat_map(|field| field.split(';')).filter_map(read).collect();
-    if count.and_then(|n| n.parse().ok()) == Some(pvis.len()) {
-        return Ok(Some(pvis));
-    }
-    Err(tr_format!(
-        "het ontwerpprofiel {} mist een deel van zijn punten ({} van {} leesbaar) en is daarom niet gebruikt. {}",
-        "the design profile {} lacks some of its points ({} of {} readable), so it was not used. {}",
-        which_design(e),
-        pvis.len(),
-        count.unwrap_or("?"),
-        make_it_again()
-    ))
-}
-
-fn points_with_one_length(e: &EntityType) -> Result<Option<Vec<Pvi>>, String> {
-    let Some(text) = crate::object_data::value(e, POINTS_OF_ONE_LENGTH) else { return Ok(None) };
-    if field_length(POINTS_OF_ONE_LENGTH, text) >= LONGEST_FIELD {
-        return Err(tr_format!(
-            "het ontwerpprofiel {} vult precies de {LONGEST_FIELD} tekens waarop oudere versies een lang profiel zonder melding afkapten, en is daarom niet gebruikt. {}",
-            "the design profile {} fills exactly the {LONGEST_FIELD} characters at which older versions cut a long profile off without a word, so it was not used. {}",
-            which_design(e),
-            make_it_again()
-        ));
-    }
-    let points: Vec<(f64, f64)> = text
-        .split(';')
-        .filter_map(|t| {
-            let (s, z) = t.split_once(':')?;
-            Some((s.parse().ok()?, z.parse().ok()?))
-        })
-        .collect();
-    Ok(Some(fit_curves(&points, data_f64(e, ONE_CURVE_LENGTH).unwrap_or(0.0))))
-}
-
-fn which_design(e: &EntityType) -> String {
-    format!("{} ({})", super::data_value(e, "as").unwrap_or_default(), super::api::handle_text(e.common().handle))
-}
-
-fn make_it_again() -> &'static str {
-    tr("Maak het opnieuw met CIV_DESIGN_PROFILE, met alle punten in PVI= of met een getekende ontwerplijn", "Make it again with CIV_DESIGN_PROFILE, with all points in PVI= or with a drawn design line")
-}
-
 pub(super) fn design_of(e: &EntityType) -> Result<Vec<Pvi>, String> {
-    let pvis = match (points_with_one_length(e)?, points_of_several_fields(e)?) {
-        (Some(one), Some(other)) if !same_design(&one, &other) => {
-            return Err(tr_format!(
-                "het ontwerpprofiel {} draagt twee verschillende reeksen punten, in '{POINTS_OF_ONE_LENGTH}' en in '{POINTS}', en is daarom niet gebruikt. {}",
-                "the design profile {} carries two different sets of points, in '{POINTS_OF_ONE_LENGTH}' and in '{POINTS}', so it was not used. {}",
-                which_design(e),
-                make_it_again()
-            ))
-        }
-        (one, other) => one.or(other).unwrap_or_default(),
+    use crate::object_data::pieces::{cut_by_an_older_version, pieces_left_of};
+    let numbers = |text: &str, of_a_point: usize| text.split(':').map(|number| number.parse().ok()).collect::<Option<Vec<f64>>>().filter(|numbers| numbers.len() == of_a_point);
+    let points = super::data_value(e, DESIGN_POINTS);
+    let with_lengths = super::data_value(e, POINTS_WITH_LENGTHS);
+    let pieces = pieces_left_of(e, DESIGN_POINTS) + pieces_left_of(e, POINTS_WITH_LENGTHS);
+    let unusable = |why: String| {
+        let line = super::api::handle_text(e.common().handle);
+        let axis = super::data_value(e, "as_handle").map(|h| format!(" AS={h}")).unwrap_or_default();
+        Err(tr_format!(
+            "het ontwerpprofiel van {} ({line}) is niet gebruikt: {why}. Maak het opnieuw met alle punten: CIV_DESIGN_PROFILE{axis} PVI=…, of neem de lijn over zoals hij in zijn lengteprofiel getekend is: CIV_DESIGN_PROFILE{axis} LIJN={line} BOOG=0",
+            "the design profile of {} ({line}) was not used: {why}. Make it again with all points: CIV_DESIGN_PROFILE{axis} PVI=…, or take over the line as it is drawn in its long section: CIV_DESIGN_PROFILE{axis} LIJN={line} BOOG=0",
+            super::data_value(e, "as").unwrap_or_default()
+        ))
+    };
+    let sets = [&points, &with_lengths].into_iter().flatten().count();
+    if sets == 2 || sets == 1 && pieces > 0 {
+        return unusable(tr("het draagt twee verschillende reeksen punten", "it carries two different sets of points").into());
+    }
+    if pieces > 0 {
+        return unusable(tr("een deel van zijn punten ontbreekt", "some of its points are missing").into());
+    }
+    if let Some(cut) = points.as_deref().filter(|text| cut_by_an_older_version(DESIGN_POINTS, text)) {
+        let in_millimetres = |number: &str| number.rsplit_once('.').is_some_and(|(_, decimals)| decimals.len() == 3);
+        let whole_point = |text: &str| numbers(text, 2).filter(|_| text.split(':').all(in_millimetres)).map(|point| (point[0], point[1]));
+        let whole = cut.split(';').filter_map(whole_point).count();
+        return unusable(match cut.split(';').next_back().and_then(whole_point) {
+            Some((s, z)) => {
+                let [s, z] = [s, z].map(|metres| format!("{metres:.3}").with_decimal_mark());
+                tr_format!(
+                    "een oudere versie bewaarde hooguit 255 tekens van zijn punten; {whole} staan er nog in, het laatste {s} m na het begin van de as op hoogte {z}, en of daarna nog punten ontbreken is niet te zien",
+                    "an older version kept at most 255 characters of its points; {whole} are still there, the last one {s} m after the start of the alignment at height {z}, and whether more points are missing after it cannot be seen"
+                )
+            }
+            None => tr_format!(
+                "een oudere versie bewaarde niet al zijn punten; {whole} staan er nog in, de rest is weg",
+                "an older version did not keep all its points; {whole} are still there, the rest is gone"
+            ),
+        });
+    }
+    let of_a_point = if with_lengths.is_some() { 3 } else { 2 };
+    let list = with_lengths.as_ref().or(points.as_ref());
+    let Some(read) = list.iter().flat_map(|list| list.split(';')).filter(|text| !text.is_empty()).map(|text| numbers(text, of_a_point)).collect::<Option<Vec<_>>>() else {
+        return unusable(tr("niet al zijn punten zijn te lezen", "not all its points can be read").into());
+    };
+    let pvis = if with_lengths.is_some() {
+        read.iter().map(|point| Pvi { s: point[0], z: point[1], l: point[2] }).collect()
+    } else {
+        fit_curves(&read.iter().map(|point| (point[0], point[1])).collect::<Vec<_>>(), data_f64(e, ONE_CURVE_LENGTH).unwrap_or(0.0))
     };
     if pvis.len() < 2 {
         return Err(tr("het ontwerpprofiel mist zijn PVI's (objectgegevens 'pvi')", "the design profile lacks its PVIs (object data 'pvi')").into());
     }
     Ok(pvis)
+}
+
+pub(super) fn unusable_designs<'a>(lines: impl IntoIterator<Item = &'a EntityType>) -> String {
+    let why: std::collections::BTreeSet<String> = lines.into_iter().filter(|e| super::data_value(e, "ontwerpprofiel").is_some()).filter_map(|e| design_of(e).err()).collect();
+    why.into_iter().map(|why| tr_format!(
+        " Let op: {why}. Teken daarna opnieuw wat ervan gemaakt is (corridor, labels, bladen).",
+        " Note: {why}. After that, draw again what was made from it (corridor, labels, sheets)."
+    )).collect()
 }
 
 pub(super) fn design_line<'a>(doc: &'a CadDocument, axis: Handle, axis_name: &str) -> Option<&'a EntityType> {
@@ -2730,7 +2706,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     let of = ProfiledAxis { name: super::data_value(frame, "as").unwrap_or_default(), handle: super::data_value(frame, "as_handle") };
     let as_name = &of.name;
     let points = pvis.iter().map(|p| format!("{:.3}:{:.3}", p.s, p.z)).collect::<Vec<_>>().join(";");
-    let records = design_records(&pvis, Some((points, format!("{}", opt.vertical_curve))));
+    let records = with_one_length(points, format!("{}", opt.vertical_curve));
     let n = draw_design(&ctx, &doc, &place, &of, &pvis, records, None)?.len();
     super::api::note("pvi", pvis.iter().map(|p| serde_json::json!({"station": place.start + p.s, "hoogte": p.z, "boog_m": p.l})).collect::<Vec<_>>());
     super::api::note("hellingen_pct", pvis.windows(2).map(|w| grade(&w[0], &w[1]) * 100.0).collect::<Vec<_>>());
@@ -2875,10 +2851,9 @@ fn draw_design(ctx: &Ctx, doc: &CadDocument, place: &Graph, of: &ProfiledAxis, p
     let mut pairs = vec![("ontwerpprofiel", format!("Ontwerpprofiel {as_name}")), ("as", as_name.clone())];
     pairs.extend(as_handle.clone().map(|h| ("as_handle", h)));
     pairs.extend(records);
-    let data = record(&pairs);
-    if crate::bridge::object_data_bytes(&data) > crate::bridge::OBJECT_DATA_MAX_BYTES {
-        return Err(tr_format!("{} PVI's passen niet in de objectgegevens van één ontwerpprofiel; geef er minder", "{} PVIs do not fit in the object data of one design profile; give fewer", pvis.len()));
-    }
+    let data = super::whole_record(&pairs).map_err(|_| {
+        tr_format!("{} PVI's passen niet in één ontwerpprofiel; verdeel ze over meer assen", "{} PVIs do not fit in one design profile; divide them over more alignments", pvis.len())
+    })?;
     let tag = record(&[("rol", "profiel".into())]);
     let mut out = Out::default();
     out.put(&spec, crate::emit::polylines(&[(curve, false)], &spec.name, k, Some(&data)));
@@ -2965,6 +2940,7 @@ mod tests {
     fn stored(pvis: &[Pvi]) -> EntityType {
         let mut line = EntityType::LwPolyline(ocs_plugin_api::host::codec::LwPolyline::new());
         line.common_mut().extended_data.add_record(record(&supplied_records(pvis)));
+        crate::object_data::pieces::split_texts(&mut line);
         line
     }
 
@@ -2973,28 +2949,25 @@ mod tests {
         let design = |n: u32, length: fn(u32) -> f64| -> Vec<Pvi> {
             (0..n).map(|i| Pvi { s: f64::from(i) * 100.0 + 0.678, z: f64::from(i % 7) * 1.234 - 4.0, l: if i == 0 || i + 1 == n { 0.0 } else { length(i) } }).collect()
         };
-        let old_versions_read = |line: &EntityType| points_with_one_length(line).unwrap().is_some();
         for (n, length, in_old_versions) in [(4, (|_| 30.0) as fn(u32) -> f64, true), (4, |i| 20.0 * f64::from(i), false), (121, |_| 30.0, false), (121, |i| f64::from(10 + i % 3), false)] {
             let pvis = design(n, length);
-            let line = stored(&pvis);
+            let mut line = stored(&pvis);
+            assert_eq!(super::super::data_value(&line, DESIGN_POINTS).is_some(), in_old_versions);
+            crate::object_data::pieces::join_texts(&mut line);
             assert!(same_design(&design_of(&line).unwrap(), &pvis));
             assert!(as_supplied(&line));
-            assert_eq!(old_versions_read(&line), in_old_versions);
         }
     }
 
     #[test]
     fn a_design_profile_that_lost_points_is_not_used() {
-        let long: Vec<Pvi> = (0..60).map(|i| Pvi { s: f64::from(i) * 10.0, z: 10.0, l: 0.0 }).collect();
-        let mut short_of_a_field = stored(&long);
-        let mut record_of_long = short_of_a_field.common().extended_data.get_record(crate::bridge::XDATA_APP).unwrap().clone();
-        record_of_long.values.pop();
-        record_of_long.values.pop();
-        short_of_a_field.common_mut().extended_data.upsert_record(record_of_long);
-        assert!(design_of(&short_of_a_field).is_err());
-        let mut cut_off = EntityType::LwPolyline(ocs_plugin_api::host::codec::LwPolyline::new());
-        cut_off.common_mut().extended_data.add_record(record(&[("pvi", points_written(&long)), ("boog_m", "0".into())]));
-        assert!(design_of(&cut_off).is_err());
+        let pvis: Vec<Pvi> = (0..60).map(|i| Pvi { s: f64::from(i) * 10.0, z: 10.0, l: f64::from(i % 2) }).collect();
+        let mut line = stored(&pvis);
+        let mut record = line.common().extended_data.get_record(crate::bridge::XDATA_APP).unwrap().clone();
+        record.values.remove(0);
+        line.common_mut().extended_data.upsert_record(record);
+        crate::object_data::pieces::join_texts(&mut line);
+        assert!(design_of(&line).is_err());
     }
 
     #[test]

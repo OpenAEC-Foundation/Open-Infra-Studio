@@ -54,7 +54,8 @@ const MAP_H: f32 = 360.0;
 const MOST_OF_THE_WINDOW_FOR_AN_ANSWER: f32 = 0.35;
 
 fn plot_scales() -> &'static [f64] {
-    if crate::settings::things() { tekenblad::PLOT_SCALES } else { &tekenblad::PLOT_SCALES[..6] }
+    const SCALES: &[f64] = &[100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0, 25_000.0, 50_000.0, 100_000.0];
+    if crate::settings::things() { SCALES } else { &SCALES[..6] }
 }
 
 fn fonts_with_arrows() -> egui::FontDefinitions {
@@ -1469,7 +1470,7 @@ mod osm_preview_tests {
         workbench.with_document(Some(target.clone()), Some(a.clone()), |app, _| {
             let ids = app.osm.themes();
             let ring = vec![[a.lon - 0.001, a.lat], [a.lon + 0.001, a.lat]];
-            let fetched = crate::gis::osm::Fetched { per_theme: vec![Vec::new(); ids.len()], from_tiles: true, from_overpass: false };
+            let fetched = crate::gis::osm::Fetched { per_theme: vec![Vec::new(); ids.len()], from_tiles: true, from_overpass: None };
             app.osm.fetched = Some(((ids, a.clone(), app.osm.clip), fetched, vec![(ring, PREVIEW)]));
         });
         assert_eq!(preview_lines_drawn(&mut workbench, &target, &a), 1);
@@ -2942,8 +2943,8 @@ impl App {
             });
             group(&mut cols[1], tr("Tekenblad", "Drawing sheet"), |ui| {
                 ui.checkbox(&mut self.nlcs.sheet, tr("Kader, titelblok, legenda, noordpijl, schaalbalk en RD-kruisen", "Border, title block, legend, north arrow, scale bar and RD grid crosses"));
-                let (paper, _, _) = tekenblad::paper_for(&site, self.nlcs.scale);
-                ui.label(RichText::new(tr_format!("Formaat bij 1:{}: {paper} liggend", "Paper at 1:{}: {paper} landscape", self.nlcs.scale)).small().weak());
+                let paper = tekenblad::Page::at_scale(&site, self.nlcs.scale).named();
+                ui.label(RichText::new(tr_format!("Formaat bij 1:{}: {paper}", "Paper at 1:{}: {paper}", self.nlcs.scale)).small().weak());
                 egui::Grid::new("sheet").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                     ui.label("Project");
                     ui.add(egui::TextEdit::singleline(&mut self.nlcs.info.project).hint_text(site.label.as_str()).desired_width(240.0));
@@ -3081,7 +3082,7 @@ impl App {
                             (b, c)
                         }
                     };
-                    let source = if sheet { tekenblad::legend_source() } else { None };
+                    let source = if sheet { tekenblad::source_of_a_small_drawing() } else { None };
                     let done = bridge::with_import_undo(tr("Basisdata importeren", "Import reference data"), || {
                         let mut done = Vec::new();
                         if !bgt_data.is_empty() {
@@ -3094,7 +3095,7 @@ impl App {
                         }
                         if sheet {
                             p(tr("Tekenblad…", "Drawing sheet…").into());
-                            done.push(tekenblad::draw(&s, &opt, &info, source.as_ref())?);
+                            done.push(tekenblad::draw(&s, &opt, info, source.as_ref(), Some(opt.scale))?);
                         }
                         Ok(done)
                     })?;
@@ -3668,9 +3669,9 @@ impl App {
             return;
         };
         let q = if self.hoev.annotation && !self.hoev.per_object { q } else { q.without_annotation() };
-        let rows = if self.hoev.per_object { hoeveelheden::per_object(&q) } else { q.rows.clone() };
         let looks = q.looks();
-        let rows: Vec<_> = rows.into_iter().filter(|r| r.is_found_by(&self.hoev.filter)).collect();
+        let words = &self.hoev.filter;
+        let rows = if self.hoev.per_object { hoeveelheden::per_object_found_by(&q, words) } else { q.rows.iter().filter(|r| r.is_found_by(words)).cloned().collect() };
         group(ui, &tr_format!("Resultaat — {} elementen in {} regels{}", "Result — {} entities in {} rows{}", rows.iter().map(|r| r.count).sum::<usize>(), rows.len(), if q.from_selection { tr(" (selectie)", " (selection)") } else { "" }), |ui| {
             list_frame(ui, 520.0, "quantities", |ui| {
                 egui::Grid::new("q").num_columns(8).striped(true).spacing([14.0, 5.0]).show(ui, |ui| {

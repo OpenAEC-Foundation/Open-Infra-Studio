@@ -44,15 +44,15 @@ impl Front {
     }
 }
 
-fn corners_on_the_ground(window: &Viewport) -> [f64; 4] {
+pub(super) fn corners_on_the_ground(window: &Viewport) -> [f64; 4] {
     let [x, y] = [window.width / 2.0, window.height / 2.0];
-    let at = [[-x, -y], [x, -y], [x, y], [-x, y]].map(|corner| ground_under(window, corner));
+    let at = [[-x, -y], [x, -y], [x, y], [-x, y]].map(|[dx, dy]| ground_under(window, [window.center.x + dx, window.center.y + dy]));
     at.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |[w, s, e, n], [x, y]| [w.min(*x), s.min(*y), e.max(*x), n.max(*y)])
 }
 
-fn ground_under(window: &Viewport, [from_the_middle_x, from_the_middle_y]: XY) -> XY {
+pub(super) fn ground_under(window: &Viewport, [x, y]: XY) -> XY {
     let k = window.view_height / window.height;
-    let [dx, dy] = [from_the_middle_x * k + window.view_center.x, from_the_middle_y * k + window.view_center.y];
+    let [dx, dy] = [(x - window.center.x) * k + window.view_center.x, (y - window.center.y) * k + window.view_center.y];
     let (sin, cos) = (-window.twist_angle).sin_cos();
     [window.view_target.x + dx * cos - dy * sin, window.view_target.y + dx * sin + dy * cos]
 }

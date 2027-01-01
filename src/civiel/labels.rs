@@ -899,17 +899,18 @@ pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, 
         api::note("ongewijzigd", 0);
         return Ok(tr("Geen labels om bij te werken (CIV_LABELS).", "No labels to update (CIV_LABELS).").into());
     }
-    let Redrawn { updated, gone, same } = redraw_changed(opt, groups, progress)?;
+    let Redrawn { updated, gone, same, unusable } = redraw_changed(opt, groups, progress)?;
     api::note("bijgewerkt", updated);
     api::note("verwijderd", gone);
     api::note("ongewijzigd", same);
-    Ok(crate::lang::tr_format!("Labels bijgewerkt: {updated} bron(nen) opnieuw gelabeld, {gone} verwijderd (bron weg), {same} ongewijzigd.", "Labels updated: {updated} source(s) labelled again, {gone} removed (source gone), {same} unchanged."))
+    Ok(crate::lang::tr_format!("Labels bijgewerkt: {updated} bron(nen) opnieuw gelabeld, {gone} verwijderd (bron weg), {same} ongewijzigd.{unusable}", "Labels updated: {updated} source(s) labelled again, {gone} removed (source gone), {same} unchanged.{unusable}"))
 }
 
 struct Redrawn {
     updated: usize,
     gone: usize,
     same: usize,
+    unusable: String,
 }
 
 fn redraw_changed(opt: &CivielOptions, groups: Vec<(String, Vec<Handle>)>, progress: &dyn Fn(String)) -> Result<Redrawn, String> {
@@ -994,7 +995,8 @@ fn redraw_changed(opt: &CivielOptions, groups: Vec<(String, Vec<Handle>)>, progr
         changes.extend(write(tr("Labels bijwerken", "Update labels"), redraw)?);
     }
     bridge::index_set_many("labels", &changes);
-    Ok(Redrawn { updated, gone, same })
+    let unusable = super::as_profiel::unusable_designs(sources.iter().filter_map(|h| doc.get_entity(*h)));
+    Ok(Redrawn { updated, gone, same, unusable })
 }
 
 #[cfg(test)]

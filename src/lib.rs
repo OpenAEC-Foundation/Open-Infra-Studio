@@ -45,6 +45,7 @@ mod words;
 mod read_back;
 pub mod nlcs;
 mod object_data;
+mod pen;
 pub mod nlcs_check;
 pub mod output;
 pub mod profielkader;
@@ -400,9 +401,16 @@ impl InteractiveCommand for PointCmd {
                 }
             }
             let _ = unit;
-            if let Some(spot) = gis::crs::transform(&site, "EPSG:4326", p).ok().and_then(|ll| gis::terrain::heights_at(ll[0], ll[1])) {
-                let show = |z: Option<f64>| z.map(|z| format!("{} m {}", if spot.nap { hoogte::nap(z, 2) } else { format!("{z:+.2}") }, spot.datum)).unwrap_or_else(|| "—".into());
-                lines.push(format!("{} {} {} · {} {}", spot.source, lang::tr("maaiveld", "ground"), show(spot.ground), lang::tr("oppervlak", "surface"), show(spot.surface)));
+            if let Ok(ll) = gis::crs::transform(&site, "EPSG:4326", p) {
+                let spot = gis::terrain::heights_at(ll[0], ll[1]);
+                let show = |h: &gis::terrain::SpotHeight| h.height.map(|z| format!("{} m {}", if h.nap { hoogte::nap(z, 2) } else { format!("{z:+.2}") }, h.datum)).unwrap_or_else(|| "—".into());
+                let ground = spot.ground.as_ref().map(|h| format!("{} {} {}", h.source, lang::tr("maaiveld", "ground"), show(h)));
+                let surface = spot.surface.as_ref().map(|h| {
+                    let same = spot.ground.as_ref().is_some_and(|ground| ground.source == h.source);
+                    format!("{}{} {}", if same { String::new() } else { format!("{} ", h.source) }, lang::tr("oppervlak", "surface"), show(h))
+                });
+                lines.extend(Some(ground.into_iter().chain(surface).collect::<Vec<_>>().join(" · ")).filter(|heights| !heights.is_empty()));
+                lines.extend(spot.no_answer);
             }
             bridge::info(&lines.join("  |  "));
             ui::send(ui::UiMsg::Picked { point: p, source_crs: site });
@@ -1144,11 +1152,8 @@ fn base_data(host: &mut dyn HostApi, verb: &str, arg: &str) {
                 basisdata::klic(&site, std::path::Path::new(&arg), &klic)
             }
             _ => {
-                let mut info = tekenblad::SheetInfo::default();
-                if !arg.is_empty() {
-                    info.subject = arg.clone();
-                }
-                tekenblad::draw(&site, &opt, &info, tekenblad::legend_source().as_ref())
+                let info = tekenblad::SheetInfo { subject: arg.clone(), ..Default::default() };
+                tekenblad::draw(&site, &opt, info, tekenblad::source_of_a_small_drawing().as_ref(), None)
             }
         });
         match result {
@@ -1657,6 +1662,11 @@ impl OpenInfra {
         let cmd = cmd_owned.as_str();
         bridge::expect_reply(reply);
         if let Err(e) = bridge::require_work_folder() {
+            bridge::warn(host, &format!("[Open Infra] {e}"));
+            bridge::reply(false, &e);
+            return true;
+        }
+        if let Err(e) = agent::table::refuse_an_unlisted_option(&verb, cmd) {
             bridge::warn(host, &format!("[Open Infra] {e}"));
             bridge::reply(false, &e);
             return true;

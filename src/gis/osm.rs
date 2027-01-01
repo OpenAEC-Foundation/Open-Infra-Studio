@@ -326,10 +326,14 @@ fn to_feature(el: &Value) -> Option<Feature> {
 pub struct Fetched {
     pub per_theme: Vec<Vec<Feature>>,
     pub from_tiles: bool,
-    pub from_overpass: bool,
+    pub from_overpass: Option<&'static str>,
 }
 
 impl Fetched {
+    pub fn servers(&self) -> String {
+        self.from_tiles.then_some("OpenFreeMap").into_iter().chain(self.from_overpass).collect::<Vec<_>>().join(crate::lang::tr(" en ", " and "))
+    }
+
     pub fn attribution(&self, lang: Lang) -> String {
         let osm = match lang {
             Lang::Nl => "© OpenStreetMap-bijdragers, ODbL",
@@ -342,7 +346,7 @@ impl Fetched {
 pub fn fetch(site: &Site, themes: &[&Theme], whole: bool, progress: &dyn Fn(String)) -> Result<Fetched, String> {
     let lang = crate::lang::current();
     let runs_over_the_line = super::globe::halves(site.bbox_lonlat()?).len() > 1;
-    let mut out = Fetched { per_theme: themes.iter().map(|_| Vec::new()).collect(), from_tiles: false, from_overpass: false };
+    let mut out = Fetched { per_theme: themes.iter().map(|_| Vec::new()).collect(), from_tiles: false, from_overpass: None };
     let (tiled, mut rest): (Vec<usize>, Vec<usize>) = (0..themes.len()).partition(|&i| !runs_over_the_line && super::openfreemap::covers(themes[i].id));
     let mut tiles_error = None;
     if !tiled.is_empty() {
@@ -384,14 +388,14 @@ pub fn fetch(site: &Site, themes: &[&Theme], whole: bool, progress: &dyn Fn(Stri
     }
     if !rest.is_empty() {
         let sub: Vec<&Theme> = rest.iter().map(|&i| themes[i]).collect();
-        let per = fetch_overpass(site, &sub, progress).map_err(|e| match &tiles_error {
+        let (per, server) = fetch_overpass(site, &sub, progress).map_err(|e| match &tiles_error {
             Some(t) => format!("{e} (OpenFreeMap: {t})"),
             None => e,
         })?;
         for (i, f) in rest.iter().zip(per) {
             out.per_theme[*i] = f;
         }
-        out.from_overpass = true;
+        out.from_overpass = Some(server);
     }
     for features in &mut out.per_theme {
         super::vector::keep_reaching_the_area(&super::crs::Placement::current(), site, "EPSG:4326", features)?;
@@ -399,14 +403,14 @@ pub fn fetch(site: &Site, themes: &[&Theme], whole: bool, progress: &dyn Fn(Stri
     Ok(out)
 }
 
-fn fetch_overpass(site: &Site, themes: &[&Theme], progress: &dyn Fn(String)) -> Result<Vec<Vec<Feature>>, String> {
+fn fetch_overpass(site: &Site, themes: &[&Theme], progress: &dyn Fn(String)) -> Result<(Vec<Vec<Feature>>, &'static str), String> {
     let boxes = super::globe::halves(site.bbox_lonlat()?).into_iter().map(|[w, s, e, n]| format!("{s:.7},{w:.7},{n:.7},{e:.7}"));
     let statements: String = boxes.flat_map(|bbox| themes.iter().map(move |t| t.query.replace("{bbox}", &bbox))).collect();
     let query = format!("[out:json][timeout:{QUERY_TIMEOUT_S}];({statements});out geom;");
     let lang = crate::lang::current();
     let start = Instant::now();
     let mut attempts = Attempts::new(SERVERS);
-    let elements = loop {
+    let (elements, server) = loop {
         let Some((i, wait)) = attempts.next(start.elapsed()) else {
             return Err(attempts.report(start.elapsed(), lang));
         };
@@ -430,7 +434,7 @@ fn fetch_overpass(site: &Site, themes: &[&Theme], progress: &dyn Fn(String)) -> 
             continue;
         }
         match judge(http::post_form(SERVERS[i], &[("data", &query)], ATTEMPT_TIMEOUT_S), chrono::Utc::now()) {
-            Ok(elements) => break elements,
+            Ok(elements) => break (elements, h),
             Err(f) => attempts.record(i, f, start.elapsed()),
         }
     };
@@ -449,7 +453,7 @@ fn fetch_overpass(site: &Site, themes: &[&Theme], progress: &dyn Fn(String)) -> 
             }
         }
     }
-    Ok(out)
+    Ok((out, server))
 }
 
 #[cfg(test)]

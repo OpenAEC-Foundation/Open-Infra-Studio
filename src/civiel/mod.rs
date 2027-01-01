@@ -532,6 +532,10 @@ pub fn record(pairs: &[(&str, String)]) -> ExtendedDataRecord {
     bridge::object_data(pairs.iter().map(|(k, v)| (*k, v.clone())))
 }
 
+pub fn whole_record(pairs: &[(&str, String)]) -> Result<ExtendedDataRecord, String> {
+    bridge::whole_object_data(pairs.iter().map(|(k, v)| (*k, v.clone())))
+}
+
 pub fn data_value(e: &EntityType, key: &str) -> Option<String> {
     crate::object_data::value(e, key).map(str::to_owned)
 }
@@ -604,6 +608,7 @@ pub struct Hoogtebron {
     src: Source,
     ground: crate::gis::terrain::Sampler,
     surface: Option<crate::gis::terrain::Sampler>,
+    surface_said: Option<String>,
     to_source: Option<crs::Transformer>,
     site: Site,
     f: f64,
@@ -848,7 +853,7 @@ fn hoogtebron_from(ctx: &Ctx, pick: fn(&Site, Model) -> Result<Source, String>) 
 
 fn hoogtebron_of(ctx: &Ctx, site: Site, src: Source) -> Result<Hoogtebron, String> {
     let ground = src.sampler(1.0)?;
-    Ok(Hoogtebron { to_source: conversion(&site, &src)?, src, ground, surface: None, site, f: ctx.f })
+    Ok(Hoogtebron { to_source: conversion(&site, &src)?, src, ground, surface: None, surface_said: None, site, f: ctx.f })
 }
 
 fn conversion(site: &Site, src: &Source) -> Result<Option<crs::Transformer>, String> {
@@ -860,12 +865,14 @@ impl Hoogtebron {
         let site = height_site(ctx)?;
         let src = Source::of_form(form, layer, &site)?;
         let ground = src.sampler(1.0)?;
-        Ok(Hoogtebron { to_source: conversion(&site, &src)?, src, ground, surface: None, site, f: ctx.f })
+        Ok(Hoogtebron { to_source: conversion(&site, &src)?, src, ground, surface: None, surface_said: None, site, f: ctx.f })
     }
 
     pub(crate) fn with_surface(self) -> Result<Hoogtebron, String> {
-        let surface = Source::surface_for(&self.site, &self.src).map(|s| s.sampler_in(&self.src.crs, 1.0)).transpose()?;
-        Ok(Hoogtebron { surface, ..self })
+        let found = Source::surface_for(&self.site, &self.src);
+        let surface_said = found.said(crate::lang::tr("bruggen liggen op maaiveldhoogte en bouwwerken hebben een aangenomen hoogte (panden 6 m, andere 1 m).", "bridges lie at ground height and structures have an assumed height (buildings 6 m, others 1 m)."));
+        let surface = found.source.map(|s| s.sampler_in(&self.src.crs, 1.0)).transpose()?;
+        Ok(Hoogtebron { surface, surface_said, ..self })
     }
 
     pub fn source(&self) -> &Source {
@@ -1266,9 +1273,10 @@ pub fn info() -> Result<String, String> {
     };
     api::note("leveringen", deliveries);
     api::note("overlappingen", overlaps);
+    let notes = surveys + &as_profiel::unusable_designs(doc.model_space_entities());
     Ok(tr_format!(
-        "{} as(sen), {} lengteprofiel(en), {} ontwerpprofiel(en), {} corridor(s), {} meetpunten; terrein bestaand {}, ontwerp {}.{surveys}",
-        "{} alignment(s), {} long section(s), {} design profile(s), {} corridor(s), {} survey points; existing terrain {}, design {}.{surveys}",
+        "{} as(sen), {} lengteprofiel(en), {} ontwerpprofiel(en), {} corridor(s), {} meetpunten; terrein bestaand {}, ontwerp {}.{notes}",
+        "{} alignment(s), {} long section(s), {} design profile(s), {} corridor(s), {} survey points; existing terrain {}, design {}.{notes}",
         axes.len(),
         frames.len(),
         designs.len(),
