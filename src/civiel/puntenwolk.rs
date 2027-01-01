@@ -737,6 +737,20 @@ impl Samples {
 
     pub fn cell(&self) -> f64 { self.g.cell }
 
+    pub fn why_larger_cells(&self, asked: f64) -> Option<String> {
+        (self.g.cell > asked * 1.001).then(|| {
+            let most = grouped(MAX_CELLS as f64, 0);
+            trf!("{} m geeft meer dan {most} cellen", "{} m gives more than {most} cells", fmt(asked))
+        })
+    }
+
+    pub fn water_off_level(&self) -> Option<String> {
+        self.g.water.off_level.map(|(off, [x, y])| {
+            let place = format!("{x:.1},{y:.1}");
+            trf!("Bij {place} ligt het getekende waterpeil {} m naast de metingen daar.", "Near {place} the drawn water level is {} m off the measurements there.", fmt(off))
+        })
+    }
+
     pub fn gap(&self) -> f64 { self.gap }
 
     pub fn older_edition(&self) -> Option<String> {
@@ -842,9 +856,11 @@ impl Samples {
             let levels = if high - low < 0.001 { fmt(low) } else { format!("{} {} {}", fmt(low), tr("tot", "to"), fmt(high)) };
             cut.push_str(&trf!(" Water per oppervlak getekend, grootste watervlak op {levels} m. Grootste aanpassing aan een waterpunt: {} m.", " Water drawn as separate surfaces, largest at {levels} m. Largest water point adjustment: {} m.", fmt(water.adjustment)));
         }
-        if let Some((off, [x, y])) = water.off_level {
-            let place = format!("{x:.1},{y:.1}");
-            cut.push_str(&trf!(" Bij {place} ligt het getekende waterpeil {} m naast de metingen daar.", " Near {place} the drawn water level is {} m off the measurements there.", fmt(off)));
+        if let Some(said) = self.water_off_level() {
+            cut.push_str(&format!(" {said}"));
+        }
+        if let Some(why) = self.why_larger_cells(v.cel) {
+            cut.push_str(&trf!(" Cellen van {} m gebruikt: {why}.", " Used cells of {} m: {why}.", fmt(g.cell)));
         }
         if matches!(v.invoer, Invoer::Ahn(_)) {
             tin.reference = super::heights::HeightReference::nap();

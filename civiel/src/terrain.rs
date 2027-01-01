@@ -272,6 +272,14 @@ impl Preview<'_> {
         self.send(Values::from([("result".into(), Value::Text(said)), ("remedy".into(), Value::Text(way_on.into()))]));
     }
 
+    fn unread(&self, said: String, source: &Invoer) -> String {
+        self.send(["why", "total"].into_iter().map(|id| (id.into(), Value::Visible(false))).collect());
+        match source {
+            Invoer::Ahn(_) => format!("{}. {}", said.trim_end_matches('.'), tr("Kies Waarden herstellen om het opnieuw te proberen.", "Choose Reset values to try again.")),
+            Invoer::Bestand(_) => said,
+        }
+    }
+
     fn show_classes(&self, read: &ClassCounts, source: &Invoer, classes: &Klassen) {
         let ahn = match source {
             Invoer::Ahn(_) => true,
@@ -304,7 +312,7 @@ impl Preview<'_> {
         options.insert("total".into(), Value::Text(format!("{} {}.", grouped(total as f64, 0), tr("punten in dit gebied", "points in this area"))));
         let mut checks = Values::from([("mode".into(), Value::Enabled(!counts.is_empty())),
             ("slope".into(), Value::Enabled(filter)), ("window".into(), Value::Enabled(filter))]);
-        let mut visibility = Values::from([("mode".into(), Value::Visible(!counts.is_empty()))]);
+        let mut visibility = Values::from([("mode".into(), Value::Visible(!counts.is_empty())), ("why".into(), Value::Visible(true))]);
         let (left, right) = counts.split_at(counts.len().div_ceil(2));
         let mut columns = self.state.columns.lock().unwrap();
         if self.stale() { return; }
@@ -370,7 +378,7 @@ impl Preview<'_> {
             let prefix = tr("Punten per klasse tellen", "Counting points by class");
             let samples = bridge::with_selection_at_the_start(Some(vec![]), || {
                 Samples::read(&opt, v, request.picked, &stale, &counted, &|p| self.message(format!("{prefix} · {p}")))
-            })?;
+            }).map_err(|said| self.unread(said, &v.invoer))?;
             if self.stale() { return Err(String::new()); }
             *cache = Some((request.clone(), samples));
         } else if let Some((last, samples)) = cache.as_mut() {
@@ -381,9 +389,14 @@ impl Preview<'_> {
         if number(text(&form.fields, "gap")).ok() != Some(samples.gap()) {
             self.send(Values::from([("gap".into(), Value::Text(fmt(samples.gap())))]));
         }
+        self.send(Values::from([("total".into(), Value::Visible(!form.advanced()))]));
         self.message(tr("Benodigd aantal driehoeken bepalen…", "Calculating the number of triangles…"));
         let modelled = samples.has_water_surface();
-        let detail = if modelled {
+        let cell = fmt(samples.cell());
+        let larger_cells = samples.why_larger_cells(v.cel);
+        let detail = if let Some(why) = &larger_cells {
+            &format!("{} {cell} m: {why}.", tr("De cellen zijn hier", "Cells here are"))
+        } else if modelled {
             tr("Hoogteverschil na bepaling van het waterpeil, met één punt per cel.", "Height difference after modelling the water surface, with one point per cell.")
         } else {
             tr("Het hoogteverschil geldt voor één meetpunt per cel.", "The height difference applies to one measured point per cell.")
@@ -394,8 +407,13 @@ impl Preview<'_> {
         let (summary, remedy) = if terrain.capped {
             let max = grouped(v.max_driehoeken as f64, 0);
             let limit = format!("{} {max} {}.", tr("Maximum van", "Limit of"), tr("driehoeken bereikt", "triangles reached"));
-            let remedy = tr("Sta meer hoogteverschil toe, kies een kleiner gebied, vergroot de cellen of verhoog het maximum.",
-                "Allow a larger height difference, choose a smaller area, use larger cells or raise the limit.").to_owned();
+            let remedy = if larger_cells.is_some() {
+                format!("{} {cell} m. {}", tr("De cel is al", "The cell is already"), tr("Sta meer hoogteverschil toe, kies een kleiner gebied of verhoog het maximum.",
+                    "Allow a larger height difference, choose a smaller area or raise the limit."))
+            } else {
+                tr("Sta meer hoogteverschil toe, kies een kleiner gebied, vergroot de cellen of verhoog het maximum.",
+                    "Allow a larger height difference, choose a smaller area, use larger cells or raise the limit.").to_owned()
+            };
             self.send(Values::from([("result".into(), Value::Text(limit.clone())), ("remedy".into(), Value::Text(remedy.clone()))]));
             let reason = if let Some((difference, n)) = samples.fitting_tolerance(v, &stale, &|tol| {
                 self.message(format!("{limit} {} {} m…", tr("Hoogteverschil toetsen", "Testing height difference"), fmt(tol)));
@@ -407,7 +425,9 @@ impl Preview<'_> {
             (format!("{limit} {reason}"), remedy)
         } else {
             let tolerance = fmt(v.tol);
-            (format!("{tolerance} m {} {count} {} · {} {} m.", tr("is haalbaar met", "is achievable with"), tr("driehoeken", "triangles"), tr("cel", "cell"), fmt(samples.cell())), samples.older_edition().unwrap_or_else(|| " ".into()))
+            let used = larger_cells.map_or_else(|| format!("{cell} m"), |_| format!("{cell} m {} {} m", tr("in plaats van", "instead of"), fmt(v.cel)));
+            let notes: Vec<String> = samples.water_off_level().into_iter().chain(samples.older_edition()).collect();
+            (format!("{tolerance} m {} {count} {} · {} {used}.", tr("is haalbaar met", "is achievable with"), tr("driehoeken", "triangles"), tr("cel", "cell")), if notes.is_empty() { " ".into() } else { notes.join(" ") })
         };
         if !terrain.capped && !self.stale() { self.state.ready.store(self.generation, Ordering::Release); }
         self.send(Values::from([("result".into(), Value::Text(summary)), ("remedy".into(), Value::Text(remedy)), ("waiting".into(), Value::Visible(terrain.capped)), ("create".into(), Value::Visible(!terrain.capped))]));

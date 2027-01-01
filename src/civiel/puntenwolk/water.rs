@@ -4,7 +4,7 @@ use std::ops::Range;
 use super::{FromEdition, P3, XY};
 use crate::{cores, quick_hash::QuickHash};
 
-const STEP: f64 = 0.25;
+const STEP: f64 = 0.15;
 const USUAL_REACH: f64 = 3.0;
 const LONGEST_REACH: f64 = 100.0;
 const ALONE: usize = 4;
@@ -108,6 +108,21 @@ fn median(values: &mut [f64]) -> f64 {
     if n % 2 == 1 { *middle } else { (left.iter().copied().fold(f64::NEG_INFINITY, f64::max) + *middle) / 2.0 }
 }
 
+fn lower_median(heights: &mut [f64]) -> Option<f64> {
+    let middle = heights.len().checked_sub(1)? / 2;
+    Some(*heights.select_nth_unstable_by(middle, f64::total_cmp).1)
+}
+
+fn level_on_its_own_side(own: f64, mut around: Vec<f64>, step: f64) -> f64 {
+    const LEAST_SHARE: usize = 3;
+    let (mut level, mut alike) = (own, Vec::new());
+    for _ in 0..3 {
+        alike = around.iter().copied().filter(|z| (z - level).abs() <= step).collect();
+        level = lower_median(&mut alike).unwrap_or(level);
+    }
+    if alike.len() * LEAST_SHARE >= around.len() { level } else { lower_median(&mut around).unwrap_or(own) }
+}
+
 impl Water {
     fn level(&mut self, points: &mut [FromEdition], body: &[usize], units: f64) {
         let span = |axis: usize| body.iter().map(|&i| points[i].0[axis]).fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], x| [lo.min(x), hi.max(x)]);
@@ -153,17 +168,17 @@ impl Water {
         let (returns, dry): (Vec<usize>, Vec<usize>) = (0..points.len()).partition(|&i| wet[i]);
         let at = |of: &[usize]| of.iter().map(|&i| points[i].0).collect::<Vec<P3>>();
         let (measured, ground) = (at(&returns), at(&dry));
-        let near = Nearby::in_company(&measured, units);
+        let measured = measured.as_slice();
+        let near = Nearby::in_company(measured, units);
         let beside = Nearby::new(&ground, near.reach);
-        let local = cores::map(measured.len(), |i| {
+        let seen_from = |i: usize| {
             let p = measured[i];
-            let (around, beside) = (near.points_of(p), beside.points_of(p));
+            let (around, beside) = (near.of(p).collect::<Vec<_>>(), beside.points_of(p));
             let every = around.len().div_ceil(ENOUGH_FOR_A_LEVEL);
-            let mut heights: Vec<f64> = around.into_iter().step_by(every).filter(|&q| !has_ground_between(p, q, &beside)).map(|q| q[2]).collect();
-            if heights.is_empty() { return p[2]; }
-            let middle = (heights.len() - 1) / 2;
-            *heights.select_nth_unstable_by(middle, f64::total_cmp).1
-        });
+            around.into_iter().step_by(every).filter(move |&j| !has_ground_between(p, measured[j], &beside))
+        };
+        let step = STEP * units;
+        let local = cores::map(measured.len(), |i| level_on_its_own_side(measured[i][2], seen_from(i).map(|j| measured[j][2]).collect(), step));
         let bank = cell.max(1.0) * units;
         let mut pinned = vec![false; points.len()];
         for (&i, &p) in dry.iter().zip(&ground) {
@@ -173,15 +188,19 @@ impl Water {
             }
         }
         let mut isolated = vec![false; points.len()];
-        let (mut surfaces, loose): (Vec<_>, Vec<_>) = bodies(&measured, &local, &near, &beside, STEP * units).into_iter().partition(|body| body.len() >= 3);
+        let (mut surfaces, loose): (Vec<_>, Vec<_>) = bodies(measured, &local, &near, &beside, step).into_iter().partition(|body| body.len() >= 3);
         let mut surface_of = vec![None; measured.len()];
         for (k, body) in surfaces.iter().enumerate() { for &i in body { surface_of[i] = Some(k); } }
-        for i in loose.into_iter().flatten() {
+        let fitted: Vec<(usize, Option<usize>)> = loose.into_iter().flatten().map(|i| {
             let off = |j: usize| (measured[i][2] - local[j]).abs();
-            let fitting = near.of(measured[i]).filter_map(|j| surface_of[j].map(|k| (off(j), k))).min_by(|a, b| a.0.total_cmp(&b.0));
-            match fitting {
-                Some((off, k)) if off <= STEP * units => surfaces[k].push(i),
-                _ => isolated[returns[i]] = true,
+            let nearest = near.of(measured[i]).filter_map(|j| surface_of[j].map(|k| (off(j), k))).min_by(|a, b| a.0.total_cmp(&b.0));
+            (i, nearest.filter(|(off, _)| *off <= step).map(|(_, k)| k))
+        }).collect();
+        for (i, surface) in fitted {
+            surface_of[i] = surface;
+            match surface {
+                Some(k) => surfaces[k].push(i),
+                None => isolated[returns[i]] = true,
             }
         }
         for body in surfaces {
@@ -189,7 +208,9 @@ impl Water {
             water.level(points, &places, units);
             for (i, place) in body.into_iter().zip(places) {
                 let [x, y, z] = points[place].0;
-                let off = (z - local[i]).abs() / units;
+                if (z - measured[i][2]).abs() <= step { continue; }
+                let mut beside: Vec<f64> = seen_from(i).filter(|&j| surface_of[j] == surface_of[i]).map(|j| measured[j][2]).collect();
+                let off = (z - lower_median(&mut beside).unwrap_or(z)).abs() / units;
                 if off > water.off_level.map_or(STEP, |(most, _)| most) { water.off_level = Some((off, [x, y])); }
             }
         }
