@@ -36,6 +36,7 @@ pub struct LandXml {
 #[derive(Debug, Clone)]
 pub struct XmlAlignment {
     pub name: String,
+    pub id: Option<String>,
     pub start: f64,
     pub segs: Vec<Seg>,
     pub spirals: usize,
@@ -189,34 +190,56 @@ impl LandXml {
     }
 
     fn source_plane(&self, site: &Site) -> files::Statement {
-        let Some(name) = self.stated_systems.first() else { return Ok(None) };
-        let mut planes = self.stated_systems.iter().filter_map(|said| plane_system(said, site));
-        if let Some(first) = planes.next() {
-            if let Some(other) = planes.find(|code| !crs::same_plane(&first, code, self.locations())) {
-                return Err(files::Unresolved::conflicting(&first, &other, self.unit));
-            }
-            return Ok(Some(first));
+        plane_named(&self.stated_systems, self.unit, || self.locations(), site)
+    }
+
+    fn system_as_placed(&self, site: Option<&Site>, given: Option<&str>) -> Option<String> {
+        let converted = given.zip(site).is_some_and(|(given, site)| crs::without_height(given) != crs::without_height(&site.crs));
+        if let Some(local) = self.local_system().filter(|_| !converted) {
+            return Some(local.to_owned());
         }
-        let (names_plane, mut candidates) = match crs::code_for_name(name) {
-            Some(code) if crs::is_geographic(&code) => (false, crs::planes_on(&code)),
-            _ if matches!(crs::file_key(name).as_str(), "RDNAPTRANS2008" | "RDNAPTRANS2018") => (false, vec!["EPSG:28992"]),
-            _ => (true, crs::codes_for_name(name).into_iter().filter(|c| plane_code(c).is_some()).collect()),
-        };
-        candidates.retain(|c| crs::covers_metres(c, self.locations()));
-        let project = crs::without_height(&site.crs);
-        let area = |code: &str| crs::area_at(code, site.lon, site.lat);
-        candidates.sort_by(|a, b| area(a).total_cmp(&area(b)));
-        match candidates.as_slice() {
-            ["EPSG:28991"] if !names_plane && project != "EPSG:28991" => Err(files::Unresolved::local_numbers(name, self.unit)),
-            [one] if (names_plane || crs::same_plane(one, &project, self.locations())) && self.locations().next().is_some() && crs::supported(one) => Ok(Some(one.to_string())),
-            [] => {
-                let mut said = files::named_system(name).err().unwrap_or_else(|| files::Unresolved::named(Some(name.to_owned()), None));
-                said.metres_per_unit.get_or_insert(self.unit);
-                Err(said)
-            }
-            _ => Err(files::Unresolved::ambiguous(name, candidates)),
+        match site {
+            Some(site) => Some(site.crs.clone()),
+            None => self.stated_systems.iter().find_map(|said| plane_code(&files::named_system(said).ok()??)).or_else(|| self.stated_systems.first().cloned()),
         }
     }
+}
+
+fn plane_named<L: Iterator<Item = XY>>(stated: &[String], unit: f64, locations: impl Fn() -> L, site: &Site) -> files::Statement {
+    let Some(name) = stated.first() else { return Ok(None) };
+    let mut planes = stated.iter().filter_map(|said| plane_system(said, site));
+    if let Some(first) = planes.next() {
+        if let Some(other) = planes.find(|code| !crs::same_plane(&first, code, locations())) {
+            return Err(files::Unresolved::conflicting(&first, &other, unit));
+        }
+        return Ok(Some(first));
+    }
+    let (names_plane, mut candidates) = match crs::code_for_name(name) {
+        Some(code) if crs::is_geographic(&code) => (false, crs::planes_on(&code)),
+        _ if matches!(crs::file_key(name).as_str(), "RDNAPTRANS2008" | "RDNAPTRANS2018") => (false, vec!["EPSG:28992"]),
+        _ => (true, crs::codes_for_name(name).into_iter().filter(|c| plane_code(c).is_some()).collect()),
+    };
+    candidates.retain(|c| crs::covers_metres(c, locations()));
+    let project = crs::without_height(&site.crs);
+    let area = |code: &str| crs::area_at(code, site.lon, site.lat);
+    candidates.sort_by(|a, b| area(a).total_cmp(&area(b)));
+    match candidates.as_slice() {
+        ["EPSG:28991"] if !names_plane && project != "EPSG:28991" => Err(files::Unresolved::local_numbers(name, unit)),
+        [one] if (names_plane || crs::same_plane(one, &project, locations())) && locations().next().is_some() && crs::supported(one) => Ok(Some(one.to_string())),
+        [] => {
+            let mut said = files::named_system(name).err().unwrap_or_else(|| files::Unresolved::named(Some(name.to_owned()), None));
+            said.metres_per_unit.get_or_insert(unit);
+            Err(said)
+        }
+        _ => Err(files::Unresolved::ambiguous(name, candidates)),
+    }
+}
+
+pub(super) fn stands_in_the_project_system(part: &super::uitwisseling::Supplied, site: &Site) -> bool {
+    let locations = || part.at.iter().copied();
+    !local_name(&part.system)
+        && plane_named(std::slice::from_ref(&part.system), 1.0, locations, site).ok().flatten()
+            .is_some_and(|plane| crs::same_plane(&plane, &crs::without_height(&site.crs), locations()))
 }
 
 fn carried(seg: &Seg, place: &dyn Fn(XY) -> Result<XY, String>) -> Result<Seg, String> {
@@ -838,7 +861,8 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         if !gaps.is_empty() {
             out.warnings.push(trf!("as {}: de delen sluiten niet aan; een rechte vult het gat: {}", "alignment {}: the parts do not meet; a straight line fills the gap: {}", name, first_few(&gaps, ", ")));
         }
-        out.alignments.push(XmlAlignment { name, start, segs, spirals });
+        let id = al.attribute("oID").map(str::to_owned);
+        out.alignments.push(XmlAlignment { name, id, start, segs, spirals });
         Ok(())
         })();
         if let Err(error) = parsed { out.warnings.push(crate::lang::tr_format!("as {} overgeslagen: {error}", "alignment {} skipped: {error}", al.attribute("name").unwrap_or(crate::lang::tr("zonder naam", "without a name")))); }
@@ -910,6 +934,8 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     }
     let given = ctx.given_system()?;
     let position = ctx.site.as_ref().map(|site| convert_to(site, given, path, opt.typed.as_deref(), &mut x)).transpose()?.unwrap_or_else(|| position_without_a_project(&x));
+    let system = x.system_as_placed(ctx.site.as_ref(), given);
+    let supplied = |at: XY| system.as_deref().map(|system| super::uitwisseling::supplied_in(system, at)).into_iter().flatten();
     let existing_status = ctx.opt.nlcs.status;
     let design_ctx = if existing_status != crate::nlcs::Status::N {
         let mut o = opt.clone();
@@ -954,19 +980,22 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         for p in &mut x.points {
             [p.e, p.n] = ctx.coordinates(Metric::from_metres([p.e, p.n]));
         }
-        n_points = super::landmeten::draw_referenced(&ctx, &x.points, &file, &x.vertical, &mut out)?;
+        let systems: Vec<Vec<(String, String)>> = x.points.iter().map(|p| supplied(ctx.to_drawing([p.e, p.n])).map(|(key, value)| (key.to_owned(), value)).collect()).collect();
+        n_points = super::landmeten::draw_observations(&ctx, x.points.iter().zip(systems.iter().map(Vec::as_slice)), &file, &x.vertical, &mut out)?;
         parts.push(crate::lang::tr_format!("{} punten", "{} points", x.points.len()));
     }
     let mut surfaces: Vec<(String, String)> = Vec::new();
     let mut i = 0;
     for (name, tin, is_design, _) in &surfaces_new {
-        let (c, place) = match (&design_ctx, is_design) {
+        let (c, mut place) = match (&design_ctx, is_design) {
             (Some(n), true) => (n, Vec::new()),
             _ => {
                 i += 1;
                 (&ctx, placement.stamp(i - 1))
             }
         };
+        let [left, bottom, ..] = tin.extent();
+        place.extend(supplied([left, bottom]));
         let (spec, _, id) = super::terrein::draw_referenced(c, tin, name, &file, 0.0, &x.vertical, &place, &mut out)?;
         surfaces.push((spec.name.chars().next().unwrap_or('B').to_string(), id));
         let what = if *is_design && design_ctx.is_some() { trf!("ontwerp", "design") } else { String::new() };
@@ -990,6 +1019,10 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         let (poly, spiral_data) = al.clone().in_the_pieces_of(old.as_ref()).to_polyline_data(JOINED * ctx.f);
         let mut pairs = vec![("as", a.name.clone()), ("beginstation", format!("{:.3}", a.start)), ("lengte_m", format!("{:.3}", al.length() / ctx.f)), ("bron", file.clone())];
         pairs.extend(spiral_data.iter().map(|(k, v)| (k.as_str(), v.clone())));
+        pairs.extend(a.id.clone().map(|id| (super::uitwisseling::SOURCE_ID, id)));
+        for (key, value) in al.segs.first().into_iter().flat_map(|first| supplied(first.at(0.0).0)) {
+            pairs.push((key, value));
+        }
         let d = record(&pairs);
         let mut e = EntityType::LwPolyline(poly);
         let c = e.common_mut();
@@ -1399,7 +1432,8 @@ pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> Result<String, St
     if !m.axes.is_empty() {
         x.push_str("  <Alignments name=\"Assen\">\n");
         for a in &m.axes {
-            x.push_str(&format!("    <Alignment name=\"{}\" length=\"{}\" staStart=\"{}\">\n      <CoordGeom>\n", esc(&a.name), n4(a.length()), n4(a.start)));
+            let id = a.id.as_ref().map(|id| format!(" oID=\"{}\"", esc(id))).unwrap_or_default();
+            x.push_str(&format!("    <Alignment name=\"{}\" length=\"{}\" staStart=\"{}\"{id}>\n      <CoordGeom>\n", esc(&a.name), n4(a.length()), n4(a.start)));
             x.push_str(&coord_geom(a)?);
             x.push_str("      </CoordGeom>\n");
             if a.ground.is_some() || a.design.as_ref().is_some_and(|p| p.len() >= 2) {
@@ -1448,6 +1482,38 @@ pub fn write(m: &super::uitwisseling::Model, stamp: &Stamp) -> Result<String, St
     }
     x.push_str("</LandXML>\n");
     Ok(x)
+}
+
+fn why_no_system(parts: &[super::uitwisseling::Supplied], site: Option<&Site>) -> String {
+    let named = parts.iter().map(|part| format!("{} ({})", part.system, first_few(&part.names(), ", "))).collect::<Vec<_>>().join("; ");
+    match (site.map(|site| &site.crs), parts) {
+        (Some(project), _) => {
+            let (local, mapped): (Vec<_>, Vec<_>) = parts.iter().partition(|part| local_name(&part.system));
+            let again = (!mapped.is_empty()).then(|| if mapped.iter().any(|part| part.stays_when_read_again()) {
+                trf!("Wis deze punten en oppervlakken en lees hun bestanden opnieuw in, nu de projectlocatie is ingesteld", "Erase these points and surfaces and import their files again, now that the project location is set")
+            } else {
+                trf!("Lees hun bestanden opnieuw in, nu de projectlocatie is ingesteld", "Import their files again, now that the project location is set")
+            });
+            let to_move = (!local.is_empty()).then(|| trf!("Verplaats de onderdelen met lokale coördinaten met bekende punten", "Move the parts with local coordinates using known points"));
+            let advice = again.into_iter().chain(to_move).collect::<Vec<_>>().join(". ");
+            trf!(
+                "het coördinatenstelsel staat niet in het bestand, want niet alles staat in {project}. Binnengekomen in een ander stelsel en niet omgerekend: {named}. {advice}. Of selecteer de andere onderdelen en exporteer die",
+                "the file does not state its coordinate system, because not everything is in {project}. Came in from another system and was not converted: {named}. {advice}. Or select the other parts and export those"
+            )
+        }
+        (None, []) => trf!(
+            "het coördinatenstelsel staat niet in het bestand, want de tekening heeft geen projectlocatie; stel die in met het stelsel van deze coördinaten (GIS → Locatie, of GIS_SITE) en exporteer opnieuw",
+            "the file does not state its coordinate system, because the drawing has no project location; set it in the system of these coordinates (GIS → Location, or GIS_SITE) and export again"
+        ),
+        (None, [_]) => trf!(
+            "het coördinatenstelsel staat niet in het bestand, want de tekening heeft geen projectlocatie; stel die in met het stelsel van deze coördinaten (GIS → Locatie, of GIS_SITE) en exporteer opnieuw. Binnengekomen in {named}",
+            "the file does not state its coordinate system, because the drawing has no project location; set it in the system of these coordinates (GIS → Location, or GIS_SITE) and export again. Came in from {named}"
+        ),
+        (None, _) => trf!(
+            "het coördinatenstelsel staat niet in het bestand, want de tekening heeft geen projectlocatie en de coördinaten komen uit verschillende stelsels: {named}. Stel de projectlocatie in (GIS → Locatie, of GIS_SITE) en exporteer opnieuw; het antwoord noemt dan wat je opnieuw moet inlezen",
+            "the file does not state its coordinate system, because the drawing has no project location and its coordinates come from different systems: {named}. Set the project location (GIS → Location, or GIS_SITE) and export again; the answer then names what to import again"
+        ),
+    }
 }
 
 pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>, all: bool, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -1501,10 +1567,8 @@ pub fn export(opt: &super::CivielOptions, path: Option<std::path::PathBuf>, all:
     }
     let mut warnings = Vec::new();
     if m.crs.is_none() {
-        warnings.push(tr(
-            "het coördinatenstelsel staat niet in het bestand, want de tekening heeft geen projectlocatie; stel die in met het stelsel van deze coördinaten (GIS → Locatie, of GIS_SITE) en exporteer opnieuw",
-            "the file does not state its coordinate system, because the drawing has no project location; set it in the system of these coordinates (GIS → Location, or GIS_SITE) and export again",
-        ).into());
+        api("stelsels", m.supplied.iter().map(|part| json!({"stelsel": part.system, "onderdelen": part.names()})).collect::<Vec<_>>());
+        warnings.push(why_no_system(&m.supplied, ctx.site.as_ref()));
     }
     if let Some(warning) = m.ground_warning {
         warnings.push(warning);

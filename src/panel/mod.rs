@@ -1,7 +1,7 @@
 mod chosen;
 mod home;
 mod review;
-mod view;
+pub(crate) mod view;
 mod work;
 
 use std::sync::atomic::{AtomicBool, Ordering};

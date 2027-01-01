@@ -521,7 +521,7 @@ fn ring_area(r: &[XY]) -> f64 {
     }).sum::<f64>() / 2.0
 }
 
-fn point_in_ring(p: XY, r: &[XY]) -> bool {
+pub(crate) fn point_in_ring(p: XY, r: &[XY]) -> bool {
     let mut inside = false;
     let n = r.len();
     let mut j = n.wrapping_sub(1);

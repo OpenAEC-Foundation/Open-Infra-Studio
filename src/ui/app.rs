@@ -27,7 +27,7 @@ use crate::import::{self, VectorStyle, PDOK};
 use crate::nlcs::{self, Element, Status};
 use crate::tekenblad::{self, SheetInfo};
 use crate::gis::terrain::{self, Model};
-use crate::gis::pointcloud::{self, Colouring, Edition};
+use crate::gis::pointcloud::{self, AskedEdition, Colouring};
 use crate::hoogte;
 use crate::hoeveelheden::{self, Quantities};
 use crate::things::views::{fixed, quantity::Rule as Counted};
@@ -603,7 +603,7 @@ fn cloud_popup(q: &CloudQuestion) -> LimitPopup {
     }
 }
 
-type CloudArea = (Site, Edition);
+type CloudArea = (Site, AskedEdition);
 type CloudCount = (CloudArea, Result<pointcloud::AhnIndex, String>);
 
 fn cloud_area(r: &CloudRequest) -> CloudArea {
@@ -718,7 +718,7 @@ mod ahn_parts_tests {
         assert!(!started);
         let e = r.unwrap_err();
         assert!(e.message.contains("25 AHN-tegels") && !e.left_output, "{}", e.message);
-        let read = Ok(pointcloud::AhnIndex { tiles: Vec::new(), missing: 0 });
+        let read = Ok(pointcloud::AhnIndex { tiles: Vec::new(), answers: Default::default() });
         assert_eq!(cloud_part(Some(&read), || Ok("geplaatst".into())).unwrap(), "geplaatst");
     }
 }
@@ -739,7 +739,7 @@ mod cloud_choice_tests {
 
     fn index(tiles: usize) -> pointcloud::AhnIndex {
         let tile = pointcloud::TileLevels { copc_spacing: 8.0, per_level: vec![1_000, 4_000, 16_000, 64_000, 256_000, 1_024_000] };
-        pointcloud::AhnIndex { tiles: vec![tile; tiles], missing: 0 }
+        pointcloud::AhnIndex { tiles: vec![tile; tiles], answers: Default::default() }
     }
 
     fn question(key: &CloudRequest) -> CloudQuestion {
@@ -790,7 +790,7 @@ mod cloud_choice_tests {
         let ribbon = CloudQuestion { from: CloudFrom::Ribbon(key.cloud.clone()), ..question(&key) };
         let others = [
             request(&s, |o| o.spacing = 0.5),
-            request(&s, |o| o.edition = Edition::Ahn4),
+            request(&s, |o| o.edition = AskedEdition::Only(pointcloud::Edition::Ahn4)),
             request(&s, |o| o.classes = Some(vec![2])),
             request(&s, |o| o.include_noise = true),
             request(&Site { width: 640.0, ..s.clone() }, |_| {}),
@@ -815,8 +815,8 @@ mod cloud_choice_tests {
         let s = site();
         let area = cloud_area(&request(&s, |_| {}));
         assert_eq!(cloud_area(&request(&s, |o| o.spacing = 0.5)), area);
-        assert_ne!(cloud_area(&request(&s, |o| o.edition = Edition::Ahn4)), area);
-        let tiles = pointcloud::AhnIndex { tiles: vec![pointcloud::TileLevels { copc_spacing: 8.0, per_level: vec![10] }], missing: 0 };
+        assert_ne!(cloud_area(&request(&s, |o| o.edition = AskedEdition::Only(pointcloud::Edition::Ahn4))), area);
+        let tiles = pointcloud::AhnIndex { tiles: vec![pointcloud::TileLevels { copc_spacing: 8.0, per_level: vec![10] }], answers: Default::default() };
         let cloud = [AhnPart::Cloud];
         assert!(ahn_import_wait(&cloud, cloud_count(None, &area)).is_some());
         let elsewhere = (cloud_area(&request(&Site { width: 640.0, ..s.clone() }, |_| {})), Ok(tiles.clone()));
@@ -3140,7 +3140,7 @@ impl App {
             let (area, _) = self.ahn.index.take().unwrap();
             self.ahn.counted = Some((area, r));
         }
-        page_header(ui, "ahn", tr("AHN-hoogtes, profielen en puntenwolk", "AHN elevations, profiles and point cloud"), tr("Actueel Hoogtebestand Nederland: hoogtepunten, hoogtelijnen en lengteprofielen uit AHN4, de puntenwolk uit AHN5.", "Dutch elevation data: spot heights, contours and longitudinal profiles from AHN4, and point clouds from AHN5."));
+        page_header(ui, "ahn", tr("AHN-hoogtes, profielen en puntenwolk", "AHN elevations, profiles and point cloud"), tr("Actueel Hoogtebestand Nederland: hoogtepunten, hoogtelijnen en lengteprofielen uit AHN4, de puntenwolk uit AHN5 of AHN4.", "Dutch elevation data: spot heights, contours and longitudinal profiles from AHN4, and point clouds from AHN5 or AHN4."));
         let Some(site) = self.saved_site(ui) else { return };
         let lines = self.ahn.preview.as_ref().map(|p| p.0.clone()).unwrap_or_default();
         self.map_section(ui, Some(&site), None, None, &lines);
@@ -3215,7 +3215,13 @@ impl App {
                     ui.label(tr("Stations om de", "Stations every"));
                     ui.add(egui::DragValue::new(&mut o.step).range(0.25..=50.0).speed(0.25).suffix(" m"));
                     ui.label(tr("overhoging", "vertical exaggeration"));
-                    ui.add(egui::DragValue::new(&mut o.exaggeration).range(1.0..=50.0).speed(0.5).suffix("×"));
+                    let mut fits = o.exaggeration.is_none();
+                    if ui.checkbox(&mut fits, tr("vanzelf", "automatic")).changed() {
+                        o.exaggeration = (!fits).then_some(10.0);
+                    }
+                    if let Some(times) = &mut o.exaggeration {
+                        ui.add(egui::DragValue::new(times).range(1.0..=50.0).speed(0.5).suffix("×"));
+                    }
                 });
                 ui.checkbox(&mut o.surface, tr("Ook het oppervlak (DSM: gebouwen, bomen)", "Also include the surface (DSM: buildings, trees)"));
                 ui.label(RichText::new(tr("Kies in Open CAD Studio Profiel in het lint (of GIS_PROFILE): selecteer eerst een polyline of wijs de punten aan, Enter, en wijs dan de linkeronderhoek van het profiel aan.", "Choose Profile on the Open CAD Studio ribbon or run GIS_PROFILE. Select a polyline or pick points, press Enter, then pick the lower-left corner of the profile.")).small().weak());
@@ -3224,7 +3230,7 @@ impl App {
                 ui.checkbox(&mut self.ahn.cloud, tr("AHN-puntenwolk koppelen (.rcs naast de tekening)", "Attach AHN point cloud (.rcs beside the drawing)"));
                 ui.horizontal(|ui| {
                     egui::ComboBox::from_id_salt("ahn_ed").selected_text(o.cloud.edition.label()).show_ui(ui, |ui| {
-                        for e in Edition::ALL {
+                        for e in AskedEdition::ALL {
                             ui.selectable_value(&mut o.cloud.edition, e, e.label());
                         }
                     });
@@ -3294,8 +3300,8 @@ impl App {
                 return;
             }
         };
-        if tiles.missing > 0 {
-            ui.label(RichText::new(tr_format!("{} tegel(s) van dit gebied niet gevonden (zee, buiten AHN, of even niet bereikbaar); die tellen niet mee.", "{} tile(s) of this area not found (sea, outside AHN, or not reachable just now). They are not counted.", tiles.missing)).small().color(WARN));
+        for said in tiles.older_edition().into_iter().chain(tiles.answers.left_empty()) {
+            ui.label(RichText::new(said).small().color(WARN));
         }
         let plan = pointcloud::plan(&tiles.tiles, opt.spacing, pointcloud::POINT_LIMIT, false);
         if plan.requested_points <= pointcloud::POINT_LIMIT {

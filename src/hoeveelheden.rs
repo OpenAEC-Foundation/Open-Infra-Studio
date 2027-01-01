@@ -50,6 +50,10 @@ impl Row {
     pub fn nlcs(&self) -> bool {
         !self.group.is_empty()
     }
+    fn is_the_project_area(&self) -> bool {
+        self.group == "ZZ" && self.object == "GRENS_PROJECT"
+    }
+
     fn has_an_object(&self) -> bool {
         self.nlcs() || self.is_thing()
     }
@@ -60,7 +64,7 @@ impl Row {
         !self.klic_detail && !self.is_thing() && nlcs::is_sheet_layer(&self.layer)
     }
     pub fn is_quantity(&self) -> bool {
-        !self.annotation() && !self.words()
+        !self.annotation() && !self.words() && !self.is_the_project_area()
     }
     pub fn object_label(&self) -> String {
         let object = if !self.product.is_empty() {
@@ -68,7 +72,7 @@ impl Row {
         } else if self.is_thing() {
             self.object.clone()
         } else if self.nlcs() {
-            nlcs::humanize(&self.object)
+            crate::words::plain_name(&self.object)
         } else {
             self.layer.clone()
         };
@@ -80,6 +84,19 @@ impl Row {
     pub fn is_found_by(&self, words: &str) -> bool {
         let words = words.trim().to_lowercase();
         [self.layer.clone(), self.object_label(), self.label_of_its_kind()].iter().any(|told| told.to_lowercase().contains(&words))
+    }
+    fn label_within(&self, most: usize) -> String {
+        let label = self.object_label();
+        if label.chars().count() <= most {
+            return label;
+        }
+        let room = |from: usize| most.saturating_sub(label[from..].chars().count());
+        let first_size = label.find(|letter: char| letter.is_ascii_digit()).and_then(|at| label[..at].rfind(", ").or_else(|| label[..at].rfind(' ')));
+        let mut sizes = first_size.into_iter().chain(label.match_indices(", ").map(|(at, _)| at).filter(|at| Some(*at) > first_size));
+        match first_size.and(sizes.find(|from| room(*from) > SHORTEST_NAME)) {
+            Some(from) => format!("{}…{}", label.chars().take(room(from) - 1).collect::<String>().trim_end(), &label[from..]),
+            None => label.chars().take(most - 1).chain(['…']).collect(),
+        }
     }
     pub fn main(&self) -> (f64, &'static str) {
         match self.quantity_unit.as_str() {
@@ -115,11 +132,11 @@ impl Row {
         if self.is_thing() {
             return self.rules.iter().map(|r| amount(*r)).collect::<Vec<_>>().join(", ");
         }
-        amount(match self.main().1 {
-            "m" => Rule::Length,
-            "m²" => Rule::Area,
-            _ => Rule::Count,
-        })
+        if self.main().1 == "st" {
+            return amount(Rule::Count);
+        }
+        let measured = [(Rule::Length, self.length), (Rule::Area, self.area)].into_iter().filter(|(_, sum)| *sum > 0.0).map(|(rule, _)| amount(rule));
+        std::iter::once(amount(Rule::Count)).chain(measured).collect::<Vec<_>>().join(", ")
     }
 }
 
@@ -927,6 +944,8 @@ struct Things {
     past_edge: usize,
     on_another: usize,
     drawn: HashSet<Handle>,
+    sources: HashSet<String>,
+    buildings: Vec<Outline>,
 }
 
 fn known_record(e: &EntityType, kinds: &Kinds) -> bool {
@@ -937,24 +956,35 @@ fn things(doc: &CadDocument, f: f64, looks: &Looks, selection: Option<&HashSet<H
     let mut drawn: HashSet<Handle> = doc.model_space_entities().filter(|e| identity::view_of(e).is_some()).map(|e| e.common().handle).collect();
     let recorded: Vec<&EntityType> = doc.model_space_entities().filter(|e| !drawn.contains(&e.common().handle) && record::carried_by(e)).collect();
     if recorded.is_empty() {
-        return Things { rows: Vec::new(), past_edge: 0, on_another: 0, drawn };
+        return Things { rows: Vec::new(), past_edge: 0, on_another: 0, drawn, sources: HashSet::new(), buildings: Vec::new() };
     }
     let kinds = crate::things::copies::kinds_or_shipped();
     let ids = identity::Identities::read(doc, Uuid::nil());
     let mut layers: HashMap<Uuid, &str> = HashMap::new();
+    let mut only_words: HashMap<Uuid, bool> = HashMap::new();
     for e in recorded.into_iter().filter(|e| known_record(e, &kinds)) {
         let c = e.common();
         drawn.insert(c.handle);
         if selection.is_none_or(|s| s.contains(&c.handle)) {
-            layers.entry(ids.get(c.handle).object).or_insert(&c.layer);
+            let object = ids.get(c.handle).object;
+            layers.entry(object).or_insert(&c.layer);
+            *only_words.entry(object).or_insert(true) &= matches!(e, EntityType::Text(_) | EntityType::MText(_));
         }
     }
     let mut rows: BTreeMap<(String, String, String), Row> = BTreeMap::new();
     let area = crate::bridge::site().map(|s| s.drawing_rect(f));
     let (mut past_edge, mut on_another) = (0, 0);
     let mut counted = areas::Counted::default();
+    let (mut sources, mut buildings) = (HashSet::new(), Vec::new());
     for s in crate::things::views::things(doc) {
         let (Some(kind), Some(layer)) = (kinds.get(&s.record.kind), layers.get(&s.id)) else { continue };
+        if only_words.get(&s.id).is_some_and(|words| *words) {
+            continue;
+        }
+        sources.extend(s.record.origin.as_ref().and_then(|origin| origin.source.as_deref()).map(|id| id.trim_start_matches(BAG_PREFIX).to_owned()));
+        if let ("building", crate::things::shape::Geometry::Areas(areas)) = (kind.kind.as_str(), &s.geometry) {
+            buildings.extend(Outline::of(areas.iter().flatten().cloned().collect()));
+        }
         let role = nlcs::parse_layer(layer).ok();
         let stated = crate::things::place::status_of(&s.record);
         let status = match &role {
@@ -993,7 +1023,7 @@ fn things(doc: &CadDocument, f: f64, looks: &Looks, selection: Option<&HashSet<H
             }
         }
     }
-    Things { rows: rows.into_values().collect(), past_edge, on_another, drawn }
+    Things { rows: rows.into_values().collect(), past_edge, on_another, drawn, sources, buildings }
 }
 
 type Ring = Vec<([f64; 2], f64)>;
@@ -1417,7 +1447,7 @@ fn is_symbol(e: &EntityType, element: &str, klic_detail: bool, fields: &BTreeMap
 }
 
 fn labels_an_object(e: &EntityType, element: &str) -> bool {
-    matches!(e, EntityType::Text(_) | EntityType::MText(_)) && !matches!(element, "S" | "T" | "M" | "L")
+    matches!(e, EntityType::Text(_) | EntityType::MText(_) | EntityType::Dimension(_) | EntityType::Leader(_) | EntityType::MultiLeader(_) | EntityType::Tolerance(_)) && !matches!(element, "S" | "T" | "M" | "L")
 }
 
 fn sewer_as_ordered(layer: &str, fields: &BTreeMap<String, String>) -> String {
@@ -1443,7 +1473,7 @@ fn sewer_as_ordered(layer: &str, fields: &BTreeMap<String, String>) -> String {
         Some("put") => told("afmeting").filter(|size| size.starts_with(|first: char| first.is_ascii_digit())).map(|size| if size.contains('x') { format!("{} mm", size.replace('x', "×")) } else { format!("Ø{size} mm") }).unwrap_or_default(),
         _ => String::new(),
     };
-    let object = nlcs::parse_layer(layer).map_or_else(|_| layer.to_owned(), |named| nlcs::humanize(&named.object));
+    let object = nlcs::parse_layer(layer).map_or_else(|_| layer.to_owned(), |named| crate::words::plain_name(&named.object));
     if size.is_empty() { size } else { format!("{object} – {size}") }
 }
 
@@ -1475,12 +1505,40 @@ impl Symbols {
     }
 }
 
+const BAG_PREFIX: &str = "NL.IMBAG.Pand.";
+
 fn object_ids(e: &EntityType) -> impl Iterator<Item = &str> {
     ["identificatie", "bag_pnd", "lokaal_id"]
         .into_iter()
         .filter_map(|field| crate::object_data::value(e, field))
-        .map(|id| id.trim_start_matches("NL.IMBAG.Pand."))
+        .map(|id| id.trim_start_matches(BAG_PREFIX))
         .filter(|id| !id.is_empty())
+}
+
+struct Outline {
+    rings: Vec<Vec<[f64; 2]>>,
+    low: [f64; 2],
+    high: [f64; 2],
+}
+
+impl Outline {
+    fn of(rings: Vec<Vec<[f64; 2]>>) -> Option<Self> {
+        let corners = || rings.iter().flatten();
+        corners().next()?;
+        let low = corners().fold([f64::MAX; 2], |low, p| [low[0].min(p[0]), low[1].min(p[1])]);
+        let high = corners().fold([f64::MIN; 2], |high, p| [high[0].max(p[0]), high[1].max(p[1])]);
+        Some(Outline { rings, low, high })
+    }
+
+    fn holds(&self, p: [f64; 2]) -> bool {
+        let near = (0..2).all(|axis| self.low[axis] <= p[axis] && p[axis] <= self.high[axis]);
+        near && self.rings.iter().filter(|ring| crate::bgt_mutatie::point_in_ring(p, ring)).count() % 2 == 1
+    }
+}
+
+fn middles(m: &Mesh) -> Vec<[f64; 2]> {
+    let corners = |face: &[usize]| face.iter().filter_map(|i| m.vertices.get(*i)).map(|v| [v.x, v.y]).collect::<Vec<_>>();
+    m.faces.iter().map(|face| corners(&face.vertices)).filter(|at| !at.is_empty()).map(|at| [0, 1].map(|axis| at.iter().map(|p| p[axis]).sum::<f64>() / at.len() as f64)).collect()
 }
 
 fn is_in_the_bill(e: &EntityType) -> bool {
@@ -1490,13 +1548,15 @@ fn is_in_the_bill(e: &EntityType) -> bool {
 #[derive(Default)]
 struct Bodies<'a> {
     drawn_flat: HashSet<(&'a str, bool)>,
+    buildings: &'a [Outline],
     also_flat: HashSet<&'a str>,
     counts: HashMap<&'a str, (usize, &'a str, Handle)>,
 }
 
 impl<'a> Bodies<'a> {
-    fn of(entities: impl Iterator<Item = &'a EntityType>) -> Self {
-        let mut bodies = Bodies::default();
+    fn of(entities: impl Iterator<Item = &'a EntityType>, things: &'a Things) -> Self {
+        let mut bodies = Bodies { buildings: &things.buildings, ..Default::default() };
+        bodies.drawn_flat.extend(things.sources.iter().map(|source| (source.as_str(), true)));
         for e in entities {
             match e {
                 EntityType::Text(_) | EntityType::MText(_) => {}
@@ -1512,10 +1572,18 @@ impl<'a> Bodies<'a> {
         bodies
     }
 
+    fn stands_on_a_building(&self, m: &Mesh) -> bool {
+        let middles = middles(m);
+        self.buildings.iter().any(|building| 2 * middles.iter().filter(|p| building.holds(**p)).count() > middles.len())
+    }
+
     fn already_counts(&mut self, e: &'a EntityType) -> bool {
-        let EntityType::Mesh(_) = e else { return false };
+        let EntityType::Mesh(m) = e else { return false };
         let Some(id) = object_ids(e).next() else { return false };
-        if self.drawn_flat.contains(&(id, true)) || !is_in_the_bill(e) && self.drawn_flat.contains(&(id, false)) {
+        if self.also_flat.contains(id) {
+            return true;
+        }
+        if self.drawn_flat.contains(&(id, true)) || !is_in_the_bill(e) && self.drawn_flat.contains(&(id, false)) || self.stands_on_a_building(m) {
             self.also_flat.insert(id);
             return true;
         }
@@ -1553,7 +1621,7 @@ pub fn compute(doc: &CadDocument, unit_factor: f64, selection: Option<&HashSet<H
     let mut counted_areas = areas::Counted::default();
     let mut on_another = things.on_another;
     let mut symbols = Symbols::default();
-    let mut bodies = Bodies::of(loose.iter().copied());
+    let mut bodies = Bodies::of(loose.iter().copied(), &things);
     for e in loose.iter().copied() {
         let c = e.common();
         if fills.drawn_twice.contains(&c.handle) {
@@ -1800,11 +1868,6 @@ pub fn csv(q: &Quantities) -> String {
     out
 }
 
-pub(crate) const ROW_MM: f64 = 6.0;
-pub(crate) const WIDTH_OF_A_LETTER: f64 = 0.95;
-const TEXT_MM: f64 = 2.5;
-const BESIDE_THE_TEXT_MM: f64 = 2.0;
-
 pub(crate) struct Column {
     pub(crate) narrowest: f64,
     pub(crate) name: String,
@@ -1816,95 +1879,117 @@ pub(crate) struct Line {
     pub(crate) colour: Option<Color>,
 }
 
-pub(crate) fn column_widths(columns: &[Column], rows: &[Line]) -> Vec<f64> {
+pub(crate) const TABLE_TEXT: f64 = 2.5;
+pub(crate) const SWATCHES: f64 = 4.0;
+const ROW: f64 = 2.6;
+const SHORTEST_NAME: usize = 5;
+pub(crate) const LETTER_WIDTH: f64 = 1.05;
+const LONGEST_NAME: usize = 60;
+
+pub(crate) fn table_size(title: &str, columns: &[Column], rows: &[Line], letter: f64) -> [f64; 2] {
+    let swatches = if rows.iter().any(|row| row.colour.is_some()) { SWATCHES * letter } else { 0.0 };
+    [(column_widths(columns, rows, letter).iter().sum::<f64>() + swatches).max(heading_width(title, larger_text_class(letter), letter)), (rows.len() as f64 + 1.0) * ROW * letter + above(letter)]
+}
+
+pub(crate) fn heading_width(words: &str, letter: f64, margin: f64) -> f64 {
+    words.chars().count() as f64 * LETTER_WIDTH * letter + 2.0 * margin
+}
+
+pub(crate) fn above(letter: f64) -> f64 {
+    2.0 * larger_text_class(letter)
+}
+
+fn column_widths(columns: &[Column], rows: &[Line], letter: f64) -> Vec<f64> {
     columns.iter().enumerate().map(|(at, column)| {
-        let written = rows.iter().filter_map(|row| row.cells.get(at)).chain([&column.name]);
-        let longest = written.map(|text| text.chars().count()).max().unwrap_or(0);
-        column.narrowest.max(longest as f64 * TEXT_MM * WIDTH_OF_A_LETTER + 2.0 * BESIDE_THE_TEXT_MM)
+        let letters = rows.iter().filter_map(|row| row.cells.get(at)).chain([&column.name]).map(|text| text.chars().count()).max().unwrap_or(0);
+        column.narrowest.max((letters as f64 * LETTER_WIDTH + 2.5) * letter)
     }).collect()
 }
 
-pub(crate) fn drawn_table(title: &str, columns: &[Column], rows: &[Line], at: [f64; 2], k: f64, discipline: &str) -> Vec<(nlcs::LayerSpec, Vec<EntityType>)> {
+fn quantities(rows: &[Row], looks: &Looks) -> (Vec<Column>, Vec<Line>) {
+    let none = || "–".to_string();
+    let measured = |rule: Rule, of: fn(&Row) -> f64| -> Vec<String> { rows.iter().map(|row| of(row)).map(|v| if v > 0.0 { fixed(rule.converted(looks, v), 2, looks.language) } else { none() }).collect() };
+    let columns: [(String, bool, Vec<String>); 6] = [
+        (tr("omschrijving", "description").into(), false, rows.iter().map(|row| row.label_within(LONGEST_NAME)).collect()),
+        ("status".into(), false, if rows.iter().all(|row| row.status.is_empty()) { Vec::new() } else { rows.iter().map(|row| stated(&row.status).to_owned()).collect() }),
+        (tr("aantal", "count").into(), true, rows.iter().map(|row| fixed(row.count as f64, 0, looks.language)).collect()),
+        (format!("{} ({})", tr("lengte", "length"), Rule::Length.unit(looks)), true, measured(Rule::Length, |row| row.length)),
+        (format!("{} ({})", tr("omtrek", "perimeter"), Rule::Length.unit(looks)), true, measured(Rule::Length, |row| row.perimeter)),
+        (format!("{} ({})", tr("oppervlakte", "area"), Rule::Area.unit(looks)), true, measured(Rule::Area, |row| row.area)),
+    ];
+    let told: Vec<_> = columns.into_iter().filter(|(.., cells)| cells.iter().any(|cell| !cell.is_empty() && *cell != none())).collect();
+    let lines = (0..rows.len()).map(|at| Line { cells: told.iter().map(|(.., cells)| cells[at].clone()).collect(), colour: None }).collect();
+    (told.into_iter().map(|(name, right, _)| Column { narrowest: 0.0, name, right }).collect(), lines)
+}
+
+pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str) -> Vec<(nlcs::LayerSpec, Vec<EntityType>)> {
+    let (columns, lines) = quantities(rows, looks);
+    drawn_table(tr("HOEVEELHEDENSTAAT", "BILL OF QUANTITIES"), &columns, &lines, at, k, TABLE_TEXT, discipline)
+}
+
+pub(crate) fn drawn_table(title: &str, columns: &[Column], rows: &[Line], at: [f64; 2], k: f64, letter: f64, discipline: &str) -> Vec<(nlcs::LayerSpec, Vec<EntityType>)> {
+    use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
     use ocs_plugin_api::host::codec::{Text, Vector3};
-    const TITLE_MM: f64 = 3.5;
-    const SWATCH_MM: f64 = 4.0;
     let obj = nlcs::object_by_name("AL", "TEKENBLAD_VERKLARING").or_else(|| nlcs::object_by_name("AL", "LEGENDA"));
     let Some(obj) = obj else { return Vec::new() };
     let lines = nlcs::layer(obj, nlcs::Status::B, discipline, nlcs::Element::G);
     let texts = nlcs::layer(obj, nlcs::Status::B, discipline, nlcs::Element::T);
-    let edges: Vec<f64> = std::iter::once(0.0).chain(column_widths(columns, rows).into_iter().scan(0.0, |edge, width| {
-        *edge += width;
-        Some(*edge)
-    })).collect();
-    let width = edges[columns.len()];
-    let mut g = Vec::new();
-    let mut t = Vec::new();
+    let row_h = ROW * letter;
     let p = |x: f64, y: f64| Vector3::new(at[0] + x * k, at[1] - y * k, 0.0);
+    let mut t = Vec::new();
     let mut text = |x: f64, y: f64, s: &str, mm: f64, right: bool| {
         let mut e = EntityType::Text(Text::with_value(s, p(x, y)).with_height(mm * k).into());
         if let EntityType::Text(tx) = &mut e {
-            tx.horizontal_alignment = if right { ocs_plugin_api::host::codec::entities::TextHorizontalAlignment::Right } else { ocs_plugin_api::host::codec::entities::TextHorizontalAlignment::Left };
-            tx.vertical_alignment = ocs_plugin_api::host::codec::entities::TextVerticalAlignment::Middle;
+            tx.horizontal_alignment = if right { TextHorizontalAlignment::Right } else { TextHorizontalAlignment::Left };
+            tx.vertical_alignment = TextVerticalAlignment::Middle;
             tx.alignment_point = Some(p(x, y));
         }
-        if mm < TITLE_MM {
+        if mm <= letter {
             crate::tekenblad::text_pen(&mut e, mm);
         }
         e.common_mut().layer = texts.name.clone();
         t.push(e);
     };
-    let mut line = |x0: f64, y0: f64, x1: f64, y1: f64| {
-        let mut e = EntityType::Line(ocs_plugin_api::host::codec::Line::from_points(p(x0, y0), p(x1, y1)));
-        e.common_mut().layer = lines.name.clone();
-        g.push(e);
-    };
-    text(0.0, -4.0, title, TITLE_MM, false);
-    let mut write = |cells: &[&str], y: f64| {
-        for (at, (cell, column)) in cells.iter().zip(columns).enumerate() {
-            text(if column.right { edges[at + 1] - BESIDE_THE_TEXT_MM } else { edges[at] + BESIDE_THE_TEXT_MM }, y, cell, TEXT_MM, column.right);
+    text(letter, -larger_text_class(letter), title, larger_text_class(letter), false);
+    let headings = columns.iter().map(|column| column.name.as_str()).collect::<Vec<_>>();
+    let written = std::iter::once(headings).chain(rows.iter().map(|row| row.cells.iter().map(String::as_str).collect()));
+    let mut edges = vec![0.0];
+    for width in column_widths(columns, rows, letter) {
+        edges.push(edges[edges.len() - 1] + width);
+    }
+    for (line, cells) in written.enumerate() {
+        for (at, (cell, column)) in cells.into_iter().zip(columns).enumerate() {
+            let x = if column.right { edges[at + 1] - letter } else { edges[at] + letter };
+            text(x, (line as f64 + 0.5) * row_h, cell, letter, column.right);
         }
+    }
+    let (width, bottom) = (edges[edges.len() - 1], (rows.len() as f64 + 1.0) * row_h);
+    let line = |from: Vector3, to: Vector3| {
+        let mut e = ocs_plugin_api::host::codec::Line::from_points(from, to);
+        e.common.layer = lines.name.clone();
+        EntityType::Line(e)
     };
-    write(&columns.iter().map(|column| column.name.as_str()).collect::<Vec<_>>(), ROW_MM / 2.0);
-    for (r, row) in rows.iter().enumerate() {
-        write(&row.cells.iter().map(String::as_str).collect::<Vec<_>>(), (r as f64 + 1.5) * ROW_MM);
-    }
-    let bottom = (rows.len() as f64 + 1.0) * ROW_MM;
-    for y in [0.0, ROW_MM, bottom] {
-        line(0.0, y, width, y);
-    }
-    for x in &edges {
-        line(*x, 0.0, *x, bottom);
-    }
-    for (r, colour) in rows.iter().enumerate().filter_map(|(r, row)| Some((r, row.colour?))) {
-        let y = (r as f64 + 1.5) * ROW_MM;
-        let ends = [width + 2.0, width + 10.0].map(|x| p(x, y)).map(|end| [end.x, end.y]);
+    let across = [0.0, row_h, bottom].map(|y| line(p(0.0, y), p(width, y)));
+    let swatches = rows.iter().enumerate().filter_map(|(at, row)| Some((at, row.colour?))).map(|(at, colour)| {
+        let y = (at as f64 + 1.5) * row_h;
+        let ends = [width + 0.2 * SWATCHES * letter, width + 0.95 * SWATCHES * letter].map(|x| p(x, y)).map(|end| [end.x, end.y]);
         let mut swatch = crate::emit::polyline(&ends, false, false, &lines.name, 1.0, None);
         if let EntityType::LwPolyline(swatch) = &mut swatch {
-            swatch.constant_width = SWATCH_MM * k;
+            swatch.constant_width = 0.6 * row_h * k;
         }
         crate::coloured::make_a_swatch(&mut swatch, colour);
-        g.push(swatch);
-    }
-    vec![(lines, g), (texts, t)]
+        swatch
+    });
+    let g = across.into_iter().chain(edges.iter().map(|x| line(p(*x, 0.0), p(*x, bottom)))).chain(swatches).collect();
+    vec![(lines.clone(), g), (texts, t)]
 }
 
-pub fn table(rows: &[Row], looks: &Looks, at: [f64; 2], k: f64, discipline: &str) -> Vec<(nlcs::LayerSpec, Vec<EntityType>)> {
-    let column = |narrowest: f64, name: String, right: bool| Column { narrowest, name, right };
-    let columns = [
-        column(22.0, "code".into(), false),
-        column(88.0, "object".into(), false),
-        column(32.0, "status".into(), false),
-        column(22.0, tr("aantal", "count").into(), true),
-        column(26.0, format!("{} ({})", tr("lengte", "length"), Rule::Length.unit(looks)), true),
-        column(32.0, format!("{} ({})", tr("omtrek", "perimeter"), Rule::Length.unit(looks)), true),
-        column(24.0, format!("{} ({})", tr("opp.", "area"), Rule::Area.unit(looks)), true),
-    ];
-    let n = |rule: Rule, v: f64| if v > 0.0 { fixed(rule.converted(looks, v), 2, looks.language) } else { "–".into() };
-    let lines: Vec<Line> = rows.iter().map(|row| {
-        let code = if row.status.len() == 1 { format!("{}-{}", row.group, row.status) } else { row.group.clone() };
-        Line { cells: vec![code, row.object_label(), status_label(&row.status).into(), row.count.to_string(), n(Rule::Length, row.length), n(Rule::Length, row.perimeter), n(Rule::Area, row.area)], colour: None }
-    }).collect();
-    drawn_table(tr("HOEVEELHEDENSTAAT", "BILL OF QUANTITIES"), &columns, &lines, at, k, discipline)
+fn larger_text_class(mm: f64) -> f64 {
+    crate::nlcs_check::TEXT_CLASSES.iter().copied().find(|class| *class > mm + 0.5).unwrap_or(mm)
+}
+
+fn stated(status: &str) -> &str {
+    if status.is_empty() { tr("niet vermeld", "not stated") } else { status_label(status) }
 }
 
 pub fn status_label(status: &str) -> &str {
@@ -1971,7 +2056,7 @@ mod tests {
         assert!((asfalt.area - 0.0002).abs() < 1e-9, "{}", asfalt.area);
         assert_eq!(asfalt.main().1, "m²");
         assert!(!q.rows[1].nlcs());
-        assert!(csv(&q).lines().nth(1).unwrap().starts_with(crate::lang::tr("N-WE-VH-GESLOTENVERHARDING_ASFALT-G;N;WE;VH;Geslotenverharding asfalt;G;2;2;", "N-WE-VH-GESLOTENVERHARDING_ASFALT-G,N,WE,VH,Geslotenverharding asfalt,G,2,2,")));
+        assert!(csv(&q).lines().nth(1).unwrap().starts_with(crate::lang::tr("N-WE-VH-GESLOTENVERHARDING_ASFALT-G;N;WE;VH;Gesloten verharding asfalt;G;2;2;", "N-WE-VH-GESLOTENVERHARDING_ASFALT-G,N,WE,VH,\"Sealed paving, asphalt\",G,2,2,")));
         assert_eq!(per_object(&q).len(), 1);
     }
 

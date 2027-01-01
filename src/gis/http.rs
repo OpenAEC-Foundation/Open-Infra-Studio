@@ -970,12 +970,19 @@ impl Caller {
     }
 
     pub fn standing(&self, url: &str) -> Result<Standing, Error> {
-        let about = |response: &Response| Standing { address: self.reached(response), ..Standing::told_by(response) };
         let headers_only = self.call(url, Asking::AboutFile, |up_to, at| default_agent(up_to).head(at).header("Accept-Encoding", "identity"));
-        if let Some(told) = headers_only.ok().map(|response| about(&response)).filter(|told| told.size.is_some_and(|size| size > 0)) {
+        if let Some(told) = headers_only.ok().map(|response| self.told_by(&response)).filter(|told| told.size.is_some_and(|size| size > 0)) {
             return Ok(told);
         }
-        self.call(url, Asking::File, |up_to, at| default_agent(up_to).get(at).header("Range", "bytes=0-0").header("Accept-Encoding", "identity")).map(|response| about(&response))
+        self.standing_by_its_first_byte(url)
+    }
+
+    pub fn standing_by_its_first_byte(&self, url: &str) -> Result<Standing, Error> {
+        self.call(url, Asking::File, |up_to, at| default_agent(up_to).get(at).header("Range", "bytes=0-0").header("Accept-Encoding", "identity")).map(|response| self.told_by(&response))
+    }
+
+    fn told_by(&self, response: &Response) -> Standing {
+        Standing { address: self.reached(response), ..Standing::told_by(response) }
     }
 
     pub fn parts(&self, url: &str, spans: &[std::ops::Range<u64>], of: &Standing, wanted: &dyn Fn() -> bool) -> Result<Ranged, Error> {

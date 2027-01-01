@@ -183,7 +183,7 @@ pub fn create(opt: &CivielOptions, v: &MeshVraag, progress: &dyn Fn(String)) -> 
     let mut stride = 1u64;
     let mut seen = 0u64;
     progress(trf!("{} lezen…", "Reading {}…", bron.label()));
-    let pass = bron.stream(Some(rect), 0.0, 9, progress, &mut |p, c, edition| {
+    let pass = bron.stream(Some(rect), Some(&polygon), 0.0, 9, progress, &mut |p, c, edition| {
         if matches!(c, Some(7) | Some(18)) {
             return true;
         }
@@ -266,7 +266,7 @@ pub fn create(opt: &CivielOptions, v: &MeshVraag, progress: &dyn Fn(String)) -> 
     let mut out = Out::default();
     out.put(&layer, ents);
     progress(tr("Mesh tekenen…", "Drawing the mesh…").into());
-    bron.note_older_edition();
+    bron.note_editions();
     let handles = crate::bridge::credited(&name, bron.attribution(), || out.write_handles(&name))?;
     api::note("mesh", name.clone());
     api::note("laag", layer.name.clone());

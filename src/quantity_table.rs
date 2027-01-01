@@ -3,10 +3,11 @@ use std::collections::HashSet;
 use ocs_plugin_api::host::codec::types::Vector3;
 use ocs_plugin_api::host::codec::{objects::ObjectType, CadDocument, Color, EntityType, Handle};
 
-use crate::beside::{self, Sheet, Shows};
+use crate::beside::{self, Landed, Sheet, Shows};
 use crate::bridge;
 use crate::hoeveelheden;
 use crate::lang::{tr, tr_format};
+use crate::things::views::make_way::{hold_as_a_group, lie_where_it_lay, tie_together};
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Counted {
@@ -15,6 +16,11 @@ pub(crate) struct Counted {
     said_to_lag_behind: bool,
     #[serde(default)]
     left_out: Option<String>,
+}
+
+struct Placed {
+    sheet: Sheet,
+    landed: Landed,
 }
 
 struct Table {
@@ -40,15 +46,21 @@ impl Table {
         self.layers.iter().flat_map(|(_, drawn)| drawn)
     }
 
-    fn place(self, whole_drawing: bool) -> Result<Sheet, String> {
+    fn place(self, whole_drawing: bool, former: &[EntityType], in_model_space: bool) -> Result<Placed, String> {
         let mut entities = Vec::new();
         for (spec, drawn) in self.layers {
             bridge::ensure_nlcs_layer(&spec);
             entities.extend(drawn);
         }
-        let handles = bridge::add_entities_handles(label(), entities)?;
+        tie_together(&mut entities, label());
+        let (by, landed) = if in_model_space { beside::clear_of_the_others(former, &entities)? } else { ([0.0; 2], Landed::WhereAsked) };
+        entities = beside::moved(entities, by);
+        let handles = bridge::add_entities_handles(label(), entities.clone())?;
+        hold_as_a_group(&entities, &handles)?;
         let there: Vec<EntityType> = bridge::entities(&handles)?.into_iter().flatten().collect();
-        Ok(Sheet::new(Shows::Quantities(Counted { whole_drawing, as_drawn: look(&there), said_to_lag_behind: false, left_out: self.left_out }), &handles))
+        lie_where_it_lay(&there, former);
+        let counted = Counted { whole_drawing, as_drawn: look(&there), said_to_lag_behind: false, left_out: self.left_out };
+        Ok(Placed { sheet: Sheet::new(Shows::Quantities(counted), &handles), landed })
     }
 }
 
@@ -61,11 +73,15 @@ pub(crate) fn place(at: [f64; 2]) -> Result<String, String> {
     if rows == 0 {
         return Err(format!("{}.{left_out}", tr("geen objecten of elementen op NLCS-lagen", "no objects and nothing on NLCS layers")).trim_end_matches('.').into());
     }
-    bridge::with_import_undo(label(), || beside::placed(table.place(whole_drawing)?))?;
+    let landed = bridge::with_import_undo(label(), || {
+        let Placed { sheet, landed } = table.place(whole_drawing, &[], true)?;
+        beside::placed(sheet).map(|()| landed)
+    })?;
+    let moved = landed.said();
     Ok(if whole_drawing {
-        tr_format!("Hoeveelhedenstaat: {rows} regels. Na elke import telt hij opnieuw. Heb je zelf iets getekend of gewist, teken de staat dan opnieuw.{left_out}", "Bill of quantities: {rows} rows. It is counted again after every import. After drawing or erasing something yourself, draw the table again.{left_out}")
+        tr_format!("Hoeveelhedenstaat: {rows} regels. Na elke import telt hij opnieuw. Heb je zelf iets getekend of gewist, teken de staat dan opnieuw.{moved}{left_out}", "Bill of quantities: {rows} rows. It is counted again after every import. After drawing or erasing something yourself, draw the table again.{moved}{left_out}")
     } else {
-        tr_format!("Hoeveelhedenstaat: {rows} regels, van de selectie van nu.{left_out}", "Bill of quantities: {rows} rows, of what is selected now.{left_out}")
+        tr_format!("Hoeveelhedenstaat: {rows} regels, van de selectie van nu.{moved}{left_out}", "Bill of quantities: {rows} rows, of what is selected now.{moved}{left_out}")
     })
 }
 
@@ -123,7 +139,7 @@ fn words<'a>(parts: impl IntoIterator<Item = &'a EntityType>) -> Vec<&'a str> {
 
 enum Follows {
     Matches,
-    CountedAgain(Sheet, Option<String>),
+    CountedAgain(Placed, Option<String>),
     LeavesOut(Sheet, Option<String>),
     LagsBehind(Sheet),
 }
@@ -147,12 +163,12 @@ fn follows(sheet: &Sheet, counted: &Counted, there: &[EntityType]) -> Result<Fol
     let space = there[0].common().owner_handle;
     let block = doc.block_records.iter().find(|b| b.handle == space);
     let placed = match block {
-        Some(b) if b.name.eq_ignore_ascii_case("*Model_Space") => now.place(true)?,
+        Some(b) if b.name.eq_ignore_ascii_case("*Model_Space") => now.place(true, there, true)?,
         _ => {
             let Some(ObjectType::Layout(layout)) = block.and_then(|b| doc.objects.get(&b.layout)) else {
                 return Err(tr("de plaats van de staat is onbekend", "could not find the layout of the bill").into());
             };
-            bridge::on_layout(&layout.name, || now.place(true))?
+            bridge::on_layout(&layout.name, || now.place(true, there, false))?
         }
     };
     bridge::remove_drawn(label(), &former)?;
@@ -162,7 +178,7 @@ fn follows(sheet: &Sheet, counted: &Counted, there: &[EntityType]) -> Result<Fol
 pub(crate) fn follow() {
     let mut sheets = beside::sheets();
     let (mut counted_again, mut lags_behind, mut left_out, mut failed) = (false, false, None, None);
-    let mut leaves_out = false;
+    let (mut leaves_out, mut landed) = (false, Landed::WhereAsked);
     for sheet in &mut sheets {
         let Shows::Quantities(counted) = &sheet.shows else { continue };
         let there = match sheet.parts() {
@@ -171,7 +187,10 @@ pub(crate) fn follow() {
         };
         match there.and_then(|there| follows(sheet, counted, &there)) {
             Ok(Follows::Matches) => {}
-            Ok(Follows::CountedAgain(now, not_in_it)) => (*sheet, counted_again, left_out) = (now, true, not_in_it),
+            Ok(Follows::CountedAgain(now, not_in_it)) => {
+                landed = landed.max(now.landed);
+                (*sheet, counted_again, left_out) = (now.sheet, true, not_in_it);
+            }
             Ok(Follows::LeavesOut(said, not_in_it)) => (*sheet, leaves_out, left_out) = (said, true, not_in_it),
             Ok(Follows::LagsBehind(said)) => (*sheet, lags_behind) = (said, true),
             Err(why) => failed = Some(why),
@@ -181,7 +200,10 @@ pub(crate) fn follow() {
         failed = failed.or(beside::remember(&sheets).err());
     }
     if counted_again {
-        let updated = tr("De hoeveelhedenstaat is mee bijgewerkt.", "The bill of quantities was updated along with it.").to_owned();
+        let updated = tr("De hoeveelhedenstaat is mee bijgewerkt.", "The bill of quantities was updated along with it.").to_owned() + match landed {
+            Landed::Aside => tr(" Hij is groter geworden en staat nu op een vrije plek.", " It takes more room now and stands in a free place."),
+            stays => stays.said(),
+        };
         bridge::push_info(&left_out.iter().fold(updated, |said, left_out| format!("{said} {left_out}.")));
     } else if let Some(left_out) = left_out {
         bridge::push_info(&format!("{left_out}."));

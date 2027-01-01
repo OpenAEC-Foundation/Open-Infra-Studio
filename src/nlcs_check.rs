@@ -474,7 +474,8 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
                 weight.push(c.handle);
                 bad = true;
             }
-            if !may_differ && !(c.linetype.is_empty() || c.linetype.eq_ignore_ascii_case("ByLayer")) && !crate::things::marked_disused(e) {
+            let guessed = c.linetype.eq_ignore_ascii_case(crate::things::views::GUESSED);
+            if !may_differ && !guessed && !(c.linetype.is_empty() || c.linetype.eq_ignore_ascii_case("ByLayer")) && !crate::things::marked_disused(e) {
                 ltype.push(c.handle);
                 bad = true;
             }
