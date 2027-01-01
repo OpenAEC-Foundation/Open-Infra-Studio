@@ -7,7 +7,6 @@ use super::{chosen, home, Panel, Part, CLASS, ID};
 use crate::gis::routes;
 use crate::lang::tr;
 use crate::sources::detail::size;
-use crate::sources::draft;
 use crate::sources::form::{Delivery, Subject};
 use crate::sources::{points, store};
 
@@ -71,23 +70,29 @@ pub fn def(panel: &Panel) -> PanelDef {
     finished(out)
 }
 
-const PANEL_CHARACTERS: usize = 50;
-const LEAST: usize = 8;
+fn on_one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
 
-fn fitted(headers: &[&str], rows: &[Vec<String>], first: &[usize]) -> Vec<u16> {
-    let wanted = |c: usize| rows.iter().filter_map(|r| r.get(c)).map(|t| t.chars().count()).chain([headers[c].chars().count()]).max().unwrap_or(0) + 2;
-    let mut widths = vec![LEAST; headers.len()];
-    let mut left = PANEL_CHARACTERS.saturating_sub(LEAST * headers.len());
-    for &c in first {
-        let more = wanted(c).saturating_sub(LEAST).min(left);
-        widths[c] += more;
-        left -= more;
+fn preview(text: &str, room: usize) -> String {
+    let line = on_one_line(text);
+    if line.chars().count() <= room { line } else { format!("{}…", line.chars().take(room - 1).collect::<String>()) }
+}
+
+fn told_apart(name: &str, beside: &[String], room: usize) -> String {
+    let letters: Vec<char> = name.chars().collect();
+    let shared = |other: &String| letters.iter().zip(other.chars()).take_while(|(one, another)| **one == *another).count();
+    let differs_at = beside.iter().filter(|other| *other != name).map(shared).max().unwrap_or(0);
+    if letters.len() <= room || differs_at < room - 1 {
+        return preview(name, room);
     }
-    let rest: Vec<usize> = (0..headers.len()).filter(|c| !first.contains(c)).collect();
-    for &c in &rest {
-        widths[c] += left / rest.len().max(1);
-    }
-    widths.into_iter().map(|w| w as u16).collect()
+    let differs_at = differs_at.min(letters.len() - 1);
+    let most = room - 2;
+    let word = letters[..differs_at].iter().rposition(|letter| !letter.is_alphanumeric()).map_or(0, |gap| gap + 1);
+    let from = if differs_at - word < most - 1 { word } else { differs_at };
+    let end = preview(&letters[from..].iter().collect::<String>(), most);
+    let start: String = letters[..room - 1 - end.chars().count()].iter().collect();
+    format!("{}…{end}", start.trim_end())
 }
 
 fn table(id: &str, headers: Vec<String>, rows: Vec<Vec<String>>, columns: Vec<TableColumnKind>) -> DialogControl {
@@ -137,15 +142,39 @@ fn thing(panel: &Panel, out: &mut Out) {
     if c.asked {
         out.controls.push(said(TextStyle::Warning, tr("Over dit object staat een vraag open; zie boven.", "A question about this object is open; see above.")));
     }
-    let rows: Vec<Vec<String>> = c.rows.iter().map(|r| vec![r.name.clone(), r.value.clone(), r.by.clone()]).collect();
-    let headers = [tr("Eigenschap", "Property"), tr("Waarde", "Value"), tr("Volgens", "Says who")];
-    out.widths.insert("rows".into(), fitted(&headers, &rows, &[0, 2]));
-    out.controls.push(table("rows", headers.map(str::to_string).to_vec(), rows, vec![TableColumnKind::ReadOnly; 3]));
-    match chosen::row(panel) {
-        None => out.controls.push(said(TextStyle::Muted, tr("Kies een regel om de waarde te wijzigen.", "Choose a line to change its value."))),
-        Some(r) => {
-            let shown = if r.detail.is_empty() { format!("{} · {}", r.value, r.why) } else if r.why != r.by { format!("{} · {}", r.detail, r.why) } else { r.detail.clone() };
-            out.controls.push(said(TextStyle::Muted, format!("{}: {shown}", r.name)));
+    for id in ["rows", "rows:source", "rows:unknown"] {
+        let rows: Vec<_> = c.rows.iter().filter(|r| r.table() == id).collect();
+        if rows.is_empty() {
+            continue;
+        }
+        if id == "rows:source" {
+            out.controls.push(said(TextStyle::Strong, tr("Andere gegevens uit de bron", "Other data from the source")));
+        }
+        if id == "rows:unknown" {
+            let arrow = if panel.show_unknown { "▾" } else { "▸" };
+            out.controls.push(button("rows:fold", &format!("{arrow} {} {}", rows.len(), tr("zonder waarde", "without a value")), false));
+            if !panel.show_unknown {
+                continue;
+            }
+        }
+        let selected = chosen::row(panel).filter(|r| r.table() == id);
+        let names: Vec<String> = rows.iter().map(|r| on_one_line(&r.name)).collect();
+        let cells = rows.iter().zip(&names).map(|(r, name)| {
+            let arrow = if selected.is_some_and(|s| s.property == r.property) { "▸ " } else { "" };
+            let mark = if r.own { "* " } else { "" };
+            let before = format!("{arrow}{mark}");
+            let name = told_apart(name, &names, 16 - before.chars().count());
+            vec![format!("{before}{name}"), preview(&r.value, 25)]
+        }).collect();
+        let headers = [tr("Eigenschap", "Property"), tr("Waarde", "Value")];
+        out.widths.insert(id.into(), vec![2, 3]);
+        out.controls.push(table(id, headers.map(str::to_string).to_vec(), cells, vec![TableColumnKind::ReadOnly; 2]));
+        if let Some(r) = selected {
+            let source = r.property.starts_with("source:");
+            let value = if source && !r.detail.is_empty() { &r.detail } else { &r.value };
+            out.controls.push(said(TextStyle::Strong, format!("{}: {value}", r.name)));
+            let by = if source || r.detail.is_empty() { r.why.clone() } else if r.why != r.by { format!("{} · {}", r.detail, r.why) } else { r.detail.clone() };
+            out.controls.push(said(TextStyle::Muted, by));
             if r.editable {
                 if r.terms.is_empty() {
                     out.controls.push(DialogControl::Text { id: "value".into(), label: r.name.clone(), default: panel.typed.clone() });
@@ -163,6 +192,12 @@ fn thing(panel: &Panel, out: &mut Out) {
                 out.controls.push(button("to_source", tr("Terug naar wat de bron zegt", "Back to what the source says"), false));
             }
         }
+    }
+    if c.rows.iter().any(|r| r.own) {
+        out.controls.push(said(TextStyle::Muted, tr("* Gewijzigd in deze tekening", "* Changed in this drawing")));
+    }
+    if chosen::row(panel).is_none() {
+        out.controls.push(said(TextStyle::Muted, tr("Kies een regel voor de hele waarde en de herkomst.", "Choose a row for the full value and its source.")));
     }
     busy(panel, out, Part::Thing);
     if !c.history.is_empty() {
@@ -263,7 +298,7 @@ fn finished(out: Out) -> PanelDef {
 }
 
 fn when(time: &str) -> String {
-    chrono::DateTime::parse_from_rfc3339(time).map(|t| t.with_timezone(&chrono::Local).format(if draft::language() == "nl" { "%d-%m-%Y %H:%M" } else { "%Y-%m-%d %H:%M" }).to_string()).unwrap_or_else(|_| time.to_owned())
+    crate::things::moment::local(time).map_or_else(|| time.to_owned(), |t| chosen::at(t.naive_local()))
 }
 
 fn busy(panel: &Panel, out: &mut Out, part: Part) {
@@ -484,12 +519,16 @@ fn here(panel: &Panel, out: &mut Out) {
     let Some(p) = panel.present_picked.checked_sub(1).and_then(|i| present.get(i)) else { return };
     let placed = p.when.as_deref().map(when).map_or_else(String::new, |w| format!(" · {} {w}", tr("geleverd", "delivered")));
     out.controls.push(said(TextStyle::Normal, format!("{} {}{placed}", p.count, tr("objecten", "objects"))));
+    if !p.added.is_empty() {
+        let updated = if p.updated.is_empty() { String::new() } else { format!(" {} {}.", tr("Bijgewerkt op", "Updated"), chosen::date_text(&p.updated)) };
+        out.controls.push(said(TextStyle::Muted, format!("{}{updated}", p.added)));
+    }
     if !p.attribution.is_empty() {
-        let whose = if p.reads_from.is_empty() { tr("Bron:", "Source:") } else { tr("Het formulier hoort niet bij het programma en noemt als bron:", "The form does not come with the program and names as its source:") };
+        let whose = if p.reads_from.is_empty() { tr("Bron:", "Source:") } else { tr("Volgens het formulier:", "According to the form:") };
         out.controls.push(said(TextStyle::Muted, format!("{whose} {}", p.attribution)));
     }
     if !p.reads_from.is_empty() {
-        out.controls.push(said(TextStyle::Warning, format!("{} {}", tr("Het leest van:", "It reads from:"), p.reads_from.join(", "))));
+        out.controls.push(said(TextStyle::Warning, format!("{} {}", tr("Gegevens komen van:", "Data comes from:"), p.reads_from.join(", "))));
     }
     if p.incomplete > 0 {
         out.controls.push(said(TextStyle::Warning, format!("{} ({} {} {})", tr("Onvolledig geleverd", "Delivered incomplete"), p.incomplete, tr("van", "of"), p.deliveries.len())));

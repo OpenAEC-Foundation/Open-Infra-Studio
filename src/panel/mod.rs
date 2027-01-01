@@ -40,6 +40,7 @@ pub struct Panel {
     typed: String,
     term: usize,
     whole_history: bool,
+    show_unknown: bool,
     review: Option<review::Review>,
     busy: Option<String>,
     cancel: Arc<AtomicBool>,
@@ -548,8 +549,15 @@ fn decide(panel: &mut Panel, control: &str, action: &str, value: &Option<DialogV
             Next::Redraw
         }
         ("review_take", "click") if !busy && panel.review.as_ref().is_some_and(review::Review::takes_any) => Next::Take,
-        ("rows", "select" | "activate") => {
-            panel.row = index.map_or(0, |i| i + 1);
+        ("rows:fold", "click") => {
+            panel.show_unknown = !panel.show_unknown;
+            if !panel.show_unknown && chosen::row(panel).is_some_and(|r| r.unknown) {
+                panel.row = 0;
+            }
+            Next::Redraw
+        }
+        ("rows" | "rows:source" | "rows:unknown", "select" | "activate") => {
+            panel.row = index.and_then(|i| panel.chosen.as_ref()?.rows.iter().enumerate().filter(|(_, r)| r.table() == control).nth(i)).map_or(0, |(i, _)| i + 1);
             if let Some(row) = chosen::row(panel).cloned() {
                 panel.typed = if row.raw.is_empty() { String::new() } else { with_unit(&row.raw, &row.unit) };
                 panel.term = row.terms.iter().position(|(code, _)| *code == row.raw).unwrap_or(0);

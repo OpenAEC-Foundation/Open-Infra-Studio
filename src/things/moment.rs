@@ -117,6 +117,11 @@ fn written(moment: Moment) -> String {
     }
 }
 
+pub(crate) fn local(text: &str) -> Option<DateTime<chrono::Local>> {
+    let Moment::Placed(at) = moment(text)? else { return None };
+    Some(at.with_timezone(&chrono::Local))
+}
+
 pub fn iso(text: &str) -> Option<String> {
     moment(text).map(written)
 }
