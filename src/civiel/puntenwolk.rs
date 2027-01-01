@@ -55,7 +55,12 @@ impl Invoer {
                     "EDITIE chooses an AHN point cloud, and this command reads the points from a file of your own. Nothing was drawn. Enter: {works}"
                 ));
             }
-            None => args.line_with(command, &[("BRON", "PUNTENWOLK")], &["LAAG", "ROLLEN", "CODETABEL"]),
+            None => {
+                let mut cloud = args.clone();
+                cloud.words.clear();
+                let unknown = AskedEdition::named(args.str("EDITIE")).is_err().then_some("EDITIE");
+                cloud.line_with(command, &[("BRON", "PUNTENWOLK")], &["BESTAND", "LAAG", "ROLLEN", "CODETABEL"].into_iter().chain(unknown).collect::<Vec<_>>())
+            }
         };
         Err(trf!(
             "EDITIE kiest een AHN-puntenwolk, en deze opdracht gebruikt die niet. Er is niets getekend. Geef: {works}",

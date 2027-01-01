@@ -2,6 +2,7 @@ use serde_json::{json, Value};
 
 use super::{check_text, number, Mode, Text};
 use crate::civiel::api::Args;
+use crate::gis::pointcloud::AskedEdition;
 use crate::lang::{tr, tr_format};
 
 #[derive(Clone, Copy)]
@@ -304,7 +305,10 @@ pub fn refuse_an_unlisted_option(verb: &str, line: &str) -> Result<(), String> {
     }
     unlisted.sort_unstable();
     let works = match (cmd.name, args.str("EDITIE")) {
-        ("GIS_CONTOURS", Some(edition)) => tr_format!("CIV_TIN BRON=PUNTENWOLK EDITIE={edition}, en daarna CIV_CONTOURS", "CIV_TIN BRON=PUNTENWOLK EDITIE={edition}, and then CIV_CONTOURS"),
+        ("GIS_CONTOURS", Some(edition)) => {
+            let edition = AskedEdition::named(Some(edition)).map_or_else(|_| String::new(), |_| format!(" EDITIE={edition}"));
+            tr_format!("CIV_TIN BRON=PUNTENWOLK{edition}, en daarna CIV_CONTOURS", "CIV_TIN BRON=PUNTENWOLK{edition}, and then CIV_CONTOURS")
+        }
         _ => args.line_with(cmd.name, &[], &unlisted),
     };
     let page = if matches!(cmd.name, "GIS_CONTOURS" | "GIS_SPOT_HEIGHTS") { tr(" De instellingen staan op de AHN-pagina (GIS_AHN).", " Its settings are on the AHN page (GIS_AHN).") } else { "" };

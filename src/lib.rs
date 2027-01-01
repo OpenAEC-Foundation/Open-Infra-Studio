@@ -399,9 +399,15 @@ impl InteractiveCommand for PointCmd {
                 }
             }
             let _ = unit;
-            if let Some(spot) = gis::crs::transform(&site, "EPSG:4326", p).ok().and_then(|ll| gis::terrain::heights_at(ll[0], ll[1])) {
-                let show = |z: Option<f64>| z.map(|z| format!("{} m {}", if spot.nap { hoogte::nap(z, 2) } else { format!("{z:+.2}") }, spot.datum)).unwrap_or_else(|| "—".into());
-                lines.push(format!("{} {} {} · {} {}", spot.source, lang::tr("maaiveld", "ground"), show(spot.ground), spot.surface_said, show(spot.surface)));
+            if let Ok(ll) = gis::crs::transform(&site, "EPSG:4326", p) {
+                let spot = gis::terrain::heights_at(ll[0], ll[1]);
+                let show = |h: &gis::terrain::SpotHeight| h.height.map(|z| format!("{} m {}", if h.nap { hoogte::nap(z, 2) } else { format!("{z:+.2}") }, h.datum)).unwrap_or_else(|| "—".into());
+                let ground = spot.ground.as_ref().map(|h| format!("{} {} {}", h.source, lang::tr("maaiveld", "ground"), show(h)));
+                let surface = spot.surface.as_ref().map(|h| {
+                    let same = spot.ground.as_ref().is_some_and(|ground| ground.source == h.source);
+                    format!("{}{} {}", if same { String::new() } else { format!("{} ", h.source) }, lang::tr("oppervlak", "surface"), show(h))
+                });
+                lines.extend(Some(ground.into_iter().chain(surface).collect::<Vec<_>>().join(" · ")).filter(|heights| !heights.is_empty()));
                 lines.extend(spot.no_answer);
             }
             bridge::info(&lines.join("  |  "));

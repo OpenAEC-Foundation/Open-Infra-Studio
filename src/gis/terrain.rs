@@ -485,44 +485,43 @@ impl Source {
 
 pub type Sampler = heights::Sampler;
 
-pub struct Spot {
+pub struct SpotHeight {
     pub source: String,
     pub datum: String,
     pub nap: bool,
-    pub ground: Option<f64>,
-    pub surface: Option<f64>,
-    pub surface_said: String,
+    pub height: Option<f64>,
+}
+
+pub struct Spot {
+    pub ground: Option<SpotHeight>,
+    pub surface: Option<SpotHeight>,
     pub no_answer: Option<String>,
 }
 
-pub fn heights_at(lon: f64, lat: f64) -> Option<Spot> {
-    let lonlat = [lon, lat, lon, lat];
-    let covering = |model: Model| heights::covering(lonlat, Some(model)).into_iter().filter(|(f, o)| o.covers && o.model == Some(model) && (heights::any_form() || f.id == "ahn4")).collect::<Vec<_>>();
-    let no_answer = std::cell::RefCell::new(Vec::new());
-    let read = |form: &crate::sources::form::Form, layer: &str| -> Option<(Source, Option<f64>)> {
-        let mut site = Site::default();
-        (site.lon, site.lat) = (lon, lat);
-        site.crs = "EPSG:4326".into();
-        let src = Source::open(form, layer, &site, Model::Ground).map_err(|_| no_answer.borrow_mut().push(credited(form).unwrap_or_else(|| heights::form_name(form)))).ok()?;
-        let p = crs::transform("EPSG:4326", &src.crs, [lon, lat]).ok()?;
-        let mut sampler = src.sampler(src.native).ok()?;
-        let h = sampler.height(p[0], p[1]);
-        if h.is_none() && sampler.could_not_read(p[0], p[1]) {
-            no_answer.borrow_mut().push(credited(form).unwrap_or_else(|| heights::form_name(form)));
-            return None;
-        }
-        Some((src, h))
+pub fn heights_at(lon: f64, lat: f64) -> Spot {
+    let covering = |model: Model| heights::covering([lon, lat, lon, lat], Some(model)).into_iter().filter(|(f, o)| o.covers && o.model == Some(model) && (heights::any_form() || f.id == "ahn4")).collect::<Vec<_>>();
+    let mut no_answer = Vec::new();
+    let mut read = |form: &crate::sources::form::Form, layer: &str, what: &str| -> Option<(Source, Option<f64>)> {
+        let site = Site { lon, lat, crs: "EPSG:4326".into(), ..Site::default() };
+        let height = || -> Result<(Source, Option<f64>), String> {
+            let src = Source::open(form, layer, &site, Model::Ground)?;
+            let p = crs::transform("EPSG:4326", &src.crs, [lon, lat])?;
+            let mut sampler = src.sampler(src.native)?;
+            let height = sampler.height(p[0], p[1]);
+            if height.is_none() && sampler.could_not_read(p[0], p[1]) {
+                return Err(sampler.error().unwrap_or_default());
+            }
+            Ok((src, height))
+        };
+        height().map_err(|_| {
+            let source = credited(form).unwrap_or_else(|| heights::form_name(form));
+            no_answer.push(tr_format!("{source} gaf geen antwoord voor {what}", "{source} gave no answer for {what}"));
+        }).ok()
     };
-    let (src, ground) = covering(Model::Ground).iter().find_map(|(f, o)| read(f, &o.layer))?;
-    let surface = covering(Model::Surface).iter().find_map(|(f, o)| read(f, &o.layer).filter(|(s, _)| s.datum == src.datum));
-    let other = surface.as_ref().map(|(s, _)| s.short.as_str()).filter(|short| *short != src.short).map(|short| format!(" {short}")).unwrap_or_default();
-    let silent = no_answer.borrow().join(", ");
-    Some(Spot {
-        source: src.short.clone(), datum: src.datum(), nap: src.in_nap(), ground,
-        surface: surface.and_then(|(_, h)| h),
-        surface_said: format!("{}{other}", tr("oppervlak", "surface")),
-        no_answer: (!silent.is_empty()).then(|| tr_format!("{silent} gaf geen antwoord", "{silent} gave no answer")),
-    })
+    let ground = covering(Model::Ground).iter().find_map(|(f, o)| read(f, &o.layer, tr("de maaiveldhoogte", "the ground height")));
+    let surface = covering(Model::Surface).iter().find_map(|(f, o)| read(f, &o.layer, tr("de oppervlakhoogte", "the surface height")).filter(|(s, _)| ground.as_ref().is_none_or(|(g, _)| s.datum == g.datum)));
+    let of = |(source, height): (Source, Option<f64>)| SpotHeight { datum: source.datum(), nap: source.in_nap(), source: source.short, height };
+    Spot { ground: ground.map(of), surface: surface.map(of), no_answer: Some(no_answer.join("; ")).filter(|said| !said.is_empty()) }
 }
 
 pub(crate) fn likely_empty(z: &[f32]) -> Vec<(f32, usize)> {
