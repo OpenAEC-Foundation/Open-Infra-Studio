@@ -3082,7 +3082,7 @@ impl App {
                             (b, c)
                         }
                     };
-                    let source = if sheet { tekenblad::legend_source() } else { None };
+                    let source = if sheet { tekenblad::source_of_a_small_drawing() } else { None };
                     let done = bridge::with_import_undo(tr("Basisdata importeren", "Import reference data"), || {
                         let mut done = Vec::new();
                         if !bgt_data.is_empty() {

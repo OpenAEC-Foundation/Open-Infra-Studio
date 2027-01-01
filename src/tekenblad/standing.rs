@@ -197,7 +197,7 @@ impl Standing {
         if parts.iter().any(|e| crate::object_data::value(e, "bladen").is_some()) {
             return None;
         }
-        let copied = marks::taken_from_copies(&mut parts);
+        let copied = marks::taken_by_the_user(&mut parts);
         let windows: Vec<Viewport> = parts.iter().filter(|e| marks::is_ours(e) && on(e, WINDOW) || shows_the_sheet_in_the_model(e)).filter_map(|e| if let EntityType::Viewport(window) = e { Some((**window).clone()) } else { None }).filter(|window| window.height > 0.0 && window.view_height > 0.0).collect();
         let window = windows.iter().max_by(|a, b| (a.width * a.height).total_cmp(&(b.width * b.height)))?.clone();
         let scale = scale_through(&window)?;

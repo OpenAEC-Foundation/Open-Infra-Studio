@@ -528,7 +528,7 @@ fn in_legend(name: &str) -> bool {
 
 pub struct LegendSource {
     pub layers: Table<Layer>,
-    blocks: Blocks,
+    blocks: Option<Blocks>,
 }
 
 #[derive(Default)]
@@ -567,12 +567,16 @@ impl LegendSource {
                 .collect();
             blocks.defs.insert(record.name.to_uppercase(), parts);
         }
-        LegendSource { layers: doc.layers, blocks }
+        LegendSource { layers: doc.layers, blocks: Some(blocks) }
     }
 }
 
+pub fn source_of_a_small_drawing() -> Option<LegendSource> {
+    bridge::small_drawing().map(LegendSource::of)
+}
+
 pub fn legend_source() -> Option<LegendSource> {
-    let source = bridge::small_drawing().map(LegendSource::of);
+    let source = source_of_a_small_drawing();
     if source.is_none() {
         bridge::push_info(crate::lang::tr(
             "De legenda toont de NLCS-pennen: de pennen van de lagen in deze tekening zijn niet te lezen.",
@@ -641,7 +645,7 @@ fn without_a_layer_of_nlcs(windows: &[Window], source: Option<&LegendSource>) ->
     let explained = |layer: &String| own_layer_name(layer).is_some();
     let shown = |e: &EntityType| match e {
         EntityType::RasterImage(_) | EntityType::Text(_) | EntityType::MText(_) | EntityType::Dimension(_) | EntityType::Leader(_) | EntityType::MultiLeader(_) => Vec::new(),
-        _ => legend_layers_of(e, windows, source.map(|s| &s.blocks)).into_iter().map(|name| drawn_on(&name).to_owned()).filter(explained).collect(),
+        _ => legend_layers_of(e, windows, source.and_then(|s| s.blocks.as_ref())).into_iter().map(|name| drawn_on(&name).to_owned()).filter(explained).collect(),
     };
     let found = bridge::layers_touching(area_of(windows), &shown).unwrap_or_default();
     found.into_iter().map(|name| source.and_then(|source| source.layers.get(&name)).map_or_else(|| Layer::new(&name), |layer| Layer { name: name.clone(), ..layer.clone() })).collect()
@@ -670,7 +674,7 @@ pub fn legend_layers(windows: &[Window], source: Option<&LegendSource>) -> Legen
     let session = bridge::nlcs_layers();
     let table = source.map(|s| &s.layers);
     let area = area_of(windows);
-    let shown = |e: &EntityType| legend_layers_of(e, windows, source.map(|s| &s.blocks));
+    let shown = |e: &EntityType| legend_layers_of(e, windows, source.and_then(|s| s.blocks.as_ref()));
     let read = if windows.is_empty() { Ok(Vec::new()) } else { bridge::layers_touching(area, &shown) };
     match read {
         Ok(found) => {
@@ -1029,7 +1033,7 @@ struct Asked<'a> {
     pub site: &'a Site,
     pub opt: &'a NlcsOptions,
     pub info: &'a SheetInfo,
-    pub source: Option<&'a LegendSource>,
+    pub source: &'a LegendSource,
     pub onto: Option<&'a Standing>,
     pub beside: &'a [Beside],
     pub gives_way: &'a GivesWay,
@@ -1041,9 +1045,17 @@ pub fn draw(site: &Site, opt: &NlcsOptions, info: SheetInfo, source: Option<&Leg
     let in_the_model = bridge::sheet_around(site.drawing_rect(unit));
     let old_cells = cells_of_the_old_sheet(&in_the_model, &site.label);
     let before = onto.as_ref().and_then(Standing::info).unwrap_or_else(|| SheetInfo::on_the_sheet(&old_cells));
-    let gives_way = GivesWay { taken_over: before.taken_over_from(&old_cells), stands: !in_the_model.is_empty() };
     let info = info.or(SheetInfo { project: if before.project == site.label { String::new() } else { before.project.clone() }, ..before });
+    let gives_way = GivesWay { taken_over: info.taken_over_from(&old_cells), stands: !in_the_model.is_empty() };
     let beside = crate::beside::the_map();
+    let only_layers;
+    let source = match source {
+        Some(source) => source,
+        None => {
+            only_layers = LegendSource { layers: bridge::snapshot()?.layers, blocks: None };
+            &only_layers
+        }
+    };
     let page = match (scale, &onto) {
         (Some(scale), _) => Page::at_scale(site, scale),
         (None, Some(sheet)) => sheet.page_for(site).holding_all(site, &beside),
@@ -1102,7 +1114,7 @@ fn composed(asked: Asked, page: Page) -> Result<OnPaper, String> {
     let f = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.unit_factor;
     let opt = NlcsOptions { scale: page.scale(), ..opt.clone() };
     let project = site.drawing_rect(f);
-    let layers = Layers::read(source)?;
+    let layers = Layers::of(&source.layers);
     let turned_off = onto.map(|sheet| sheet.unseen_layers(&layers)).unwrap_or_default();
     let sheets_beside = bridge::layers_of_the_sheets_beside(project)?;
     let on_paper = |page: Page| -> Result<OnPaper, String> {
@@ -1117,11 +1129,11 @@ fn composed(asked: Asked, page: Page) -> Result<OnPaper, String> {
         let is_beside = |layer: &str| sheets_beside.contains(&layer.to_uppercase());
         let left_out = |layer: &str| is_off(layer) || is_beside(layer);
         let windows: Vec<Window> = map.beside(&over_the_map).map(|area| ground.window(&area)).collect();
-        let mut drawn = legend_as_drawn(&windows, source, ground.k);
+        let mut drawn = legend_as_drawn(&windows, Some(source), ground.k);
         drawn.layers.retain(|layer| !left_out(drawn_on(&layer.name)));
         drawn.pictures.heights_only_of(|layer| !left_out(layer));
         drawn.pictures.typed = onto.map(Standing::typed_names).unwrap_or_default();
-        let sources = if info.sources.is_empty() { bridge::sources_in_sight(&|layer| left_out(layer) || unseen(source).contains(&layer.to_uppercase())).join(" · ") } else { info.sources.clone() };
+        let sources = if info.sources.is_empty() { bridge::sources_in_sight(&|layer| left_out(layer) || unseen(Some(source)).contains(&layer.to_uppercase())).join(" · ") } else { info.sources.clone() };
         let seen = SheetInfo { sources: if sources.is_empty() { "—".into() } else { sources }, ..info.clone() };
         let mut sheet = Sheet { origin: [0.0, 0.0], k: 1.0, out: Vec::new(), status: nlcs::Status::B, discipline: opt.discipline.clone() };
         let listed = furnish(&mut sheet, &ground, site, &opt, &seen, page, f, map, &drawn, beside);
@@ -1730,6 +1742,7 @@ const LEGEND_ROWS: [f64; 4] = [5.0, 4.5, 4.0, 3.5];
 
 const LEGEND_LINE: f64 = 2.6;
 const HEADING: &str = "*";
+const THE_LEGEND_ITSELF: &str = "";
 
 enum Slot {
     Heading(f64, f64, String),
@@ -1958,7 +1971,7 @@ fn says_what_looks_alike<'a>(rows: Vec<Row<'a>>, names: Vec<String>, pictures: &
     let elsewhere: Vec<Vec<String>> = told
         .iter()
         .map(|(row, _)| {
-            let groups: BTreeSet<String> = told.iter().filter(|(other, _)| other.key.0 != row.key.0 && !is_typed(row) && are_alike(other, row, pictures)).map(|(other, _)| crate::words::group_in_words(&other.key.0)).collect();
+            let groups: BTreeSet<String> = told.iter().filter(|(other, _)| other.key.0 != row.key.0 && !is_typed(row) && are_alike(other, row, pictures)).map(|(other, _)| pictures.heading(&other.key.0)).collect();
             groups.into_iter().collect()
         })
         .collect();
@@ -2006,15 +2019,14 @@ fn legend(s: &mut Sheet, drawn: &[Layer], pictures: &Pictures, x0: f64, x1: f64,
         }
         marks::add(text, marked);
     };
-    let heading = |x: f64, y: f64, of: &str, ours: &str, mm: f64, s: &mut Sheet| {
-        let key = format!("{HEADING}{of}");
-        let typed = pictures.typed.get(&key);
-        put(x, y, typed.map_or(ours, String::as_str), mm, [(marks::ROW, key.clone())].into_iter().chain(typed.map(|_| (marks::TYPED, "1".to_owned()))).collect(), s);
+    let heading = |x: f64, y: f64, of: &str, mm: f64, s: &mut Sheet| {
+        let typed = pictures.typed_heading(of).map(|_| (marks::TYPED, "1".to_owned()));
+        put(x, y, &pictures.heading(of), mm, [(marks::ROW, format!("{HEADING}{of}"))].into_iter().chain(typed).collect(), s);
     };
-    heading(x0, y1 - 3.0, "", crate::lang::tr("LEGENDA", "LEGEND"), 3.5, s);
+    heading(x0, y1 - 3.0, THE_LEGEND_ITSELF, 3.5, s);
     for slot in &slots {
         match slot {
-            Slot::Heading(x, y, g) => heading(*x, *y, g, &crate::words::group_in_words(g), 2.5, s),
+            Slot::Heading(x, y, g) => heading(*x, *y, g, 2.5, s),
             Slot::Layer(x, y, i) => {
                 s.sample(&rows[*i].layers, rows[*i].as_bodies, pictures, *x, *y, row);
                 for (at, line) in names[*i].iter().enumerate() {
@@ -2100,7 +2112,7 @@ pub(crate) mod test_drawing {
 
     impl Drawing {
         pub(crate) fn with_blocks(self, doc: &CadDocument) -> Drawing {
-            Drawing { blocks: LegendSource::of(doc.clone()).blocks.defs, ..self }
+            Drawing { blocks: LegendSource::of(doc.clone()).blocks.expect("a drawing of its own has its blocks").defs, ..self }
         }
 
         fn extents(&self, e: &EntityType) -> [f64; 4] {

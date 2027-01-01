@@ -4,8 +4,10 @@ use ocs_plugin_api::host::codec::entities::EntityCommon;
 use ocs_plugin_api::host::codec::{EntityType, Handle, Vector3};
 use ocs_plugin_api::host::{ExtendedDataRecord, XDataValue};
 
+use super::beside::{around, overlap};
 use super::picture::extent;
 use crate::bridge;
+use crate::gis::crs::XY;
 use crate::object_data::value;
 use crate::pen::{self, Written};
 
@@ -235,7 +237,7 @@ pub(super) fn has_a_cell_we_fill_in(e: &EntityType) -> bool {
     value(e, CELL).is_some_and(|cell| cell != DATE)
 }
 
-pub(super) fn taken_from_copies(parts: &mut [EntityType]) -> Vec<EntityType> {
+pub(super) fn taken_by_the_user(parts: &mut [EntityType]) -> Vec<EntityType> {
     let mut placed_at: HashMap<(&'static str, String), Vec<&EntityType>> = HashMap::new();
     for e in parts.iter() {
         if let Some(at) = value(e, PLACE) {
@@ -247,17 +249,36 @@ pub(super) fn taken_from_copies(parts: &mut [EntityType]) -> Vec<EntityType> {
         let is_elsewhere = |e: &&EntityType| original.zip(place(e)).is_some_and(|(original, at)| !near(original, at));
         alike.into_iter().filter(is_elsewhere).map(|e| e.common().handle).collect()
     };
-    let copies: HashSet<Handle> = placed_at.into_values().filter(|alike| alike.len() > 1).flat_map(copies_of).collect();
+    let mut theirs: HashSet<Handle> = placed_at.into_values().filter(|alike| alike.len() > 1).flat_map(copies_of).collect();
+    theirs.extend(notes_made_of_the_legend(parts));
     let mut taken = Vec::new();
-    for copy in parts.iter_mut().filter(|e| copies.contains(&e.common().handle)) {
-        let data = &mut copy.common_mut().extended_data;
+    for part in parts.iter_mut().filter(|e| theirs.contains(&e.common().handle)) {
+        let data = &mut part.common_mut().extended_data;
         if let Some(mut record) = data.get_record(bridge::XDATA_APP).cloned() {
             record.values.retain(|known| !matches!(known, XDataValue::String(known) if known.starts_with(OURS) || known.split_once('=').is_some_and(|(key, _)| key == AREA)));
             data.upsert_record(record);
         }
-        taken.push(copy.clone());
+        taken.push(part.clone());
     }
     taken
+}
+
+fn notes_made_of_the_legend(parts: &[EntityType]) -> Vec<Handle> {
+    let legend: Vec<(&EntityType, XY)> = parts.iter().filter(|e| is_of_the_legend(e)).filter_map(|e| Some((e, moved_by(e)?))).collect();
+    let as_far = |by: &XY| legend.iter().filter(|(_, other)| is_as_far(*by, *other)).count();
+    let Some(whole_legend) = legend.iter().map(|(_, by)| *by).max_by_key(as_far) else { return Vec::new() };
+    let (in_place, moved_alone): (Vec<_>, Vec<_>) = legend.iter().partition(|(_, by)| is_as_far(*by, whole_legend));
+    let Some(area) = in_place.iter().filter_map(|(e, _)| extent(e)).reduce(around) else { return Vec::new() };
+    let is_off_the_legend = |e: &EntityType| extent(e).is_some_and(|at| !overlap(at, area));
+    moved_alone.into_iter().filter(|(e, _)| is_retyped(e) && is_off_the_legend(e)).map(|(e, _)| e.common().handle).collect()
+}
+
+fn moved_by(e: &EntityType) -> Option<XY> {
+    placed(e).zip(place(e)).map(|(then, now)| [now[0] - then[0], now[1] - then[1]])
+}
+
+fn is_as_far(one: XY, other: XY) -> bool {
+    one.iter().zip(other).all(|(one, other)| (one - other).abs() <= 2.0 * MOVED_FROM)
 }
 
 pub(super) fn is_of_the_legend(e: &EntityType) -> bool {
@@ -265,14 +286,7 @@ pub(super) fn is_of_the_legend(e: &EntityType) -> bool {
 }
 
 pub(super) fn moved_together<'a>(legend: impl Iterator<Item = &'a EntityType>) -> Option<[f64; 2]> {
-    let mut all: Option<[f64; 2]> = None;
-    for (then, now) in legend.filter_map(|e| placed(e).zip(place(e))) {
-        let moved = [now[0] - then[0], now[1] - then[1]];
-        match all {
-            None => all = Some(moved),
-            Some(all) if all.iter().zip(moved).any(|(all, moved)| (all - moved).abs() > 2.0 * MOVED_FROM) => return None,
-            Some(_) => {}
-        }
-    }
-    all
+    let mut moved = legend.filter_map(moved_by);
+    let first = moved.next()?;
+    moved.all(|other| is_as_far(first, other)).then_some(first)
 }

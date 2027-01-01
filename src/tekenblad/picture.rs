@@ -5,7 +5,7 @@ use ocs_plugin_api::host::codec::tables::Layer;
 use ocs_plugin_api::host::codec::types::{Transform, Transparency};
 use ocs_plugin_api::host::codec::{Color, EntityType, LineWeight, Vector2, Vector3};
 
-use super::{legend_name, outline, Blocks, LegendSource, Sheet, Window, DEFAULT_WEIGHT, MAX_NESTING, SAMPLE};
+use super::{legend_name, outline, Blocks, LegendSource, Sheet, Window, DEFAULT_WEIGHT, HEADING, MAX_NESTING, SAMPLE, THE_LEGEND_ITSELF};
 use crate::bridge;
 use crate::civiel::heights::datum_said_by;
 use crate::emit;
@@ -101,7 +101,7 @@ fn members(e: &EntityType, blocks: &Blocks, depth: usize, out: &mut HashMap<Stri
 }
 
 fn size_of_the_block(block: &str, source: Option<&LegendSource>) -> [f64; 4] {
-    let in_the_drawing = source.and_then(|source| source.blocks.defs.get(&block.to_uppercase()));
+    let in_the_drawing = source.and_then(|source| source.blocks.as_ref()?.defs.get(&block.to_uppercase()));
     let as_delivered = if in_the_drawing.is_none() { crate::basisdata::bgt_geometry(block).ok() } else { None };
     let parts = in_the_drawing.or(as_delivered.as_ref()).into_iter().flatten().filter(|e| !matches!(e, EntityType::AttributeDefinition(_)));
     let boxes = parts.map(|e| e.as_entity().bounding_box()).map(|b| [b.min.x, b.min.y, b.max.x, b.max.y]);
@@ -199,7 +199,7 @@ impl Pictures {
             query["limit"] = most.into();
             let mut found = bridge::query_page(&query).map(|page| page.entities).unwrap_or_default();
             let is_cut_off = found.len() == most;
-            found.retain(|e| !super::legend_layers_of(e, windows, source.map(|s| &s.blocks)).is_empty());
+            found.retain(|e| !super::legend_layers_of(e, windows, source.and_then(|s| s.blocks.as_ref())).is_empty());
             found.sort_by_key(|e| e.common().handle);
             (found, is_cut_off)
         };
@@ -225,10 +225,10 @@ impl Pictures {
             }
         }
         let missing = |pictures: &Pictures| layers.iter().any(|layer| !pictures.knows(layer));
-        if let Some(source) = source.filter(|_| missing(&pictures)) {
+        if let Some(blocks) = source.and_then(|source| source.blocks.as_ref()).filter(|_| missing(&pictures)) {
             for insert in some(serde_json::json!({"type": "INSERT"}), LOOKED_AT_BLOCKS).0 {
                 let mut parts = HashMap::new();
-                members(&insert, &source.blocks, 0, &mut parts);
+                members(&insert, blocks, 0, &mut parts);
                 for (layer, parts) in parts {
                     let (bodies, lines): (Vec<EntityType>, Vec<EntityType>) = parts.into_iter().partition(is_body);
                     if let Some(body) = seen_from_above(bodies.iter()) {
@@ -252,6 +252,15 @@ impl Pictures {
 
     pub(super) fn in_the_panel(&self, layer: &str) -> Option<&str> {
         self.names.iter().find(|(name, _)| name.eq_ignore_ascii_case(layer)).map(|(_, name)| name.as_str())
+    }
+
+    pub(super) fn typed_heading(&self, group: &str) -> Option<&String> {
+        self.typed.get(&format!("{HEADING}{group}"))
+    }
+
+    pub(super) fn heading(&self, group: &str) -> String {
+        let ours = || if group == THE_LEGEND_ITSELF { crate::lang::tr("LEGENDA", "LEGEND").to_owned() } else { crate::words::group_in_words(group) };
+        self.typed_heading(group).cloned().unwrap_or_else(ours)
     }
 
     pub(super) fn heights(&self) -> String {

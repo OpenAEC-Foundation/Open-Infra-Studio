@@ -11,7 +11,7 @@ const LONGEST_SCALE_BAR: f64 = 120.0;
 const COARSEST: f64 = 2.5;
 const ROUND_A_CROSS: f64 = 1.0;
 
-fn around(a: Rect, b: Rect) -> Rect {
+pub(super) fn around(a: Rect, b: Rect) -> Rect {
     [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
 }
 

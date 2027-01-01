@@ -1146,7 +1146,7 @@ fn base_data(host: &mut dyn HostApi, verb: &str, arg: &str) {
             }
             _ => {
                 let info = tekenblad::SheetInfo { subject: arg.clone(), ..Default::default() };
-                tekenblad::draw(&site, &opt, info, tekenblad::legend_source().as_ref(), None)
+                tekenblad::draw(&site, &opt, info, tekenblad::source_of_a_small_drawing().as_ref(), None)
             }
         });
         match result {
