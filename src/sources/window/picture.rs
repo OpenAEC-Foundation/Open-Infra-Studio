@@ -89,7 +89,7 @@ pub(super) fn read(form: &Form, site: &Site, cancelled: &dyn Fn() -> bool) -> Re
 
 pub(super) fn metres(value: &str) -> Option<f64> {
     let v = value.trim().to_lowercase();
-    let (text, divisor) = if let Some(cm) = v.strip_suffix("cm") { (cm, 100.) } else { (v.trim_end_matches('m'), 1.) };
+    let (text, divisor) = [("mm", 1000.), ("cm", 100.), ("m", 1.)].into_iter().find_map(|(unit, parts)| Some((v.strip_suffix(unit)?, parts))).unwrap_or((&v, 1.));
     text.trim().replace(',', ".").parse::<f64>().ok().map(|n| n / divisor).filter(|n| n.is_finite() && *n > 0.)
 }
 

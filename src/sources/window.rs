@@ -472,6 +472,11 @@ impl Window {
     }
 }
 
+fn speaks_of_a_command(why: &str) -> bool {
+    let sets_a_word = |word: &str| word.split_once('=').is_some_and(|(name, _)| !name.is_empty() && name.bytes().all(|b| b.is_ascii_uppercase()));
+    why.trim().is_empty() || why.contains("GIS_") || why.split_whitespace().any(sets_a_word)
+}
+
 fn problem(why: &str) -> String {
     if why.contains("KIND=") {
         return tr("Ga terug en kies wat je wilt tekenen.", "Go back and choose what you want to draw.").into();
@@ -482,7 +487,8 @@ fn problem(why: &str) -> String {
     let reason = match code {
         Some("403") => tr("Deze bron weigert het verzoek (403). Er is niets toegevoegd. Misschien moet je inloggen of staat de bron geen programma’s toe. Open het adres in je browser om dit te controleren of kies een andere bron.", "This source refuses the request (403). Nothing was added. It may need a login or not allow programs. Open the address in your browser to check, or use another source."),
         Some("429") => tr("De bron krijgt te veel verzoeken (429). Er is niets toegevoegd. Probeer het later opnieuw.", "The source has received too many requests (429). Nothing was added. Try again later."),
-        _ if code==Some("401") || says(&["login", "inloggen", "api key","api-key","sleutel"]) => tr("Deze bron vraagt om aanmelding. Er is niets toegevoegd. Controleer bij de aanbieder hoe je toegang krijgt.", "This source requires a login. Nothing was added. Check with the provider how to get access."),
+        _ if says(&["een sleutel", "de sleutel", "needs a key", "key is missing", "api key", "api-key"]) => tr("Deze bron vraagt een sleutel. Er is niets toegevoegd. Vul de sleutel in op het paneel Objecten en probeer het opnieuw.", "This source needs a key. Nothing was added. Enter the key in the Objects panel and try again."),
+        _ if code==Some("401") || says(&["login", "inloggen"]) => tr("Deze bron vraagt om aanmelding. Er is niets toegevoegd. Controleer bij de aanbieder hoe je toegang krijgt.", "This source requires a login. Nothing was added. Check with the provider how to get access."),
         Some("404" | "410") => tr("Dit adres is niet gevonden. Er is niets toegevoegd. Ga terug en controleer het adres.", "The address was not found. Nothing was added. Go back and check the address."),
         Some("408" | "504") => tr("De bron antwoordde niet op tijd. Er is niets toegevoegd. Probeer het later opnieuw.", "The source did not answer in time. Nothing was added. Try again later."),
         Some(status) => return format!("{} ({status}). {}",tr("De bron geeft een fout", "The source returned an error"),tr("Er is niets toegevoegd. Controleer het adres of probeer het later opnieuw.", "Nothing was added. Check the address or try again later.")),
@@ -491,6 +497,7 @@ fn problem(why: &str) -> String {
         None if says(&["timed out","timeout","time-out","geen antwoord","did not answer","connection","verbinding"]) => tr("De bron antwoordt niet. Er is niets toegevoegd. Controleer je verbinding of probeer het later opnieuw.", "The source is not answering. Nothing was added. Check your connection or try again later."),
         None if says(&["not found","no such file","niet gevonden","dns","bestaat niet"]) => tr("Het adres of bestand is niet gevonden. Er is niets toegevoegd. Ga terug en controleer het adres of kies het bestand opnieuw.", "The address or file was not found. Nothing was added. Go back and check the address or choose the file again."),
         None if says(&["no objects","no features","geen objecten","geen enkel object","nothing in","niets in","outside the area","buiten het gebied"]) => tr("De bron bevat hier geen gegevens. Er is niets toegevoegd. Controleer het projectgebied of kies een andere laag.", "This source has no data in the project area. Nothing was added. Check the area or choose another layer."),
+        None if !speaks_of_a_command(why) => return format!("{}. {}", why.lines().next().unwrap_or_default().trim_end_matches(['.', ' ']), tr("Er is niets toegevoegd.", "Nothing was added.")),
         None => tr("We herkennen hier geen kaart of gegevensbron. Er is niets toegevoegd. Controleer het bestand of gebruik het adres van de gegevens zelf.", "No map or data source was recognised here. Nothing was added. Check the file or use the address of the data itself."),
     };
     reason.into()
