@@ -2436,7 +2436,7 @@ pub fn fit_curves(points: &[(f64, f64)], wanted: f64) -> Vec<Pvi> {
         .collect()
 }
 
-const DESIGN_POINTS: &str = "pvi";
+pub const DESIGN_POINTS: &str = "pvi";
 
 pub(super) fn design_of(e: &EntityType) -> Result<Vec<Pvi>, String> {
     let point = |text: &str| {
@@ -2462,11 +2462,21 @@ pub(super) fn design_of(e: &EntityType) -> Result<Vec<Pvi>, String> {
     }
     if let Some(cut) = text.as_deref().filter(|text| crate::object_data::pieces::cut_by_an_older_version(DESIGN_POINTS, text)) {
         let in_millimetres = |number: &str| number.rsplit_once('.').is_some_and(|(_, decimals)| decimals.len() == 3);
-        let whole = cut.split(';').filter(|text| point(text).is_some() && text.split(':').all(in_millimetres)).count();
-        return unusable(tr_format!(
-            "een oudere versie bewaarde niet al zijn punten; {whole} staan er nog in, de rest is weg",
-            "an older version did not keep all its points; {whole} are still there, the rest is gone"
-        ));
+        let whole_point = |text: &str| point(text).filter(|_| text.split(':').all(in_millimetres));
+        let whole = cut.split(';').filter_map(whole_point).count();
+        return unusable(match cut.split(';').next_back().and_then(whole_point) {
+            Some((s, z)) => {
+                let [s, z] = [s, z].map(|metres| format!("{metres:.3}").with_decimal_mark());
+                tr_format!(
+                    "een oudere versie bewaarde hooguit 255 tekens van zijn punten; {whole} staan er nog in, het laatste {s} m na het begin van de as op hoogte {z}, en of daarna nog punten ontbreken is niet te zien",
+                    "an older version kept at most 255 characters of its points; {whole} are still there, the last one {s} m after the start of the alignment at height {z}, and whether more points are missing after it cannot be seen"
+                )
+            }
+            None => tr_format!(
+                "een oudere versie bewaarde niet al zijn punten; {whole} staan er nog in, de rest is weg",
+                "an older version did not keep all its points; {whole} are still there, the rest is gone"
+            ),
+        });
     }
     let points: Vec<(f64, f64)> = text.iter().flat_map(|text| text.split(';')).filter_map(point).collect();
     if points.len() < 2 {

@@ -325,8 +325,8 @@ struct CantBefore {
     vmin: Option<f64>,
 }
 
-const CANT_GIVEN: &str = "verkanting_invoer";
-const CANT_APPLIED: &str = "verkanting_mm";
+pub const CANT_GIVEN: &str = "verkanting_invoer";
+pub const CANT_APPLIED: &str = "verkanting_mm";
 
 fn lost_a_part(track: &EntityType, key: &str) -> bool {
     pieces::pieces_left_of(track, key) > 0 || super::data_value(track, key).is_some_and(|text| pieces::cut_by_an_older_version(key, &text))
@@ -334,8 +334,8 @@ fn lost_a_part(track: &EntityType, key: &str) -> bool {
 
 pub fn why_its_cant_is_left_out(track: &EntityType) -> Option<String> {
     lost_a_part(track, CANT_APPLIED).then(|| crate::lang::tr_format!(
-        "De verkanting van spoor {} ({}) is weggelaten: een oudere versie bewaarde niet alle waarden. Maak het spoor opnieuw met CIV_TRACK, met VERKANTING= als je de verkanting zelf had gegeven",
-        "The cant of track {} ({}) was left out: an older version did not keep all its values. Make the track again with CIV_TRACK, with VERKANTING= if you had given the cant yourself",
+        "De verkanting van spoor {} ({}) is weggelaten: er kunnen waarden ontbreken, want een oudere versie bewaarde er hooguit 255 tekens van. Maak het spoor opnieuw met CIV_TRACK, met VERKANTING= als je de verkanting zelf had gegeven",
+        "The cant of track {} ({}) was left out: values can be missing, because an older version kept at most 255 characters of them. Make the track again with CIV_TRACK, with VERKANTING= if you had given the cant yourself",
         super::data_value(track, "as").unwrap_or_default(), super::api::handle_text(track.common().handle)
     ))
 }
@@ -362,8 +362,8 @@ impl CantBefore {
         match &self.given {
             _ if curves == 0 => String::new(),
             _ if self.given_in_part => crate::lang::tr_format!(
-                " De verkanting die je eerder gaf is niet gebruikt: een oudere versie bewaarde niet alle {curves} waarden. Hij is nu berekend: {} mm. Geef hem opnieuw met VERKANTING=.",
-                " The cant you gave earlier was not used: an older version did not keep all {curves} values. It is now calculated: {} mm. Give it again with VERKANTING=.",
+                " De verkanting die je eerder gaf is niet gebruikt: er kunnen waarden ontbreken, want een oudere versie bewaarde er hooguit 255 tekens van. Hij is nu berekend: {} mm. Geef hem opnieuw met VERKANTING=.",
+                " The cant you gave earlier was not used: values can be missing, because an older version kept at most 255 characters of them. It is now calculated: {} mm. Give it again with VERKANTING=.",
                 shown(applied)
             ),
             None if self.applied.is_empty() || self.applied == applied => String::new(),
