@@ -140,13 +140,14 @@ impl<'a> Blocks<'a> {
         }
     }
 
-    fn name(&self, e: &EntityType) -> Option<String> {
-        match e {
+    fn named(&self, e: &EntityType) -> Option<Covering> {
+        let name = match e {
             EntityType::Insert(insert) if self.is_a_reference(&insert.block_name) => Some(tr_format!("de gekoppelde tekening \"{}\"", "the attached drawing \"{}\"", insert.block_name)),
             EntityType::Insert(insert) => Some(tr_format!("het blok \"{}\"", "the block \"{}\"", insert.block_name)),
             EntityType::RasterImage(photo) => Some(tr_format!("de foto \"{}\"", "the photo \"{}\"", photo.file_path.rsplit(['/', '\\']).next().unwrap_or_default())),
             _ => None,
-        }
+        }?;
+        Some(Covering { name, is_a_photo: matches!(e, EntityType::RasterImage(_)) })
     }
 
     fn is_ground(&self, e: &EntityType) -> bool {
@@ -191,11 +192,23 @@ impl Order {
     }
 }
 
-fn told_to_lie_over(names: &[String]) -> String {
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Covering {
+    name: String,
+    is_a_photo: bool,
+}
+
+fn told_to_lie_over(all: &BTreeSet<Covering>) -> String {
     const NAMED: usize = 3;
-    let more = if names.len() > NAMED { format!(" (+{})", names.len() - NAMED) } else { String::new() };
-    let names = names[..names.len().min(NAMED)].join(", ") + &more;
-    tr_format!("De nieuwe vlakken liggen geheel of voor een deel onder {names}. Zo zie je ze wel: selecteer wat erover ligt, typ DRAWORDER en druk twee keer op Enter.", "The new fills lie wholly or partly beneath {names}. To see them, select what lies over them, type DRAWORDER and press Enter twice.")
+    let more = if all.len() > NAMED { format!(" (+{})", all.len() - NAMED) } else { String::new() };
+    let names = all.iter().take(NAMED).map(|one| one.name.as_str()).collect::<Vec<_>>().join(", ") + &more;
+    let click = match all.first() {
+        Some(_) if all.len() > 1 => tr("doe dit voor elk: klik op een lijn of tekst daarin, of op de rand van een foto,", "do this for each: click a line or text in it, or the edge of a photo,"),
+        Some(Covering { is_a_photo: true, .. }) => tr("klik op de rand van de foto,", "click the edge of the photo,"),
+        _ => tr("klik op een lijn of tekst daarin,", "click a line or text in it,"),
+    };
+    let separator = if all.len() > 1 { "," } else { ":" };
+    tr_format!("De nieuwe vlakken liggen geheel of voor een deel onder {names}. Zo zie je ze wel{separator} {click} typ DRAWORDER en druk twee keer op Enter.", "The new fills lie wholly or partly beneath {names}. To see them, {click} type DRAWORDER and press Enter twice.")
 }
 
 fn told_not_to_be_checked() -> String {
@@ -241,8 +254,8 @@ fn beneath_the_work(new: &HashSet<Handle>, drawn: &CadDocument) -> Option<Beneat
         Some(order) => {
             let lowest = work.iter().map(|e| order.place(e)).min();
             let covering: Vec<&EntityType> = standing.iter().map(|(e, _)| *e).filter(|e| Some(order.place(e)) >= lowest && covers_a_part(&blocks.ground(e), &filled)).collect();
-            let names: BTreeSet<String> = covering.into_iter().filter_map(|e| blocks.name(e)).collect();
-            (!names.is_empty()).then(|| told_to_lie_over(&Vec::from_iter(names)))
+            let covering: BTreeSet<Covering> = covering.into_iter().filter_map(|e| blocks.named(e)).collect();
+            (!covering.is_empty()).then(|| told_to_lie_over(&covering))
         }
         None => standing.iter().any(|(e, _)| needs_the_whole_drawing(e)).then(told_not_to_be_checked),
     };
