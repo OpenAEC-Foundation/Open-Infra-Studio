@@ -178,15 +178,21 @@ fn whole(id: &str, objects: &HashMap<&str, Value>, verts: &[[f64; 3]]) -> Result
     let children = root["children"].as_array().into_iter().flatten().filter_map(Value::as_str).filter_map(|child| objects.get(child));
     let family: Vec<&Value> = std::iter::once(root).chain(children).collect();
     let mut out = Whole { id: id.to_owned(), theme: root["type"].as_str().map(theme_of), attributes: root["attributes"].as_object().cloned().unwrap_or_default(), ..Whole::default() };
-    let top = family.iter().flat_map(|o| shapes(o)).map(lod_rank).fold(0.0, f64::max);
-    for g in family.iter().flat_map(|o| shapes(o)) {
-        let lod = lod_rank(g);
-        if lod < 1.0 {
-            out.footprint.extend(surfaces_of(id, g, verts)?.into_iter().map(|(_, rings)| rings));
-        } else if lod == top {
-            out.surfaces.extend(surfaces_of(id, g, verts)?);
-            let told = g["semantics"]["surfaces"].as_array().into_iter().flatten().filter_map(Value::as_object);
-            out.told_of_surfaces.extend(told.map(|told| (part_of(told.get("type").and_then(Value::as_str).unwrap_or_default()), told.clone())));
+    let top = |o: &Value| shapes(o).map(lod_rank).fold(0.0, f64::max);
+    let parts = family[1..].iter().map(|o| top(o)).fold(0.0, f64::max);
+    let whole = top(root);
+    for (index, object) in family.into_iter().enumerate() {
+        let use_body = if index == 0 { whole >= parts } else { parts >= whole };
+        let best = top(object);
+        for g in shapes(object) {
+            let lod = lod_rank(g);
+            if lod < 1.0 {
+                out.footprint.extend(surfaces_of(id, g, verts)?.into_iter().map(|(_, rings)| rings));
+            } else if use_body && lod == best {
+                out.surfaces.extend(surfaces_of(id, g, verts)?);
+                let told = g["semantics"]["surfaces"].as_array().into_iter().flatten().filter_map(Value::as_object);
+                out.told_of_surfaces.extend(told.map(|told| (part_of(told.get("type").and_then(Value::as_str).unwrap_or_default()), told.clone())));
+            }
         }
     }
     Ok(out)

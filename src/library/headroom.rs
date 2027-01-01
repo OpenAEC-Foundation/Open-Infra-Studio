@@ -105,16 +105,26 @@ fn crosses(path: &[Footprint], polygons: &[Vec<Vec<P>>]) -> bool {
     !over(path, &edges).is_empty() || path.iter().flat_map(|f| f.corners).any(|p| polygons.iter().any(|polygon| is_inside(p, polygon)))
 }
 
+fn spans_path(path: &[Footprint], model: &body::Model, metres: f64) -> bool {
+    let floor = over(path, &model.floor);
+    let Some(low) = floor.iter().map(|p| p[2]).reduce(f64::min) else { return true };
+    let supports: Vec<_> = model.floor.iter().flatten().copied().filter(|p| low - p[2] >= A_WAY_THROUGH * metres).collect();
+    let hull = crate::civiel::puntenwolk::dunnen::hull(&supports);
+    hull.len() >= 3 && hull.iter().zip(hull.iter().cycle().skip(1)).all(|(&i, &j)| {
+        let [x, y, _] = supports[i];
+        let (dx, dy) = (supports[j][0] - x, supports[j][1] - y);
+        let tolerance = TOUCHES * metres * dx.hypot(dy);
+        floor.iter().all(|p| dx * (p[1] - y) - dy * (p[0] - x) >= -tolerance)
+    })
+}
+
 fn meeting<'g>(path: &[Footprint], building: &Shown, metres: f64, ground: impl FnOnce() -> Option<&'g Ground>) -> Option<Meeting> {
     let Geometry::Areas(polygons) = &building.geometry else { return None };
     let Some(model) = &building.model else { return crosses(path, polygons).then_some(Meeting::RunsInto) };
-    if !over(path, &model.floor).is_empty() {
-        return Some(Meeting::RunsInto);
-    }
     let foot = model.triangles.iter().flatten().map(|p| p[2]).reduce(f64::min)?;
     let over = over(path, &model.triangles);
     let free = (over.iter().map(|p| p[2]).reduce(f64::min)? - foot) / metres;
-    if free < A_WAY_THROUGH {
+    if free < A_WAY_THROUGH || !spans_path(path, model, metres) {
         return Some(Meeting::RunsInto);
     }
     let from_the_ground = ground().filter(|g| matches!(g.level(model.datum), Level::At(_))).and_then(|g| above_ground(&over, g, metres));
