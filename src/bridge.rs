@@ -2664,21 +2664,25 @@ pub fn object_data<'a>(pairs: impl IntoIterator<Item = (&'a str, String)>) -> Ex
 }
 
 pub(crate) fn whole_object_data<'a>(pairs: impl IntoIterator<Item = (&'a str, String)>) -> Result<ExtendedDataRecord, String> {
-    let record = every_text(XDATA_APP, pairs);
-    match object_data_bytes(&record) {
-        bytes if bytes > ROOM_FOR_TEXTS => Err(pieces::too_much(bytes, ROOM_FOR_TEXTS)),
-        _ => Ok(record),
-    }
+    let (record, unstorable) = every_text(XDATA_APP, pairs);
+    let bytes = object_data_bytes(&record) + unstorable.iter().map(|text| 2 * text.encode_utf16().count()).sum::<usize>();
+    if unstorable.is_empty() && bytes <= ROOM_FOR_TEXTS { Ok(record) } else { Err(pieces::too_much(bytes, ROOM_FOR_TEXTS)) }
 }
 
 pub(crate) fn object_data_of<'a>(app: &str, pairs: impl IntoIterator<Item = (&'a str, String)>) -> ExtendedDataRecord {
-    let mut record = every_text(app, pairs);
+    let (mut record, unstorable) = every_text(app, pairs);
+    texts_left_out().extend(unstorable.iter().map(|text| key_of(text)));
     leave_out_what_does_not_fit(&mut record);
     record
 }
 
-fn every_text<'a>(app: &str, pairs: impl IntoIterator<Item = (&'a str, String)>) -> ExtendedDataRecord {
+fn key_of(text: &str) -> String {
+    text.split_once('=').map_or(text, |(key, _)| key).to_owned()
+}
+
+fn every_text<'a>(app: &str, pairs: impl IntoIterator<Item = (&'a str, String)>) -> (ExtendedDataRecord, Vec<String>) {
     let mut r = ExtendedDataRecord::new(app);
+    let mut unstorable = Vec::new();
     for (k, v) in pairs {
         let v = v.replace(['\n', '\r'], " ");
         if v.trim().is_empty() {
@@ -2688,10 +2692,10 @@ fn every_text<'a>(app: &str, pairs: impl IntoIterator<Item = (&'a str, String)>)
         if pieces::can_be_stored(&text) {
             r.add_value(XDataValue::String(text));
         } else {
-            texts_left_out().push(k.to_owned());
+            unstorable.push(text);
         }
     }
-    r
+    (r, unstorable)
 }
 
 const ROOM_FOR_WHAT_IS_ADDED_LATER: usize = 2_000;
@@ -2702,7 +2706,7 @@ fn leave_out_what_does_not_fit(r: &mut ExtendedDataRecord) {
         let length = |value: &XDataValue| if let XDataValue::String(text) = value { text.len() } else { 0 };
         let Some(longest) = (0..r.values.len()).max_by_key(|i| length(&r.values[*i])) else { return };
         if let XDataValue::String(text) = r.values.remove(longest) {
-            texts_left_out().push(text.split_once('=').map_or(text.as_str(), |(key, _)| key).to_owned());
+            texts_left_out().push(key_of(&text));
         }
     }
 }
