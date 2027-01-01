@@ -107,13 +107,16 @@ fn told_again_by_another_dataset<R: Ord>(data: &[(String, Vec<Feature>)], ids: &
     let (mut told, mut again) = (HashSet::new(), HashSet::new());
     for mut alike in named.into_values().filter(|alike| alike.len() > 1) {
         alike.sort_by_cached_key(|(id, feature)| Reverse(rank(id, feature)));
-        let mut first: Vec<&Feature> = Vec::new();
+        let mut objects: Vec<(&Feature, Vec<&Feature>)> = Vec::new();
         for (id, feature) in alike {
-            let told_before = |one: &&Feature| one.props.get("dataset") != feature.props.get("dataset") && at_the_same_place(one, feature) && !contradict(one, feature);
-            if first.iter().any(told_before) {
+            let told_before = |(first, others): &&mut (&Feature, Vec<&Feature>)| {
+                first.props.get("dataset") != feature.props.get("dataset") && at_the_same_place(first, feature) && !contradict(first, feature) && !others.iter().any(|other| contradict(other, feature))
+            };
+            if let Some((_, others)) = objects.iter_mut().find(told_before) {
+                others.push(feature);
                 again.insert(id);
             } else {
-                first.push(feature);
+                objects.push((feature, Vec::new()));
                 told.insert(id);
             }
         }
@@ -370,11 +373,17 @@ pub(crate) fn place(site: &Site, data: &[(String, Vec<Feature>)], options: impl 
         String::new()
     };
     crate::civiel::api::note("ten_onrechte_op_gemengd", called_combined);
+    let yours_note = if doubles_of_yours > 0 {
+        t!(" {} staan er nog dubbel, omdat u een van de twee hebt veranderd.", " {} still stand there twice, because you changed one of the two.", doubles_of_yours)
+    } else {
+        String::new()
+    };
     if entities.is_empty() && doubles.is_empty() && skipped > 0 {
         return Err(t!(
-            "alle {} GWSW-objecten staan al in de tekening (dezelfde identiteit): niets toegevoegd. Verwijder ze eerst of maak het eerdere inlezen ongedaan om ze opnieuw in te lezen.{}{}",
-            "all {} GWSW objects are in the drawing already (the same identity): nothing added. Erase them first or undo the earlier import to read them again.{}{}",
+            "alle {} GWSW-objecten staan al in de tekening (dezelfde identiteit): niets toegevoegd. Verwijder ze eerst of maak het eerdere inlezen ongedaan om ze opnieuw in te lezen.{}{}{}",
+            "all {} GWSW objects are in the drawing already (the same identity): nothing added. Erase them first or undo the earlier import to read them again.{}{}{}",
             skipped,
+            yours_note,
             combined_note,
             kept_note
         ));
@@ -444,9 +453,7 @@ pub(crate) fn place(site: &Site, data: &[(String, Vec<Feature>)], options: impl 
             told_twice - doubles_of_yours - locked_doubles
         ));
     }
-    if doubles_of_yours > 0 {
-        msg.push_str(&t!(" {} staan er nog dubbel, omdat u een van de twee hebt veranderd.", " {} still stand there twice, because you changed one of the two.", doubles_of_yours));
-    }
+    msg.push_str(&yours_note);
     if locked_doubles > 0 {
         msg.push_str(&t!(" {} staan er nog dubbel, omdat hun laag vergrendeld is.", " {} still stand there twice, because their layer is locked.", locked_doubles));
     }

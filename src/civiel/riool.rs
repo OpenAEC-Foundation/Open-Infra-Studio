@@ -6086,9 +6086,19 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
             self.near(manhole.xy).map(|i| &self.all[i]).find(|m| m.is_same_as(manhole)).map(|m| m.end)
         }
 
+        fn told_by_another_dataset(&self, pipe: &PipeEnd<'_>) -> Option<End> {
+            let name = pipe.name?;
+            let in_its_place = |m: &&Manhole<'_>| m.name == Some(name) && match m.xy.distance(pipe.xy) {
+                away if away < 0.01 => true,
+                away => away < 1.0 && m.origin.fits_system(&pipe.origin),
+            };
+            let mut there = self.near(pipe.xy).map(|i| &self.all[i]).filter(in_its_place);
+            there.next().filter(|_| there.next().is_none()).map(|m| m.end)
+        }
+
         fn at(&self, pipe: &PipeEnd<'_>) -> Result<Option<End>, String> {
             if let Some(id) = pipe.id {
-                return Ok(self.by_id.get(&id).copied());
+                return Ok(self.by_id.get(&id).copied().or_else(|| self.told_by_another_dataset(pipe)));
             }
             let around = self.near(pipe.xy).filter(|&i| pipe.name.is_none() || self.all[i].name.is_none());
             let named = pipe.name.and_then(|name| self.by_name.get(name)).into_iter().flatten().copied();
@@ -6880,6 +6890,59 @@ mod tests {
             let said = bijwerken(&opt, None, Wijziging { leiding: Some("B-C".into()), dekking: Some(2.0), ..Default::default() }, None, &|_| {}).unwrap();
             assert_eq!(drawn().0, as_given, "{said}");
         });
+    }
+
+    #[test]
+    fn a_pipe_joins_the_manhole_that_stays_when_it_names_the_copy_of_another_dataset() {
+        use crate::bridge::replacement_test_host::Drawing;
+        use crate::gis::vector::Feature;
+        use std::sync::Arc;
+
+        let feature = |dataset: &str, id: &str, kind: &str, given: &[(&str, serde_json::Value)]| {
+            let mut f = Feature::default();
+            for (k, v) in [("type", format!("http://data.gwsw.nl/1.5/totaal/{kind}")), ("dataset", format!("https://data.example.nl/{dataset}")), ("uri", format!("{dataset}-{id}")), ("naam", id.into())] {
+                f.props.insert(k.into(), v.into());
+            }
+            f.props.extend(given.iter().map(|(k, v)| (k.to_string(), v.clone())));
+            f
+        };
+        let manhole = |dataset: &str, name: &str, x: f64| Feature {
+            points: vec![[x, 425_000.0]],
+            ..feature(dataset, name, "Inspectieput", &[("maaiveldhoogte", 2.5.into()), ("breedte_put", 1000.into()), ("lengte_put", 1000.into())])
+        };
+        let pipe = |dataset: &str, [from, to]: [&str; 2], x: [f64; 2], levels: [f64; 2]| Feature {
+            lines: vec![(x.map(|x| [x, 425_000.0]).to_vec(), false)],
+            ..feature(dataset, &format!("{from}-{to}"), "GemengdRiool", &[
+                ("beginpunt", from.into()), ("eindpunt", to.into()), ("uri_b", format!("{dataset}-{from}").into()), ("uri_e", format!("{dataset}-{to}").into()),
+                ("bob_beginpunt_leiding", levels[0].into()), ("bob_eindpunt_leiding", levels[1].into()),
+            ])
+        };
+        let here = [
+            ("beheerput".to_string(), vec![manhole("Here", "A", 105_000.0), manhole("Here", "B", 105_020.0)]),
+            ("beheerleiding".to_string(), vec![pipe("Here", ["A", "B"], [105_000.0, 105_020.0], [1.0, 0.9])]),
+        ];
+        let there = [
+            ("beheerput".to_string(), vec![manhole("There", "B", 105_020.005), manhole("There", "C", 105_040.0)]),
+            ("beheerleiding".to_string(), vec![pipe("There", ["B", "C"], [105_020.005, 105_040.0], [0.9, 0.8])]),
+        ];
+        let both: Vec<(String, Vec<Feature>)> = here.iter().zip(&there).map(|((collection, a), (_, b))| (collection.clone(), a.iter().chain(b).cloned().collect())).collect();
+        for (tab_id, deliveries) in [(13_660, vec![both.clone()]), (13_661, vec![here.to_vec(), both.clone()]), (13_662, vec![here.to_vec(), there.to_vec(), both])] {
+            let drawing = Arc::new(Drawing::new(CadDocument::new(), false));
+            let target = bridge::Target { sender: drawing.clone(), tab_id, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+            bridge::with_command_context(target, None, None, || {
+                let site = crate::gis::site::Site { origin_e: 105_020.0, origin_n: 425_000.0, width: 100.0, height: 100.0, ..Default::default() };
+                for delivery in &deliveries {
+                    crate::riolering::place(&site, delivery, |_| Default::default()).unwrap();
+                }
+                let opt = super::super::CivielOptions::default();
+                let said = van_gwsw(&opt, None, None, &|_| {}).unwrap();
+                let nets = lees(&drawing.doc.lock().unwrap(), &Ctx::new(&opt).unwrap());
+                assert_eq!(nets.len(), 1, "{said}");
+                let mut manholes: Vec<(&str, Option<f64>, Option<[f64; 2]>)> = nets[0].net.putten.iter().map(|p| (p.naam.as_str(), p.maaiveld, p.maat)).collect();
+                manholes.sort_by_key(|(name, ..)| *name);
+                assert_eq!(manholes, ["A", "B", "C"].map(|name| (name, Some(2.5), Some([1000.0, 0.0]))), "{said}");
+            });
+        }
     }
 
     #[test]
