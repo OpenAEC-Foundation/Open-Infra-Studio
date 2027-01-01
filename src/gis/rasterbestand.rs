@@ -477,7 +477,7 @@ fn heights(site: &Site, grid: &Grid, (known, crs): (bool, &str), name: &str, gro
     let levels = terrain::levels((lo, hi), interval);
     let lines = terrain::contours(grid, &levels, 4.0 * grid.cell);
     let to = super::vector::data_to_site_in(&placement, site, crs, &[])?;
-    let opt = crate::basisdata::NlcsOptions::default();
+    let opt = crate::basisdata::NlcsOptions::default().following(crate::discipline::DESIGN)?;
     let spec = nlcs::layer(nlcs::object_by_name("OG", "HOOGTELIJN").ok_or(crate::lang::tr("NLCS OG-HOOGTELIJN ontbreekt", "NLCS OG-HOOGTELIJN is missing"))?, opt.status, &opt.discipline, Element::G);
     let k = opt.scale / 1000.0 * f;
     let mut count = 0;

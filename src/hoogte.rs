@@ -72,7 +72,7 @@ pub fn nap(z: f64, decimals: usize) -> String {
 
 fn layer(group: &str, name: &str, opt: &NlcsOptions, el: Element) -> Result<LayerSpec, String> {
     let obj = nlcs::object_by_name(group, name).ok_or_else(|| crate::lang::tr_format!("NLCS-object {group} {name} ontbreekt", "NLCS object {group} {name} is missing"))?;
-    Ok(nlcs::layer(obj, opt.status, &opt.discipline, el))
+    Ok(nlcs::layer(obj, opt.status, crate::discipline::in_the_drawing(crate::discipline::HEIGHTS)?, el))
 }
 
 fn record(pairs: &[(&str, String)]) -> ExtendedDataRecord {

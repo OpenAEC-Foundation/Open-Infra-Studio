@@ -22,7 +22,7 @@ mod operations;
 mod refresh;
 pub(crate) use refresh::{are_around_each_other, corners, corners_read, cut, extent, object_ids, object_key, outline, same_pen, Found, LeftOut, ObjectKey, Unrecorded, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING, union};
 pub(crate) use asking::a_command_of_ours_waits_in;
-pub(crate) use operations::hidden_layers;
+pub(crate) use operations::{all_layer_names, hidden_layers};
 use asking::{Asking, HostStep, OpenCommand};
 use refresh::{Look, Origin};
 
@@ -1535,13 +1535,20 @@ pub(crate) fn elements_of_klic(ours: impl Fn(&EntityType) -> bool) -> Result<Vec
 }
 
 pub(crate) fn elements_from(source: &str, ours: impl Fn(&EntityType) -> bool) -> Result<Vec<EntityType>, String> {
+    elements_marked(&format!("bron={source}"), ours)
+}
+
+pub(crate) fn own_elements() -> Result<Vec<EntityType>, String> {
+    elements_marked(XDATA_APP, |entity| entity.common().extended_data.get_record(XDATA_APP).is_some())
+}
+
+fn elements_marked(mark: &str, ours: impl Fn(&EntityType) -> bool) -> Result<Vec<EntityType>, String> {
     let in_model = serde_json::json!({ "xdata_app": XDATA_APP, "layout": "Model" });
     let mut found: Vec<EntityType> = match document_reader().as_ref().and_then(|reader| reader.payload()) {
         Some(payload) => {
-            let mark = format!("bron={source}");
             let written: Vec<&[u8]> = payload.entities.iter().map(|entity| entity.data.as_slice()).collect();
-            let from_source = |bytes: &[u8]| bytes.windows(mark.len()).any(|window| window == mark.as_bytes());
-            printed_where(&written, from_source).into_iter().map(|(entity, _)| entity).filter(&ours).collect()
+            let marked = |bytes: &[u8]| bytes.windows(mark.len()).any(|window| window == mark.as_bytes());
+            printed_where(&written, marked).into_iter().map(|(entity, _)| entity).filter(&ours).collect()
         }
         None => query(in_model)?.into_iter().filter(&ours).collect(),
     };

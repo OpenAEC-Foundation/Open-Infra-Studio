@@ -128,7 +128,8 @@ fn update_drawing(
     drawn.values_mut().for_each(|d| d.judge(&imported));
     let existing = drawn.values().filter(|d| !d.by_hand && !d.retired()).flat_map(|d| &d.pieces);
     let scale = basisdata::bgt_scale(existing, f).unwrap_or(opt.scale);
-    let opt = &NlcsOptions { scale, ..opt.clone() };
+    let discipline = crate::discipline::Disciplines::of(doc.entities()).of_source(basisdata::BGT_GROUP).to_owned();
+    let opt = &NlcsOptions { scale, discipline, ..opt.clone() };
     let collections: HashSet<String> = drawn.keys().map(|(collection, _)| collection.clone()).filter(|c| !c.is_empty()).collect();
     let cols: Vec<&str> = collections.iter().map(String::as_str).collect();
     let fresh = fetch(&cols)?;

@@ -21,6 +21,7 @@ pub mod datum;
 pub mod gis;
 pub mod import;
 pub mod basisdata;
+mod discipline;
 mod beside;
 pub mod bestand;
 mod survey;
@@ -1132,7 +1133,11 @@ fn base_data(host: &mut dyn HostApi, verb: &str, arg: &str) {
     bridge::tell(host, &format!("[Open Infra] {verb} …"));
     bridge::spawn_command(move || {
         let progress = |_: String| {};
-        let result = basisdata::NlcsOptions::for_drawing().and_then(|opt| match verb.as_str() {
+        let source = match verb.as_str() {
+            "GIS_Q_BRK" => "BRK",
+            _ => basisdata::BGT_GROUP,
+        };
+        let result = basisdata::NlcsOptions::for_drawing(source).and_then(|opt| match verb.as_str() {
             "GIS_Q_BGT" => {
                 let cols: Vec<&str> = gis::bgt::GROUPS.iter().filter(|g| g.default_on).flat_map(|g| g.collections.iter().copied()).collect();
                 basisdata::bgt(&site, &cols, &opt, &progress)
@@ -1815,7 +1820,7 @@ impl OpenInfra {
                 bridge::tell(host, &format!("[Open Infra] GWSW {} …", lang::tr("riolering ophalen", "sewers")));
                 bridge::spawn_command(move || {
                     let cols: Vec<&str> = gis::gwsw::COLLECTIONS.iter().map(|(c, _)| *c).collect();
-                    match riolering::import(&site, &cols, &basisdata::NlcsOptions::default(), &|_| {}) {
+                    match basisdata::NlcsOptions::for_drawing(discipline::GWSW).and_then(|opt| riolering::import(&site, &cols, &opt, &|_| {})) {
                         Ok(m) => bridge::info(&m),
                         Err(e) => bridge::error(&format!("GWSW: {e}")),
                     }

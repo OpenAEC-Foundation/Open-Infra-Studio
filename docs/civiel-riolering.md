@@ -232,8 +232,8 @@ The layers are those the GWSW import (`src/gis/gwsw.rs`) chooses, from the syste
 
 | What | NLCS object (element) | Example |
 |---|---|---|
-| Pipe | `<SYS>_RIOOLLEIDING_<MAT>_<DN>` (G), else `…_<MAT>`, else `<SYS>_RIOOLLEIDING` | `N-XX-RI-DWA_RIOOLLEIDING_PVC_250-G` |
-| Manhole, true size | `<SYS>_RIOOLPUT_INSPECTIEPUT` (G) | `N-XX-RI-DWA_RIOOLPUT_INSPECTIEPUT-G` |
+| Pipe | `<SYS>_RIOOLLEIDING_<MAT>_<DN>` (G), else `…_<MAT>`, else `<SYS>_RIOOLLEIDING` | `N-WE-RI-DWA_RIOOLLEIDING_PVC_250-G` |
+| Manhole, true size | `<SYS>_RIOOLPUT_INSPECTIEPUT` (G) | `N-WE-RI-DWA_RIOOLPUT_INSPECTIEPUT-G` |
 | Manhole number | `<SYS>_PUTNUMMER` (T) | `P101` |
 | Ground level | `<SYS>_PUTDEKSELNIVEAU` (T) | `mv +2,89` |
 | BOB at both pipe ends | `<SYS>_BOB` (T) | `BOB +1,85` |

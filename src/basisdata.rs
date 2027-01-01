@@ -5,6 +5,7 @@ use ocs_plugin_api::host::codec::EntityType;
 use ocs_plugin_api::host::ExtendedDataRecord;
 
 use crate::bridge::{self, Target};
+use crate::discipline;
 use crate::emit;
 use crate::gis::crs::{self, XY};
 use crate::gis::site::Site;
@@ -25,7 +26,7 @@ pub struct NlcsOptions {
 
 impl Default for NlcsOptions {
     fn default() -> Self {
-        Self { status: Status::B, discipline: "XX".into(), scale: 500.0, object_data: true, labels: true, clip: true }
+        Self { status: Status::B, discipline: discipline::USUAL.into(), scale: 500.0, object_data: true, labels: true, clip: true }
     }
 }
 
@@ -40,13 +41,17 @@ impl NlcsOptions {
         options
     }
 
-    pub(crate) fn for_drawing() -> Result<Self, String> {
-        let existing = bridge::elements_from(BGT_GROUP, active_bgt)?;
+    pub(crate) fn following(self, source: &str) -> Result<Self, String> {
+        Ok(Self { discipline: discipline::in_the_drawing(source)?.into(), ..self })
+    }
+
+    pub(crate) fn for_drawing(source: &str) -> Result<Self, String> {
+        let unit = target()?.unit_factor;
         let mut options = Self::for_map();
-        if let Some(scale) = bgt_scale(existing.iter(), target()?.unit_factor) {
+        if let Some(scale) = bgt_scale(bridge::elements_from(BGT_GROUP, active_bgt)?.iter(), unit) {
             options.scale = scale;
         }
-        Ok(options)
+        options.following(source)
     }
 
     fn delivery(&self, area: Rect, asked: Vec<String>, position: crs::Position) -> bridge::Delivery {

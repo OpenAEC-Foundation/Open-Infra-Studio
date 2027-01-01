@@ -315,7 +315,7 @@ You choose the map background in a **Leaflet-style layer switcher** at the top r
 
 The NLCS tables and the official NLCS-BGT 5.0 mapping are built in from [`assets/nlcs`](assets/nlcs): objects, colours, linetypes, statuses, disciplines and main groups. The source is DigiGO / Stichting NLCS, under CC BY 4.0. `tools/nlcs_tables.py` regenerates them from a new NLCS publication.
 
-- **Layers:** every object goes on its NLCS layer `STATUS-DISCIPLINE-HOOFDGROEP-OBJECT-ELEMENT`, e.g. `B-XX-VH-GESLOTENVERHARDING_ASFALT-G` or `B-OI-KL-GAS_LD-G`.
+- **Layers:** every object goes on its NLCS layer `STATUS-DISCIPLINE-HOOFDGROEP-OBJECT-ELEMENT`, e.g. `B-WE-VH-GESLOTENVERHARDING_ASFALT-G` or `B-OI-KL-GAS_LD-G`.
   - The layer gets the NLCS colour, lineweight and linetype for the chosen drawing status (B/N/T/V).
   - Linetypes are defined in paper millimetres, and entities get the linetype scale of the plot scale.
   - Elements: G for lines and areas, S for points, T for texts.

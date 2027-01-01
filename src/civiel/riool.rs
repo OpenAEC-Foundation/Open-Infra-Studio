@@ -969,7 +969,7 @@ impl Net {
 
     fn lies_on(&self, ground: &mut dyn FnMut(Metric) -> Option<f64>) -> bool {
         let mut now = self.clone();
-        now.sample_ground(ground, super::settings().step.max(0.5));
+        now.sample_ground(ground, super::as_chosen().step.max(0.5));
         let same_levels = self.putten.iter().zip(&now.putten).all(|(then, now)| then.maaiveld_vast || same(then.direct_ground(), now.direct_ground(), SAME_GROUND_M));
         same_levels && now.leidingen.iter().filter_map(|l| l.drawn.as_ref()).all(|d| d.cover.is_none() || d.on_same_ground)
     }
@@ -1856,7 +1856,7 @@ impl Grond {
     }
 
     fn other_names(&mut self, g: &Gelezen) -> Option<(String, String)> {
-        let step = super::settings().step.max(0.5);
+        let step = super::as_chosen().step.max(0.5);
         let manholes: Vec<_> = g.laid.putten.iter().map(|p| (p.ground_names.clone(), self.names_at_manhole(p))).collect();
         let pipes: Vec<_> = (0..g.laid.leidingen.len()).map(|i| (g.laid.leidingen[i].ground_names.clone(), self.names_along_pipe(&g.laid, i, ground_parts(g.laid.lengte(i), step)))).collect();
         let (from, to): (Vec<_>, Vec<_>) = manholes.into_iter().chain(pipes).filter(|(then, now)| !then.is_empty() && !now.is_subset(then)).unzip();
@@ -1865,7 +1865,7 @@ impl Grond {
     }
 
     fn fetches_for(&mut self, net: &Net) -> bool {
-        let step = super::settings().step.max(0.5);
+        let step = super::as_chosen().step.max(0.5);
         let mut places: Vec<Metric> = net.putten.iter().filter(|p| !p.maaiveld_vast).map(|p| p.xy).collect();
         for (i, l) in net.leidingen.iter().enumerate() {
             let parts = ground_parts(net.lengte(i), step);
@@ -2200,7 +2200,7 @@ pub(super) fn outdated(ctx: &Ctx, terrains: &Terrains, designs: &[(String, Vec<s
         }
         if why.is_empty() {
             let mut now = g.net.clone();
-            now.sample_ground(&mut |p| ground.sample(ctx.to_drawing(ctx.coordinates(p))).map(|(_, z)| z / ctx.f), super::settings().step.max(0.5));
+            now.sample_ground(&mut |p| ground.sample(ctx.to_drawing(ctx.coordinates(p))).map(|(_, z)| z / ctx.f), super::as_chosen().step.max(0.5));
             if (0..now.leidingen.len()).any(|i| !now.leidingen[i].grond_onvolledig && now.leidingen[i].drawn.as_ref().is_some_and(|d| d.cover.is_some() && !d.on_same_ground)) {
                 why.push(tr("maaiveld boven een leiding gewijzigd", "ground above a pipe changed").into());
             }
@@ -2208,7 +2208,7 @@ pub(super) fn outdated(ctx: &Ctx, terrains: &Terrains, designs: &[(String, Vec<s
         }
         if why.is_empty() {
             match Grond::new(ctx, terrains, &g) {
-                Ok(mut ground) => why.extend(ground.next_update(&g, super::settings().step.max(0.5))),
+                Ok(mut ground) => why.extend(ground.next_update(&g, super::as_chosen().step.max(0.5))),
                 Err(e) => why.push(e),
             }
         }
@@ -5661,7 +5661,7 @@ pub fn import(opt: &super::CivielOptions, path: &std::path::Path) -> Result<Stri
     for (c, f) in &data {
         api::note(c, f.len());
     }
-    let msg = crate::riolering::place(&site, &data, &opt.nlcs)?;
+    let msg = crate::riolering::place(&site, &data, &opt.nlcs.clone().following(crate::discipline::GWSW)?)?;
     Ok(format!("{} ({})", msg, path.file_name().and_then(|n| n.to_str()).unwrap_or("")))
 }
 

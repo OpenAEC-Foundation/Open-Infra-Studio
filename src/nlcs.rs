@@ -287,6 +287,7 @@ pub fn layer(obj: &Object, status: Status, discipline: &str, element: Element) -
         Element::G | Element::T => (of_object(), false),
     };
     let linetype = pick(&|s| !continuous && !s.linetype.is_empty()).map(|s| s.linetype.clone()).unwrap_or_else(|| "CONTINUOUS".into());
+    let discipline = if obj.group == "AL" { "XX" } else { discipline };
     LayerSpec {
         name: format!("{}-{}-{}-{}-{}", status.code(), discipline, obj.group, obj.name, element.code()),
         color,

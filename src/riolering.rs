@@ -338,7 +338,7 @@ mod tests {
             };
             bridge::with_command_context(target, None, None, || {
                 place(&area(20.0), &pipe("GemengdRiool"), &NlcsOptions::default()).unwrap();
-                let combined = "B-XX-RI-GWA_RIOOLLEIDING-G".to_string();
+                let combined = "B-WE-RI-GWA_RIOOLLEIDING-G".to_string();
                 assert_eq!(drawn(), [(combined.clone(), 105_010.0)]);
                 place(&area(40.0), &pipe("DIT_riool"), &NlcsOptions::default()).unwrap();
                 assert_eq!(drawn(), [(combined.clone(), 105_020.0)]);

@@ -312,7 +312,7 @@ impl Things {
         let datum = Tracer::common_datum(&shown, &kinds, datum_of(&surface.reference()), project);
         let ground = if shown.is_empty() { None } else { Ground::of(terrains, ctx.f).ok().flatten() };
         let sewers_reference = sewers.reference(&surface.reference(), lines, strip, ctx.f);
-        Ok(Things { looks: Looks::new(region, ctx.opt.nlcs.scale, ctx.f), shown, sewers, ground_reference: surface.reference(), sewers_reference, kinds, ground, datum })
+        Ok(Things { looks: Looks::new(region, ctx.opt.nlcs.scale, ctx.f).as_in_the_drawing(), shown, sewers, ground_reference: surface.reference(), sewers_reference, kinds, ground, datum })
     }
 
     pub fn fingerprint(&self) -> Option<String> {

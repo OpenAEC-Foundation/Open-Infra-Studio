@@ -121,7 +121,7 @@ def main():
         relayer(w2, "R")
         b = w2["bounds"]
         cx, cy = (b["min"][0] + b["max"][0]) / 2, b["max"][1] + 3
-        made = mcp.OCS.request("entities_create", {"document_id": d, "entities": [{"type": "LwPolyline", "vertices": [[cx - 10, cy], [cx + 10, cy], [cx + 10, cy + 2.5], [cx - 10, cy + 2.5]], "closed": True, "layer": "N-XX-VH-GESLOTENVERHARDING_ASFALT-G"}]})
+        made = mcp.OCS.request("entities_create", {"document_id": d, "entities": [{"type": "LwPolyline", "vertices": [[cx - 10, cy], [cx + 10, cy], [cx + 10, cy + 2.5], [cx - 10, cy + 2.5]], "closed": True, "layer": "N-WE-VH-GESLOTENVERHARDING_ASFALT-G"}]})
         path_handle = made["result"]["handles"][0]
         mcp.OCS.request("xdata_set", {"document_id": d, "app": "OPENINFRA", "handles": [path_handle], "data": [{"code": 1000, "value": "objecttype=wegdeel"}, {"code": 1000, "value": "functie=fietspad"}]})
         out = mcp.OCS.run("GIS_BGT_MUTATION", timeout=300)

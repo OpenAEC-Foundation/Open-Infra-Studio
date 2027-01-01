@@ -45,7 +45,10 @@ pub fn parse(text: &str) -> Result<Placement, String> {
     p.rotation = a.f64("ROTATION")?.unwrap_or(0.).to_radians();
     p.scale = a.f64("SCALE")?.unwrap_or(500.);
     p.status = a.str("STATUS").unwrap_or("N").to_uppercase();
-    p.discipline = a.str("DISCIPLINE").unwrap_or("XX").to_uppercase();
+    p.discipline = match a.str("DISCIPLINE") {
+        Some(given) => given.to_uppercase(),
+        None => crate::discipline::in_the_drawing(crate::discipline::DESIGN)?.into(),
+    };
     for key in a.keys() {
         if let Some(param) = item.parameters.iter().find(|x| x.key.to_uppercase() == key) {
             p.values
