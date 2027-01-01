@@ -1125,8 +1125,9 @@ impl Net {
             .filter_map(|(i, number)| {
                 let l = &self.leidingen[i];
                 let drawn = l.drawn.as_ref()?;
-                let (from, to) = (drawn.bobs, l.bobs()?);
-                (invert_changed(from.0, to.0) || invert_changed(from.1, to.1)).then(|| Moved { pipe: self.naam_leiding(i), number, named: drawn.named, from, to })
+                let saved = |(start, end)| (saved_level(start), saved_level(end));
+                let (from, to) = (saved(drawn.bobs), saved(l.bobs()?));
+                (from != to).then(|| Moved { pipe: self.naam_leiding(i), number, named: drawn.named, from, to })
             })
             .collect()
     }
@@ -1912,7 +1913,7 @@ impl Grond {
             return vec![t!("CIV_SEWER_UPDATE werkt {} nu niet bij: {}", "CIV_SEWER_UPDATE will not update {} now: {}", g.net.naam, why)];
         }
         let moved = next.net.moved();
-        let moves = (!moved.is_empty()).then(|| t!("CIV_SEWER_UPDATE legt {} leiding(en) anders: {}", "CIV_SEWER_UPDATE lays {} pipe(s) differently: {}", moved.len(), moved_pipes(&moved)));
+        let moves = (!moved.is_empty()).then(|| t!("CIV_SEWER_UPDATE legt {} leiding(en) anders: {}", "CIV_SEWER_UPDATE lays {} pipe(s) differently: {}", moved.len(), moved_pipes(&moved).join("; ")));
         self.other_ground(&next).into_iter().chain(moves).collect()
     }
 
@@ -2103,8 +2104,8 @@ fn saved_invert(z: f64) -> String {
     format!("{z:.4}")
 }
 
-fn invert_changed(a: f64, b: f64) -> bool {
-    a != b && saved_invert(a) != saved_invert(b)
+fn saved_level(z: f64) -> f64 {
+    saved_invert(z).parse().unwrap_or(z)
 }
 
 struct Moved {
@@ -2136,28 +2137,28 @@ fn first_few(pipes: &[String]) -> String {
     pipes[..pipes.len().min(PIPES_IN_REPLY)].join("; ") + &more
 }
 
-fn moved_pipes(moved: &[Moved]) -> String {
+fn moved_pipes(moved: &[Moved]) -> Vec<String> {
     let mut lines: Vec<_> = moved.iter().filter(|m| m.named).map(Moved::describe).collect();
     let mut others = moved.iter().filter(|m| !m.named);
     lines.extend(others.by_ref().take(20).map(Moved::describe));
     let more = moved.len() - lines.len();
     if more > 0 {
         let changes = others.flat_map(|m| [(m.from.0, m.to.0), (m.from.1, m.to.1)]);
-        let (lo, hi) = changes.filter(|&(a, b)| invert_changed(a, b)).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), (a, b)| (lo.min(b - a), hi.max(b - a)));
+        let (lo, hi) = changes.filter(|(a, b)| a != b).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), (a, b)| (lo.min(b - a), hi.max(b - a)));
         lines.push(t!(
             "Nog {} leiding(en) met een BOB-wijziging van {} tot {} m.",
             "{} more pipe(s) with invert changes from {} to {} m.",
             more, nap(lo, 4), nap(hi, 4)
         ));
     }
-    lines.join("\n")
+    lines
 }
 
 fn moved_text(moved: &[Moved]) -> String {
     if moved.is_empty() {
         return String::new();
     }
-    t!("\nGewijzigde BOB’s\n{}", "\nChanged inverts\n{}", moved_pipes(moved))
+    t!("\nGewijzigde BOB’s\n{}", "\nChanged inverts\n{}", moved_pipes(moved).join("\n"))
 }
 
 fn moved_data<'a>(sewer: &'a str, moved: &'a [Moved]) -> impl Iterator<Item = Value> + 'a {
@@ -5218,7 +5219,8 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
     let mut csv = String::from(tr("Riool;Soort;Ernst;Object;X;Y;Bevinding\n", "Sewer;Kind;Severity;Object;X;Y;Finding\n"));
     for (net, b) in &findings {
         let [x, y] = ctx.coordinates(b.xy);
-        csv.push_str(&format!("{net};{};{};{};{};{};{}\n", finding_word(b.soort), finding_word(b.ernst), b.object, dec(x, 3), dec(y, 3), b.tekst.replace(';', ",")));
+        let row = [net, finding_word(b.soort), finding_word(b.ernst), &b.object, &dec(x, 3), &dec(y, 3), &b.tekst];
+        csv.push_str(&(row.map(csv_field).join(";") + "\n"));
     }
     let slug = checked.join("_").replace(' ', "_").to_lowercase();
     let csv_path = bridge::beside_drawing(&format!("riooltoets_{slug}.csv"));
