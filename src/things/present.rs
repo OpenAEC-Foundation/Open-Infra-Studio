@@ -139,7 +139,7 @@ pub fn named(mut found: BTreeMap<String, Present>, kinds: &Kinds) -> Result<Vec<
             present.added = if near::routes(personal).reader.is_some_and(|r| r.made_here) {
                 tr("Door jou toegevoegd, niet door ons gecontroleerd.", "Added by you, not checked by us.")
             } else {
-                tr("Meegekomen met deze tekening, niet door ons gecontroleerd.", "Added with this drawing, not checked by us.")
+                tr("Niet uit onze lijst, niet door ons gecontroleerd.", "Not from our list, not checked by us.")
             };
             if personal.attribution.trim().is_empty() {
                 present.attribution.clear();

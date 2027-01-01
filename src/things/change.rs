@@ -211,7 +211,9 @@ fn say(kind: Option<&Kind>, property: &str, v: &Option<Value>) -> String {
         Value::Text(t) if property == SHAPE && t == "source" => tr("zoals de bron levert", "as the source delivers").into(),
         Value::Text(t) if property == SHAPE => tr("in de tekening veranderd", "changed in the drawing").into(),
         Value::Text(t) if told.is_some_and(|p| p.value_type() == ValueType::Date) => {
-            super::moment::local(t).map_or_else(|| super::moment::for_people(t, language()), |d| d.format("%Y-%m-%d %H:%M").to_string())
+            let day = super::moment::day_in(t, chrono_tz::UTC);
+            let clock = super::moment::local(t).filter(|_| day.is_none()).map(|d| d.format("%Y-%m-%d %H:%M").to_string());
+            clock.unwrap_or_else(|| super::moment::for_people(day.as_deref().unwrap_or(t), language()))
         }
         Value::Text(t) => told.map_or_else(|| t.clone(), |p| p.text_name(t, language())),
         Value::Table(rows) => format!("{} {}", rows.len(), tr("rijen", "rows")),

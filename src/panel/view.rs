@@ -70,9 +70,29 @@ pub fn def(panel: &Panel) -> PanelDef {
     finished(out)
 }
 
+fn on_one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn preview(text: &str, room: usize) -> String {
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = on_one_line(text);
     if line.chars().count() <= room { line } else { format!("{}…", line.chars().take(room - 1).collect::<String>()) }
+}
+
+fn told_apart(name: &str, beside: &[String], room: usize) -> String {
+    let letters: Vec<char> = name.chars().collect();
+    let shared = |other: &String| letters.iter().zip(other.chars()).take_while(|(one, another)| **one == *another).count();
+    let differs_at = beside.iter().filter(|other| *other != name).map(shared).max().unwrap_or(0);
+    if letters.len() <= room || differs_at < room - 1 {
+        return preview(name, room);
+    }
+    let differs_at = differs_at.min(letters.len() - 1);
+    let most = room - 2;
+    let word = letters[..differs_at].iter().rposition(|letter| !letter.is_alphanumeric()).map_or(0, |gap| gap + 1);
+    let from = if differs_at - word < most - 1 { word } else { differs_at };
+    let end = preview(&letters[from..].iter().collect::<String>(), most);
+    let start: String = letters[..room - 1 - end.chars().count()].iter().collect();
+    format!("{}…{end}", start.trim_end())
 }
 
 fn table(id: &str, headers: Vec<String>, rows: Vec<Vec<String>>, columns: Vec<TableColumnKind>) -> DialogControl {
@@ -138,11 +158,13 @@ fn thing(panel: &Panel, out: &mut Out) {
             }
         }
         let selected = chosen::row(panel).filter(|r| r.table() == id);
-        let cells = rows.into_iter().map(|r| {
+        let names: Vec<String> = rows.iter().map(|r| on_one_line(&r.name)).collect();
+        let cells = rows.iter().zip(&names).map(|(r, name)| {
             let arrow = if selected.is_some_and(|s| s.property == r.property) { "▸ " } else { "" };
             let mark = if r.own { "* " } else { "" };
-            let name = format!("{arrow}{mark}{}", r.name);
-            vec![preview(&name, 16), preview(&r.value, 25)]
+            let before = format!("{arrow}{mark}");
+            let name = told_apart(name, &names, 16 - before.chars().count());
+            vec![format!("{before}{name}"), preview(&r.value, 25)]
         }).collect();
         let headers = [tr("Eigenschap", "Property"), tr("Waarde", "Value")];
         out.widths.insert(id.into(), vec![2, 3]);
@@ -172,7 +194,7 @@ fn thing(panel: &Panel, out: &mut Out) {
         }
     }
     if c.rows.iter().any(|r| r.own) {
-        out.controls.push(said(TextStyle::Muted, tr("* Zelf gewijzigd", "* Changed by you")));
+        out.controls.push(said(TextStyle::Muted, tr("* Gewijzigd in deze tekening", "* Changed in this drawing")));
     }
     if chosen::row(panel).is_none() {
         out.controls.push(said(TextStyle::Muted, tr("Kies een regel voor de hele waarde en de herkomst.", "Choose a row for the full value and its source.")));

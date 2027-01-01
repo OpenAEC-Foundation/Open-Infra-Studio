@@ -344,7 +344,7 @@ fn title(kind: &Kind, record: &Record) -> String {
         _ => None,
     });
     let source = record.origin.as_ref().and_then(|o| o.source.as_deref());
-    let name = names.chain(source).map(str::trim).find(|s| !s.is_empty() && !says_unknown(s) && Uuid::parse_str(s).is_err());
+    let name = names.map(str::trim).filter(|name| Uuid::parse_str(name).is_err()).chain(source.map(str::trim)).find(|s| !s.is_empty() && !says_unknown(s));
     let kind = kind_name(kind);
     match name {
         Some(name) => format!("{kind}\n{name}"),
