@@ -5,6 +5,7 @@ AANSLUITPUT	connection chamber
 AANVOER	supply
 AARDING	earthing
 ABRI	bus shelter
+AFSCHEIDER	separator
 AFSLUITER	valve
 AFSLUITPAAL	bollard
 AFVAL APART PLAATS	waste collection point
@@ -30,6 +31,7 @@ BEBOUWING_HUISNUMMER	house number
 BEBOUWING_STRAATNAAM	street name
 BEEK	stream
 BEGROEID	vegetation
+BELUCHTING	venting
 BEPLANTING	planting
 BERM	verge
 BESCHOEIING	revetment
@@ -81,6 +83,7 @@ CALAMITEITENDOORSTEEK	emergency crossing
 CAMERA	camera
 CEMENTBETON	concrete
 CHEMIE	chemicals
+COMBIKOLK	combined road and kerb gully
 CONSTRUCTIELIJN	construction line
 CONTAINER	container
 CONTOUR	outline
@@ -100,6 +103,8 @@ DIJK	dike
 DIJKPAAL	dike marker
 DIVERSEN	miscellaneous
 DOORSNEDE	section
+DOORSPOELPUT	flushing chamber
+DOORSPUITPUT	jetting chamber
 DRAADRASTER	wire fence
 DRAIN	drain
 DRAINAGE	drainage
@@ -122,6 +127,7 @@ FAUNAVOORZIENING	wildlife measure
 FIETSENKLUIS	bicycle locker
 FIETSENREK	bicycle rack
 FIETSPAD	cycle path
+FILTERPUT	filter chamber
 FLITSER	speed camera
 FLYOVER	flyover
 FONTEIN	fountain
@@ -197,6 +203,7 @@ HUISNUMMER	house number
 HULP	auxiliary
 HULPLIJN	guide line
 HULPSTUK	fitting
+INFILTRATIE	infiltration
 INFILTRATIERESERVOIR	infiltration basin
 INFORMATIEBORD	information board
 INRIT	driveway
@@ -224,6 +231,7 @@ KROON	crown
 KRUIDENRIJK	herb-rich
 KRUIN	crest
 KRUISING	crossing
+KRUISINGSPUT	crossing chamber
 KUNSTMATIG	artificial
 KUNSTOBJECT	work of art
 KUNSTSTOF	synthetic
@@ -249,6 +257,7 @@ LOOF	broadleaf
 LOOFBOS	broadleaved woodland
 LOZELEIDING	disused pipe
 LOZEPUT	disused manhole
+LOZINGSPUNT	discharge point
 LUIFEL	canopy
 MAAIVELD	ground level
 MANTELBUIS	duct
@@ -279,6 +288,7 @@ ONDERGRONDS	underground
 ONDERLAAG	base course
 ONDERZOEK	survey
 ONTGRAVINGSVAK	excavation area
+ONTSTOPPINGSSTUK	rodding eye
 ONVERHARD	unpaved
 OPEN VEGETATIE	open vegetation
 OPENBAARTOILET	public toilet
@@ -331,6 +341,7 @@ RADARMAST	radar mast
 RASTER	wire fence
 RECLAMEBORD	advertising board
 RECLAMEZUIL	advertising column
+REINIGENDEPUT	self-cleansing manhole
 REMMINGSWERK	fender
 RESERVOIR	reservoir
 RETOUR	return
@@ -353,6 +364,7 @@ SCHELPEN	shells
 SCHERM	screen
 SCHUUR	shed
 SENSOR	sensor
+SEPTICTANK	septic tank
 SIERBESTRATING	decorative paving
 SILO	silo
 SIRENE	siren
@@ -386,9 +398,11 @@ STRUIK	shrub
 STRUIKEN	shrubs
 STRUIKROZEN	shrub roses
 STUW	weir
+STUWPUT	weir chamber
 TALUD	slope
 TALUDARCERING	slope hatching
 TANGENTPUNT	tangent point
+TANK	tank
 TEELAARDE	topsoil
 TEEN	toe of slope
 TEGEL	tiles
@@ -410,6 +424,7 @@ TRAP	stairs
 TREIN	train
 TRIANGULATIE	terrain surface
 TROTTOIRBAND	kerb
+TROTTOIRKOLK	kerb gully
 TUNNEL	tunnel
 TUNNELDEEL	part of a tunnel
 TUSSENLAAG	binder course
@@ -421,6 +436,7 @@ VEGETATIEOBJECT	vegetation
 VERBINDING	connection
 VERBINDINGSWEG	connecting road
 VERBLINDINGSWERING	glare screen
+VERDEKTEPUT	buried manhole
 VERDIEPING	upper floor
 VERKANTING	superelevation
 VERKEERSBORD	traffic sign
@@ -433,6 +449,7 @@ VERKEERSTEKEN	traffic sign
 VERKLARING	explanation
 VERLOOPBAND	transition kerb
 VERWIJZING	reference
+VET	grease
 VIADUCT	viaduct
 VIJVER	pond
 VISPASSAGE	fish pass
@@ -474,6 +491,7 @@ WEGMARKERING	road marking
 WEGMEUBILAIR	road furniture
 WEGWIJZER	signpost
 WERK	works
+WERVELPUT	vortex chamber
 WIJK	district
 WIJN	vines
 WIJNGAARDEN	vineyard
@@ -485,12 +503,14 @@ WINDTURBINE	wind turbine
 WOONERF	home zone
 ZAND	sand
 ZANDCEMENTSTABILISATIE	cement-stabilised sand
+ZANDVANGPUT	silt trap
 ZANDVERSTUIVING	drifting sand
 ZEE	sea
 ZENDMAST	radio mast
 ZETTING	settlement
 ZHS	extra high voltage
 ZICHTRUIMTE	sight clearance
+ZINKERPUT	siphon chamber
 ZITBANK	bench
 ZOAB	porous asphalt
 ZONNEPANEEL	solar panel
