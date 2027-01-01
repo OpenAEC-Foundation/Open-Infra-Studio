@@ -8,8 +8,10 @@ use crate::hoogte::nap;
 use crate::lang::tr;
 
 pub(super) const SIZE: [f32; 2] = [460.0, 204.0];
-pub(super) const WARNINGS: [f32; 2] = [920.0, 16.0 * WARNING_LINES as f32];
-const WARNING_LINES: usize = 4;
+pub(super) const WARNINGS: [(&str, usize); 2] = [("warnings", 2), ("many_warnings", MOST_WARNINGS)];
+pub(super) const WARNING_WIDTH: f32 = 920.0;
+pub(super) const WARNING_HEIGHT: f32 = 16.0;
+const MOST_WARNINGS: usize = 4;
 const LEFT: f64 = 40.0;
 const BOTTOM: f64 = 18.0;
 const TOP: f64 = 8.0;
@@ -19,7 +21,7 @@ const GROUND: [u8; 3] = [90, 150, 70];
 const WATER: [u8; 3] = [60, 150, 230];
 const LOAD: [u8; 3] = [210, 90, 180];
 const SLIP: [u8; 3] = [235, 70, 60];
-const ATTENTION: [u8; 3] = [214, 124, 20];
+const ATTENTION: [u8; 3] = [200, 100, 0];
 
 struct Scale {
     x: [f64; 2],
@@ -71,11 +73,11 @@ fn text(at: [f32; 2], text: String, size: f32, color: [u8; 3]) -> Mark {
 }
 
 pub(super) fn warnings(mut lines: Vec<String>) -> Vec<Mark> {
-    if lines.len() > WARNING_LINES {
-        let rest = lines.split_off(WARNING_LINES - 1).join(" ");
+    if lines.len() > MOST_WARNINGS {
+        let rest = lines.split_off(MOST_WARNINGS - 1).join(" ");
         lines.push(rest);
     }
-    lines.into_iter().enumerate().map(|(i, line)| text([0.0, 16.0 * i as f32], line, 12.0, ATTENTION)).collect()
+    lines.into_iter().enumerate().map(|(i, line)| text([0.0, WARNING_HEIGHT * i as f32], line, 12.0, ATTENTION)).collect()
 }
 
 impl Form {

@@ -607,21 +607,6 @@ fn described(calculation: &Calculation, ctx: &Ctx) -> Vec<Vec<(f64, String)>> {
     out
 }
 
-fn pieces(text: &str, most: usize) -> Vec<String> {
-    let letters: Vec<char> = text.chars().collect();
-    let mut out = Vec::new();
-    let mut from = 0;
-    while from < letters.len() {
-        let mut to = (from + most).min(letters.len());
-        while to < letters.len() && (letters[to].is_whitespace() || letters[to - 1].is_whitespace()) {
-            to -= 1;
-        }
-        out.push(letters[from..to].iter().collect());
-        from = to;
-    }
-    out
-}
-
 pub fn stability_command(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> Result<String, String> {
     let profile = sample(opt, &req.place, req.surface, req.extend)?;
     draw(opt, &calculate(opt, profile.into(), req, progress)?)
@@ -687,10 +672,9 @@ pub fn draw(opt: &CivielOptions, calculation: &Calculation) -> Result<String, St
         ("middelpunt_x", format!("{:.2}", c.xc)),
         ("middelpunt_z", format!("{:.2}", c.zc)),
         ("straal_m", format!("{:.2}", c.r)),
+        ("opdracht", asked.clone()),
     ];
-    let parts = pieces(&asked, 200);
-    let parts: Vec<(String, String)> = parts.into_iter().enumerate().map(|(i, part)| (if i == 0 { "opdracht".into() } else { format!("opdracht_{}", i + 1) }, part)).collect();
-    let data = bridge::object_data(values.iter().map(|(key, v)| (*key, v.clone())).chain(parts.iter().map(|(key, v)| (key.as_str(), v.clone()))));
+    let data = bridge::whole_object_data(values)?;
     let (fx0, fx1, fy0, fy1) = (at[0] - head, gx(x1), at[1], gy(zhi) + top);
     out.put(&frame, [coloured(vec![[fx0, fy0], [fx1, fy0], [fx1, fy1], [fx0, fy1]], true, &frame, k, None, Some(&data))]);
     let mut z = zlo;
@@ -755,11 +739,13 @@ pub fn draw(opt: &CivielOptions, calculation: &Calculation) -> Result<String, St
     for g in &main.grid {
         out.put(&circle_l, [coloured(vec![[gx(g[0]) - 0.2 * k, gy(g[1])], [gx(g[0]) + 0.2 * k, gy(g[1])]], false, &circle_l, k, Some((150, 150, 150)), None)]);
     }
-    let f_text = calculation.factor_that_may_be_lower().unwrap_or_else(|| format!("{} ({})", factor(crit.f), req.method.label()));
+    let may_be_lower = calculation.factor_that_may_be_lower();
+    let f_and_method = format!("{} ({})", factor(crit.f), req.method.label());
+    let title = format!("{name}: {}", may_be_lower.as_ref().map_or_else(|| f_and_method.clone(), |f| format!("{f} · {}", req.method.label())));
+    let f_text = may_be_lower.unwrap_or(f_and_method);
     let beside_the_frame = ce[0] + 30.0 * k > fx1;
     let f_side = if beside_the_frame { -2.0 * k } else { 2.0 * k };
     out.put(&circle_t, [side_text(&ctx, [ce[0] + f_side, ce[1] + 2.0 * k], &f_text, 2.5, &circle_t, beside_the_frame)]);
-    let title = format!("{name}: {} ({})", factor(crit.f), req.method.label());
     out.put(&frame_t, [side_text(&ctx, [fx0, fy1 + 20.0 * k + lift], &title, 3.5, &frame_t, false)]);
     let outer = outer_water(sec);
     let mut boundary = calculation.profile.gap_warning().map(|gap| gap + "\n").unwrap_or_default() + &limits.warning();

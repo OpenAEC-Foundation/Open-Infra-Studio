@@ -52,8 +52,8 @@ impl Form {
         self.known.clear();
         let columns = DialogRow::new(vec![fixed(sketch::SIZE[0], self.section_side()), share(1, Control::column(self.layer_side()))]);
         let calculate = tr("Berekenen", "Calculate");
-        let [width, height] = sketch::WARNINGS;
-        let said = Control::sized(ControlWidth::Fill(1), vec![label("status", String::new()), Control::Sketch { id: "warnings".into(), width, height, items: Vec::new() }]);
+        let warnings = sketch::WARNINGS.map(|(id, lines)| Control::Sketch { id: id.into(), width: sketch::WARNING_WIDTH, height: sketch::WARNING_HEIGHT * lines as f32, items: Vec::new() });
+        let said = Control::sized(ControlWidth::Fill(1), [label("status", String::new())].into_iter().chain(warnings).collect());
         let lengthen = plain("lengthen", tr("Doorsnede verlengen en opnieuw berekenen", "Lengthen the section and calculate again"));
         let answer = DialogRow::new(vec![said, lengthen, button("calculate", calculate, ButtonStyle::Primary), plain("not_yet", calculate)]);
         let mut dialog = DialogDef::new(title())
@@ -194,7 +194,12 @@ impl Form {
         let calculation = self.result.as_ref().map(|(_, c)| c);
         say("water_note", self.water_text());
         values.insert("sketch".into(), Value::Sketch(self.sketch()));
-        values.insert("warnings".into(), Value::Sketch(sketch::warnings(self.warnings())));
+        let warnings = sketch::warnings(self.warnings());
+        let fitting = sketch::WARNINGS.iter().position(|(_, lines)| warnings.len() <= *lines);
+        for (i, (id, _)) in sketch::WARNINGS.iter().enumerate() {
+            values.insert(format!("{id}:visible"), Value::Visible(fitting == Some(i)));
+            values.insert((*id).into(), Value::Sketch(warnings.clone()));
+        }
         let ready = asked.is_ok() && !self.calculating;
         values.insert("calculate".into(), Value::Visible(ready));
         values.insert("not_yet".into(), Value::Visible(!ready));
