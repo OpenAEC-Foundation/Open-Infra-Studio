@@ -67,7 +67,8 @@ fn not_taken_over(fields: &mut Vec<Control>, lost: &[String], unused: &[String],
     if lost.is_empty() && unused.is_empty() {
         return;
     }
-    fields.push(Control::StyledText { text: tr("Niet overgenomen", "Not taken over").into(), style: TextStyle::Strong, align_h: None });
+    let how_many = if lost.len() > 1 { format!(" ({})", lost.len()) } else { String::new() };
+    fields.push(Control::StyledText { text: format!("{}{how_many}", tr("Niet overgenomen", "Not taken over")), style: TextStyle::Strong, align_h: None });
     let warning = |text: String| Control::StyledText { text, style: TextStyle::Warning, align_h: None };
     fields.extend(lost.iter().take(LOST_AT_MOST).map(|line| warning(meaning::in_short(line))));
     if further > 0 {

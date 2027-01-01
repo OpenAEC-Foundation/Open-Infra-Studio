@@ -1611,7 +1611,7 @@ impl BuiltinPlugin for OpenInfra {
 
     fn on_notification_with_host(&mut self, host: &mut dyn HostApi, _command_id: Option<u64>, notification: HostNotification) {
         bridge::follow(host, &notification, notice);
-        if matches!(notification, HostNotification::TabActivated { .. }) { sources::window::another_drawing_in_front(); }
+        sources::window::notice_of_the_host(host, &notification);
         panel::notify(host, &notification);
         typed::notice(host, &notification);
         answer_held(host);

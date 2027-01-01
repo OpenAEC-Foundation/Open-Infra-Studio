@@ -26,7 +26,7 @@ use ocs_plugin_api::dialog::{
     ControlWidth, DialogActionResponse as Act, DialogControl as Control, DialogDef, DialogEvent, DialogResponse, DialogRow, DialogValue as Value,
     TextStyle, VerticalAlign,
 };
-use ocs_plugin_api::host::{CommandStep, HostApi, InteractiveCommand};
+use ocs_plugin_api::host::{CommandStep, HostApi, HostNotification, InteractiveCommand};
 use ocs_plugin_api::ipc::protocol::PluginRequest;
 use sample::Session;
 
@@ -100,39 +100,66 @@ struct Window {
 
 struct Opened(Option<Window>);
 
-static INTERRUPTED: Mutex<Option<Window>> = Mutex::new(None);
+struct Interrupted {
+    window: Window,
+    comes_back: bool,
+}
+
+static INTERRUPTED: Mutex<Option<Interrupted>> = Mutex::new(None);
 
 impl Drop for Opened {
     fn drop(&mut self) {
         let Some(window) = self.0.take() else { return };
-        *INTERRUPTED.lock().unwrap() = Some(window);
-        std::thread::spawn(|| carry_on(true));
+        *INTERRUPTED.lock().unwrap() = Some(Interrupted { window, comes_back: false });
+        std::thread::spawn(|| tell_what_it_waits_for(true));
     }
 }
 
 fn interrupted_in() -> Option<bridge::Target> {
-    INTERRUPTED.lock().unwrap().as_ref().map(|window| window.target.clone())
+    INTERRUPTED.lock().unwrap().as_ref().map(|interrupted| interrupted.window.target.clone())
 }
 
-fn carry_on(behind_the_other_command: bool) {
+fn tell_what_it_waits_for(just_interrupted: bool) {
     let Some((own, front)) = interrupted_in().zip(bridge::in_front()) else { return };
     let here = own.opened() == front.opened();
-    let values = HashMap::from([("notice".into(), Value::Text(if own.is_closed() { its_drawing_is_closed().into() } else { belongs_to(&own) }))]);
+    let waits_for = if own.is_closed() { its_drawing_is_closed().into() } else if here { another_command().into() } else { belongs_to(&own) };
     bridge::with_command_context(front, None, None, || {
-        let shown = (behind_the_other_command || !here) && bridge::panel_updated(title(), values);
-        if interrupted_in().is_none_or(|window| window.opened() != own.opened()) {
-            return;
+        let shown = bridge::panel_updated(title(), HashMap::from([("notice".into(), Value::Text(waits_for))]));
+        {
+            let mut interrupted = INTERRUPTED.lock().unwrap();
+            let Some(this) = interrupted.as_mut().filter(|this| this.window.target.opened() == own.opened()) else { return };
+            if just_interrupted && !shown {
+                *interrupted = None;
+                return;
+            }
+            this.comes_back = true;
         }
-        if here && (shown || !behind_the_other_command) {
-            let _ = bridge::execute("GIS_FORM_DRAFT");
+        if here {
+            let _ = bridge::run_unseen("REDRAW");
         }
     });
 }
 
-pub(crate) fn another_drawing_in_front() {
-    if interrupted_in().is_some() {
-        std::thread::spawn(|| carry_on(false));
+pub(crate) fn notice_of_the_host(host: &mut dyn HostApi, notification: &HostNotification) {
+    match notification {
+        HostNotification::TabActivated { .. } if interrupted_in().is_some() => {
+            std::thread::spawn(|| tell_what_it_waits_for(false));
+        }
+        HostNotification::CommandStateChanged { tab_id, command: None } => {
+            let comes_back = INTERRUPTED.lock().unwrap().as_ref().is_some_and(|this| this.comes_back && this.window.target.tab_id == *tab_id);
+            if comes_back && interrupted_in().zip(bridge::in_front()).is_some_and(|(own, front)| own.opened() == front.opened()) {
+                open(host);
+            }
+        }
+        _ => {}
     }
+}
+
+fn another_command() -> &'static str {
+    tr(
+        "Een andere opdracht onderbrak dit venster. Maak die opdracht af of druk op Esc, dan ga je hier verder. Je antwoorden blijven bewaard.",
+        "Another command interrupted this window. Finish that command or press Esc to carry on here. Your answers are kept.",
+    )
 }
 
 fn its_drawing_is_closed() -> &'static str {
@@ -161,7 +188,7 @@ pub fn open(host: &mut dyn HostApi) {
         return bridge::error(tr("De actieve tekening is nu niet te lezen.", "Cannot read the active drawing right now."));
     };
     let interrupted = INTERRUPTED.lock().unwrap().take();
-    if let Some(window) = interrupted.filter(|window| window.target.opened() == target.opened()) {
+    if let Some(Interrupted { window, .. }) = interrupted.filter(|this| this.window.target.opened() == target.opened()) {
         return bridge::start_interactive(host, Box::new(Opened(Some(Window { interrupted: true, ..window }))));
     }
     let mut drafts = store::listed()
