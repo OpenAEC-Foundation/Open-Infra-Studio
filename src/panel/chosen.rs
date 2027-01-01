@@ -246,6 +246,21 @@ fn rows_of(kind: &Kind, records: &[&Record], given: &dyn Fn(&str) -> bool) -> Ve
             unit: p.unit_for_people().to_owned(),
         });
     }
+    let mut columns = BTreeMap::new();
+    for record in records {
+        for (name, value) in record.source_columns() {
+            columns.entry(name).or_insert_with(Vec::new).push(record::source_label(name, value));
+        }
+    }
+    for (name, values) in columns {
+        let value = if values.len() == records.len() { same(values).unwrap_or_else(differ) } else { differ() };
+        rows.push(Row {
+            property: format!("source:{name}"), name: name.clone(), value,
+            by: layer_word(Layer::Supplied).into(), why: tr("Kolom van de bron", "Source column").into(),
+            detail: String::new(), raw: String::new(), supplied: None, own: false, terms: Vec::new(),
+            editable: false, number: false, unit: String::new(),
+        });
+    }
     rows
 }
 

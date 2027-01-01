@@ -46,6 +46,18 @@ fn is_label(view: &EntityType) -> bool {
     matches!(view, EntityType::Text(_))
 }
 
+pub(super) fn same_view(a: &EntityType, b: &EntityType) -> bool {
+    if identity::view_record_of(a) != identity::view_record_of(b) || super::body::role_of(a) != super::body::role_of(b) {
+        return false;
+    }
+    match (a, b) {
+        (EntityType::Mesh(a), EntityType::Mesh(b)) => a.vertices == b.vertices && a.faces == b.faces,
+        (EntityType::Hatch(a), EntityType::Hatch(b)) => a.paths == b.paths,
+        (EntityType::Text(_), EntityType::Text(_)) => plan::same_label(a, b),
+        _ => false,
+    }
+}
+
 impl Stand {
     fn corners(&self) -> impl Iterator<Item = XY> + '_ {
         self.anchor.into_iter().chain(self.placed.iter().flat_map(plan::first_corners))
@@ -114,10 +126,6 @@ impl Stands {
     pub fn share(&self, mut views: Vec<EntityType>) -> Shared {
         let name = |view: &EntityType| identity::view_of(view).map(|(thing, _)| thing).unwrap_or_default();
         let mut shared = Shared { of: self.all.iter().map(|_| Vec::new()).collect(), ..Shared::default() };
-        if self.all.len() == 1 && views.iter().all(|view| name(view) == self.object) {
-            shared.of = vec![views];
-            return shared;
-        }
         views.sort_by_key(|view| view.common().handle.value());
         let taken_over = views.iter().any(|view| self.named.get(&name(view)) == Some(&0));
         let owner = |view: &EntityType| self.named.get(&name(view)).copied().or_else(|| (name(view) == self.object && !taken_over && !self.all.is_empty()).then_some(0));
@@ -127,11 +135,19 @@ impl Stands {
             let beneath = self.beneath(&view);
             let kind = plan::likeness(&view);
             let fewest = beneath.into_iter().min_by_key(|i| (alike.get(&(*i, kind.clone())).copied().unwrap_or(0), owner(&view) != Some(*i), *i));
+            let repeated = fewest.is_some_and(|i| shared.of[i].iter().any(|other| same_view(other, &view)));
+            let fewest = if repeated {
+                (0..self.all.len()).filter(|&i| !alike.contains_key(&(i, kind.clone())))
+                    .min_by_key(|i| (owner(&view) != Some(*i), *i))
+            } else {
+                fewest
+            };
             match fewest {
                 Some(i) => {
                     *alike.entry((i, kind)).or_default() += 1;
                     shared.of[i].push(view);
                 }
+                None if repeated => shared.gone.push(view),
                 None => loose.push(view),
             }
         }

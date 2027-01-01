@@ -205,7 +205,7 @@ pub enum Note {
     ToldTwice { objects: Vec<ToldTwice> },
     NotListed { files: Vec<String> },
     HeightsDisagree { form: String, file: String },
-    FiledInOneSquare { looked_metres: f64, absent: Vec<String>, too_many: bool },
+    FiledInOneSquare { looked_metres: f64, absent: Vec<String>, too_many: bool, older: Vec<String> },
     CodePageAssumed { says: String },
     EarlierCompanion { says: String },
     SheetOrder { says: String },
@@ -366,17 +366,24 @@ impl Delivery {
 
     pub fn filed_in_one_square(&self) -> Option<String> {
         const NAMED: usize = 3;
-        let (looked_metres, absent, too_many) = self.notes.iter().find_map(|note| match note {
-            Note::FiledInOneSquare { looked_metres, absent, too_many } => Some((looked_metres.round(), absent, *too_many)),
+        let (looked_metres, absent, too_many, older) = self.notes.iter().find_map(|note| match note {
+            Note::FiledInOneSquare { looked_metres, absent, too_many, older } => Some((looked_metres.round(), absent, *too_many, older)),
             _ => None,
         })?;
-        if too_many {
-            return Some(tr("De leverancier zet elk object in één vierkant. Voor de vierkanten ernaast is dit gebied te groot; aan de rand kunnen objecten ontbreken die daar staan.", "The supplier files each object in one square. This area is too large to read the squares beside it as well; at the edge, objects filed there can be missing.").to_owned());
+        let mut answer = if too_many {
+            tr("De leverancier zet elk object in één vierkant. Voor de vierkanten ernaast is dit gebied te groot; aan de rand kunnen objecten ontbreken die daar staan.", "The supplier files each object in one square. This area is too large to read the squares beside it as well; at the edge, objects filed there can be missing.").to_owned()
+        } else {
+            let looked = tr_format!("De leverancier zet elk object in één vierkant. De vierkanten tot {looked_metres} m om het gebied zijn meegelezen; een object dat vanuit een vierkant verderop tot hier reikt, kan ontbreken.", "The supplier files each object in one square. The squares up to {looked_metres} m around the area were read too; an object that reaches here from a square further away can be missing.");
+            let named = absent.iter().take(NAMED).cloned().collect::<Vec<_>>().join(", ");
+            let more = absent.len().checked_sub(NAMED).filter(|more| *more > 0).map_or(String::new(), |more| format!(" (+{more})"));
+            if absent.is_empty() { looked } else { format!("{looked} {} {named}{more}.", tr("Hier ernaast heeft de leverancier geen bestand:", "Beside the area the supplier has no file:")) }
+        };
+        if !older.is_empty() {
+            let count = if older.len() > meaning::NAMED_AT_MOST { format!("{} · ", older.len()) } else { String::new() };
+            let names = older.iter().take(meaning::NAMED_AT_MOST).cloned().collect::<Vec<_>>().join(", ");
+            answer.push_str(&format!("\n{} {count}{names}.", tr("Niet gelezen, oudere uitgave:", "Not read, older edition:")));
         }
-        let looked = tr_format!("De leverancier zet elk object in één vierkant. De vierkanten tot {looked_metres} m om het gebied zijn meegelezen; een object dat vanuit een vierkant verderop tot hier reikt, kan ontbreken.", "The supplier files each object in one square. The squares up to {looked_metres} m around the area were read too; an object that reaches here from a square further away can be missing.");
-        let named = absent.iter().take(NAMED).cloned().collect::<Vec<_>>().join(", ");
-        let more = absent.len().checked_sub(NAMED).filter(|more| *more > 0).map_or(String::new(), |more| format!(" (+{more})"));
-        Some(if absent.is_empty() { looked } else { format!("{looked} {} {named}{more}.", tr("Hier ernaast heeft de leverancier geen bestand:", "Beside the area the supplier has no file:")) })
+        Some(answer)
     }
 
     pub fn sheet_order(&self) -> Option<&str> {
@@ -916,8 +923,12 @@ impl<'a> Server<'a> {
         kinds.first().map(|kind| kind.shape)
     }
 
+    pub(super) fn kept_columns(&self) -> Option<&[String]> {
+        self.form.personal.then(|| self.form.meaning(&self.layer.name).and_then(|m| m.keep.as_deref()).unwrap_or_default())
+    }
+
     pub fn flat(&self, properties: Map<String, Json>) -> Map<String, Json> {
-        flat(properties, &self.read_by_name)
+        flat_columns(properties, &self.read_by_name, self.kept_columns())
     }
 
     pub fn cancelled(&self) -> bool {
@@ -1703,19 +1714,66 @@ fn box_in(area: &Area, to: &str, round: Option<f64>) -> Result<(Vec<[f64; 4]>, b
     Ok((boxes, approximate))
 }
 
+pub(super) fn append_property(out: &mut Map<String, Json>, name: String, value: Json, kept: Option<&[String]>) {
+    let Some(kept) = kept else {
+        out.insert(name, value);
+        return;
+    };
+    let Some(previous) = out.get_mut(&name) else {
+        out.insert(name, value);
+        return;
+    };
+    if meaning::blank(&value) { return; }
+    if meaning::blank(previous) {
+        *previous = value;
+        return;
+    }
+    if !kept.contains(&name) {
+        if !previous.is_array() { *previous = Json::Array(vec![previous.take()]); }
+        if let Json::Array(values) = previous { values.push(value); }
+        return;
+    }
+    let text = |v: &Json| meaning::text(v).unwrap_or_else(|| v.to_string());
+    if !previous.is_string() { *previous = Json::String(text(previous)); }
+    if let Json::String(existing) = previous {
+        existing.push_str("; ");
+        existing.push_str(&text(&value));
+    }
+}
+
+fn records(value: &Json) -> bool {
+    value.as_array().is_some_and(|rows| rows.iter().any(Json::is_object) && rows.iter().all(|row| row.is_null() || row.is_object()))
+}
+
 pub fn flat(properties: Map<String, Json>, read_by_name: &BTreeSet<String>) -> Map<String, Json> {
-    fn inside(name: &str, nested: Map<String, Json>, read_by_name: &BTreeSet<String>) -> Map<String, Json> {
-        flat(nested.into_iter().map(|(inner, value)| (format!("{name}.{inner}"), value)).collect(), read_by_name)
+    flat_columns(properties, read_by_name, None)
+}
+
+fn flat_columns(properties: Map<String, Json>, read_by_name: &BTreeSet<String>, kept: Option<&[String]>) -> Map<String, Json> {
+    fn inside(name: &str, nested: Map<String, Json>, read_by_name: &BTreeSet<String>, kept: Option<&[String]>) -> Map<String, Json> {
+        flat_columns(nested.into_iter().map(|(inner, value)| (format!("{name}.{inner}"), value)).collect(), read_by_name, kept)
     }
     let mut out = Map::new();
     for (name, value) in properties {
         match value {
             Json::Object(whole) if read_by_name.contains(&name) => {
-                out.extend(inside(&name, whole.clone(), read_by_name).into_iter().filter(|(inner, _)| read_by_name.contains(inner)));
+                out.extend(inside(&name, whole.clone(), read_by_name, kept).into_iter().filter(|(inner, _)| read_by_name.contains(inner)));
                 out.insert(name, Json::Object(whole));
             }
-            Json::Object(geometry) if geometry.contains_key("coordinates") => {}
-            Json::Object(nested) => out.extend(inside(&name, nested, read_by_name)),
+            Json::Object(nested) if kept.is_none() && nested.contains_key("coordinates") => {}
+            Json::Object(mut nested) => {
+                if nested.remove("coordinates").is_some() && nested.get("type").and_then(Json::as_str).and_then(super::gml::shape_named).is_some() {
+                    nested.remove("type");
+                }
+                out.extend(inside(&name, nested, read_by_name, kept));
+            }
+            mut rows if kept.is_some() && records(&rows) && !read_by_name.contains(&name) => {
+                for row in rows.as_array_mut().into_iter().flatten().filter_map(Json::as_object_mut) {
+                    for (field, value) in inside(&name, std::mem::take(row), read_by_name, kept) {
+                        append_property(&mut out, field, value, kept);
+                    }
+                }
+            }
             value => {
                 out.insert(name, value);
             }
@@ -1810,7 +1868,7 @@ impl Run<'_> {
 
     fn read(&self, mut feature: Json) -> Json {
         self.server.without_key_in_addresses(&mut feature);
-        if let Some(properties) = feature["properties"].as_object_mut().filter(|p| p.values().any(Json::is_object)) {
+        if let Some(properties) = feature["properties"].as_object_mut().filter(|p| p.values().any(|v| v.is_object() || self.server.form.personal && records(v))) {
             *properties = self.server.flat(std::mem::take(properties));
         }
         if self.north_first {

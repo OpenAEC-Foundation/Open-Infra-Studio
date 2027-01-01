@@ -606,7 +606,12 @@ pub fn point_cloud(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> 
         msg.push(' ');
         msg.push_str(&note);
     }
-    Ok(attached.tell(msg))
+    let mut result = attached.tell(msg);
+    if let Some(note) = cloud.noise_note() {
+        result.push(' ');
+        result.push_str(&note);
+    }
+    Ok(result)
 }
 
 fn missing_note(n: usize) -> Option<String> {

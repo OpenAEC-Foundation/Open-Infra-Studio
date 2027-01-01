@@ -112,7 +112,7 @@ pub(super) fn expand(properties: &mut Map<String, Value>) {
     let existing: BTreeSet<_> = properties.keys().map(|name| name.to_lowercase()).collect();
     for (name, value) in table.rows {
         if !existing.contains(&name.to_lowercase()) {
-            let private = columns::private(&Field { name: name.clone(), ..Field::default() });
+            let private = columns::private(&Field { name: name.clone(), ..Field::default() }, &[]);
             properties.insert(name, if private { Value::Null } else { Value::String(value) });
         }
     }

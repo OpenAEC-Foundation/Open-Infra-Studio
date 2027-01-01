@@ -65,7 +65,7 @@ pub enum UiMsg {
     Run(Tab),
     Compare { path: std::path::PathBuf, draw: bool },
     Property { property: Option<String>, group: Option<String>, only_selected: bool },
-    AskPointCloud { site: crate::gis::site::Site, cloud: crate::gis::pointcloud::Options, plan: crate::gis::pointcloud::Plan },
+    AskPointCloud { site: crate::gis::site::Site, initial: crate::gis::pointcloud::Options, cloud: crate::gis::pointcloud::Options, plan: crate::gis::pointcloud::Plan },
 }
 
 pub type Fallback = Box<dyn FnOnce() + Send>;

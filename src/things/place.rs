@@ -439,6 +439,20 @@ pub(crate) fn datum_of(thing: &Thing) -> (Option<Datum>, bool) {
     (count.into_iter().max_by_key(|(_, n)| *n).map(|(d, _)| d), missing)
 }
 
+pub(crate) fn source_columns(form: &Form, layer: &str, feature: &Json) -> serde_json::Map<String, Json> {
+    let Some(fields) = form.meaning(layer).filter(|_| form.personal).and_then(|m| m.keep.as_ref()) else { return Default::default() };
+    fields.iter().map(|field| (field.clone(), feature["properties"][field].clone())).collect()
+}
+
+pub(crate) fn origin_details(form: &Form, layer: &str, feature: &Json) -> serde_json::Map<String, Json> {
+    let columns = source_columns(form, layer, feature);
+    let mut more = serde_json::Map::new();
+    let dates = columns.iter().filter_map(|(k, v)| Some((k.clone(), Json::String(record::source_date(k, v)?)))).collect::<serde_json::Map<_, _>>();
+    if !dates.is_empty() { more.insert("column_dates".into(), Json::Object(dates)); }
+    if !columns.is_empty() { more.insert("columns".into(), Json::Object(columns)); }
+    more
+}
+
 pub(crate) fn record_of(kind: &Kind, thing: &Thing, origin: Origin) -> Record {
     let mut r = Record::new(&kind.id());
     r.status.push((Layer::Supplied, thing.status));
@@ -668,6 +682,8 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         let measured = crate::sources::series::gather(&fetch_request(), &mut delivery.features, None)?;
         progress(format!("{called}: {} {}", delivery.features.len(), tr("objecten ontvangen, omzetten naar de tekening…", "objects received, turning them into drawing objects…")));
         let read = Instant::now();
+        let omitted = crate::sources::personal::omit_addresses(&request.form, layer, &mut delivery.features);
+        if !omitted.is_empty() { report["omitted_values"] = json!(omitted); }
         let outcome = meaning::objects(&request.form, layer, &request.form.kinds, &delivery.features)?;
         report["measured_series"] = json!(measured.lines());
         report["without_area"] = json!(outcome.left_without_area());
@@ -713,7 +729,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             let feature = request.form.only_what_is_read(layer, delivered);
             let source = source_of(thing, &feature);
             let content = content(&request.form, layer, &feature);
-            let origin = Origin { form: form_id.clone(), layer: layer.clone(), delivery: id, row: things.len() as u32, content, source: source.clone(), version: thing.version.clone(), quality: thing.quality.clone(), more: Default::default() };
+            let origin = Origin { form: form_id.clone(), layer: layer.clone(), delivery: id, row: things.len() as u32, content, source: source.clone(), version: thing.version.clone(), quality: thing.quality.clone(), more: origin_details(&request.form, layer, &feature) };
             let made = ready(kind, thing, origin, stable && thing.identifier.is_some(), &setting, &transform, Some(&border), &mut layers);
             placement.end_object(made.is_ok());
             match made {
@@ -1278,8 +1294,8 @@ pub fn said_of_the_kinds(report: &Json) -> Vec<String> {
 
 pub fn said_of_the_file(report: &Json) -> Vec<String> {
     let layers = || report["layers"].as_array().into_iter().flatten();
-    let without_area = || layers().flat_map(|l| l["without_area"].as_array().into_iter().flatten()).filter_map(Json::as_str);
-    distinct(["sheet_order", "earlier_companion", "code_page_assumed", "without_position", "two_shapes", "told_twice", "heights_disagree", "not_listed", "filed_in_one_square"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())).chain(without_area()))
+    let notes = |key: &'static str| layers().flat_map(move |l| l[key].as_array().into_iter().flatten()).filter_map(Json::as_str);
+    distinct(["sheet_order", "earlier_companion", "code_page_assumed", "without_position", "two_shapes", "told_twice", "heights_disagree", "not_listed", "filed_in_one_square"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())).chain(notes("without_area")).chain(notes("omitted_values")))
 }
 
 pub fn measured_series(report: &Json) -> Vec<String> {

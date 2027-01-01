@@ -1411,6 +1411,8 @@ pub struct AnswerChoice {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Question {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub multiple: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<AnswerChoice>,
     pub claim: String,
@@ -1422,9 +1424,20 @@ pub struct Question {
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct DraftColumn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub examples: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alias: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub private: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub multiple: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(alias = "choose_separately")]
+    pub sensitive: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub text_only: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -2644,7 +2657,12 @@ fn check_source(at: &str, property: &Property, source: &PropertySource, shape: O
     if source.sign.is_some() && (!number || quantity == Some(Quantity::Angle) || source.from.is_none() && source.geometry.is_none()) {
         p.add(format!("{at}.sign"), tr("bij iets anders dan een getal van de leverancier", "with something else than a number of the supplier"), tr("weglaten: alleen voor een getal uit from of geometry, en niet voor een hoek", "leave it out: only for a number from from or geometry, and not for an angle"));
     }
-    if (value_type == ValueType::Date && (source.from.is_some() || source.template.is_some())) != source.date.is_some() {
+    let text_date = value_type == ValueType::Text && source.from.is_some() && match source.date {
+        Some(DateFrom::EpochS | DateFrom::EpochMs) => property.tells_a_date(),
+        Some(DateFrom::Iso) => property.words.iter().flatten().any(|w| w == "year"),
+        _ => false,
+    };
+    if !text_date && (value_type == ValueType::Date && (source.from.is_some() || source.template.is_some())) != source.date.is_some() {
         let right = if source.date.is_some() { tr("weglaten: alleen voor een datum uit een of meer velden", "leave it out: only for a date from one or more fields") } else { tr("hoe de leverancier de datum schrijft: iso (2026-12-28T13:33:26Z, 2026-12-28), epoch_s of epoch_ms (seconden of milliseconden sinds 1970), of een patroon zoals %d/%m/%Y %H:%M", "how the supplier writes the date: iso (2026-12-28T13:33:26Z, 2026-12-28), epoch_s or epoch_ms (seconds or milliseconds since 1970), or a pattern such as %d/%m/%Y %H:%M") };
         p.add(format!("{at}.date"), source.date.as_ref().map_or_else(|| tr("ontbreekt", "missing").to_owned(), |date| words(&[date])), right);
     }
