@@ -44,7 +44,7 @@ pub struct Section {
     pub surface: Vec<[f64; 2]>,
     pub columns: Vec<(f64, Vec<SBand>)>,
     pub units: Vec<Params>,
-    pub phreatic: Vec<[f64; 2]>,
+    pub phreatic: Water,
     pub load: Option<Load>,
     pub base: f64,
 }
@@ -71,7 +71,7 @@ impl Section {
     }
 
     pub fn water(&self, x: f64) -> f64 {
-        interp(&self.phreatic, x).unwrap_or(f64::MIN)
+        interp(&self.phreatic.line, x).unwrap_or(f64::MIN)
     }
 
     fn column(&self, x: f64) -> &[SBand] {
@@ -128,6 +128,112 @@ pub struct Circle {
     pub r: f64,
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize)]
+pub struct WaterLoad {
+    pub horizontal: f64,
+    pub downward: f64,
+    pub clockwise_moment: f64,
+}
+
+impl WaterLoad {
+    fn add(&mut self, a: [f64; 3], b: [f64; 3], circle: &Circle) {
+        let [x, z, p] = a;
+        let [dx, dz] = [b[0] - x, b[1] - z];
+        let q = b[2];
+        if p + q <= 0.0 { return }
+        let mean = GAMMA_W * (p + q) / 2.0;
+        let at = (p + 2.0 * q) / (3.0 * (p + q));
+        let horizontal = mean * dz;
+        let downward = mean * dx;
+        self.horizontal += horizontal;
+        self.downward += downward;
+        self.clockwise_moment += downward * (x + at * dx - circle.xc) + horizontal * (z + at * dz - circle.zc);
+    }
+}
+
+#[derive(Clone, Debug)]
+struct WetFace {
+    left: [f64; 3],
+    right: [f64; 3],
+}
+
+impl WetFace {
+    fn at(&self, x: f64) -> [f64; 3] {
+        let [a, z, p] = self.left;
+        let [b, y, q] = self.right;
+        let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+        [a + t * (b - a), z + t * (y - z), p + t * (q - p)]
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Water {
+    line: Vec<[f64; 2]>,
+    faces: Vec<WetFace>,
+    pub levels: Option<[f64; 2]>,
+}
+
+impl Water {
+    pub fn banks(&self, surface: &[[f64; 2]]) -> Option<[Bank; 2]> {
+        let start = self.faces.first()?.left[0];
+        let end = self.faces.last()?.right[0];
+        let crest = surface.iter().filter(|p| start < p[0] && p[0] < end).max_by(|a, b| a[1].total_cmp(&b[1]))?[0];
+        let (left, right) = self.faces.split_at(self.faces.partition_point(|f| f.right[0] <= crest));
+        let bank = |faces: &[WetFace], [x, z, depth]: [f64; 3]| {
+            let mut range = [z, z];
+            for face in faces {
+                for [_, ground, d] in [face.left, face.right] {
+                    range = [range[0].min(ground + d), range[1].max(ground + d)];
+                }
+            }
+            (depth == 0.0).then_some(Bank { shore: [x, z], range })
+        };
+        Some([bank(left, left.last()?.right)?, bank(right, right.first()?.left)?])
+    }
+
+    pub fn new(surface: &[[f64; 2]], line: Vec<[f64; 2]>) -> Self {
+        let mut xs: Vec<_> = surface.iter().map(|p| p[0]).collect();
+        if let (Some(&a), Some(&b)) = (xs.first(), xs.last()) {
+            xs.extend(line.iter().map(|p| p[0]).filter(|&x| a < x && x < b));
+        }
+        xs.sort_by(f64::total_cmp);
+        xs.dedup();
+        let mut low = f64::INFINITY;
+        let mut high = f64::NEG_INFINITY;
+        let mut faces = Vec::new();
+        let points: Vec<_> = xs.into_iter().map(|x| {
+            let z = interp(surface, x).unwrap_or_default();
+            [x, z, interp(&line, x).unwrap_or(z) - z]
+        }).collect();
+        for pair in points.windows(2) {
+            let [mut left, mut right] = [pair[0], pair[1]];
+            let [x, z, d] = left;
+            let [y, top, e] = right;
+            if d <= 0.0 && e <= 0.0 {
+                continue;
+            }
+            if d < 0.0 || e < 0.0 {
+                let t = d / (d - e);
+                let shore = [x + t * (y - x), z + t * (top - z), 0.0];
+                if d < 0.0 { left = shore } else { right = shore }
+            }
+            if left[0] < right[0] {
+                for p in [left, right] {
+                    low = low.min(p[1] + p[2]);
+                    high = high.max(p[1] + p[2]);
+                }
+                faces.push(WetFace { left, right });
+            }
+        }
+        Self { line, faces, levels: (low <= high).then_some([low, high]) }
+    }
+}
+
+pub struct Bank {
+    pub shore: [f64; 2],
+    pub range: [f64; 2],
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Slice {
     pub x: f64,
@@ -136,6 +242,8 @@ pub struct Slice {
     pub z_base: f64,
     pub alpha: f64,
     pub w: f64,
+    pub water: WaterLoad,
+    pub side_water: f64,
     pub u: f64,
     pub c: f64,
     pub phi: f64,
@@ -148,6 +256,9 @@ pub struct Cut {
     pub entry: f64,
     pub exit: f64,
     pub depth: f64,
+    pub water: WaterLoad,
+    radius: f64,
+    pub submerged: bool,
 }
 
 pub fn slices(sec: &Section, c: &Circle, n: usize) -> Option<Cut> {
@@ -197,6 +308,11 @@ pub fn slices(sec: &Section, c: &Circle, n: usize) -> Option<Cut> {
     let mut out = Vec::with_capacity(n);
     let bw = (xb - xa) / n as f64;
     let mut depth = 0.0f64;
+    let mut water = WaterLoad::default();
+    let faces = &sec.phreatic.faces;
+    let mut faces = &faces[faces.partition_point(|face| face.right[0] <= xa)..];
+    let has_water = faces.first().is_some_and(|face| face.left[0] < xb);
+    let mut left_thrust = 0.0;
     for i in 0..n {
         let x = xa + (i as f64 + 0.5) * bw;
         let z_top = sec.ground(x);
@@ -208,9 +324,6 @@ pub fn slices(sec: &Section, c: &Circle, n: usize) -> Option<Cut> {
         let alpha = ((x - c.xc) / c.r).clamp(-1.0, 1.0).asin();
         let zw = sec.water(x);
         let mut w = sec.column_weight(x, z_base, z_top.max(z_base)) * bw;
-        if zw > z_top {
-            w += GAMMA_W * (zw - z_top) * bw;
-        }
         if let Some(l) = sec.load {
             if x >= l.from.min(l.to) && x <= l.from.max(l.to) {
                 w += l.q * bw;
@@ -219,13 +332,48 @@ pub fn slices(sec: &Section, c: &Circle, n: usize) -> Option<Cut> {
         let u = GAMMA_W * (zw - z_base).max(0.0);
         let unit = sec.unit_at(x, z_base + 1e-6);
         let p = &sec.units[unit];
-        out.push(Slice { x, b: bw, z_top, z_base, alpha: alpha.to_degrees(), w, u, c: p.c, phi: p.phi, unit });
+        let mut load = WaterLoad::default();
+        let left = xa + i as f64 * bw;
+        let right = if i + 1 == n { xb } else { xa + (i + 1) as f64 * bw };
+        while let Some(face) = faces.first() {
+            if face.left[0] >= right { break }
+            if face.right[0] > left {
+                load.add(face.at(left), face.at(right), c);
+            }
+            if face.right[0] > right { break }
+            faces = &faces[1..];
+        }
+        water.horizontal += load.horizontal;
+        water.downward += load.downward;
+        water.clockwise_moment += load.clockwise_moment;
+        let right_thrust = if has_water && i + 1 < n {
+            let head = sec.water(right);
+            let bottom = arc(right);
+            let height = (head.min(sec.ground(right)) - bottom).max(0.0);
+            GAMMA_W * height * (head - bottom - 0.5 * height)
+        } else {
+            0.0
+        };
+        let side_water = left_thrust - right_thrust;
+        left_thrust = right_thrust;
+        out.push(Slice { x, b: bw, z_top, z_base, alpha: alpha.to_degrees(), w, water: load, side_water, u, c: p.c, phi: p.phi, unit });
     }
-    Some(Cut { slices: out, entry: xa, exit: xb, depth })
+    let level = sec.water(xa);
+    let submerged = water.downward > 0.0
+        && sec.water(xb) == level
+        && sec.ground(xa).max(sec.ground(xb)) <= level
+        && sec.phreatic.line.iter().all(|&[x, z]| x <= xa || x >= xb || z == level)
+        && sec.surface.iter().all(|&[x, z]| x <= xa || x >= xb || z <= level);
+    Some(Cut { slices: out, entry: xa, exit: xb, depth, water, radius: c.r, submerged })
 }
 
-pub fn factor(slices: &[Slice], method: Method) -> Option<(f64, f64)> {
-    let drive: f64 = slices.iter().map(|s| s.w * s.alpha.to_radians().sin()).sum();
+pub fn factor(cut: &Cut, method: Method) -> Option<(f64, f64)> {
+    let slices = &cut.slices;
+    let weight = |s: &Slice| if cut.submerged { s.w - GAMMA_W * (s.z_top - s.z_base) * s.b } else { s.w };
+    let mut drive: f64 = slices.iter().map(|s| weight(s) * s.alpha.to_radians().sin()).sum();
+    if !cut.submerged {
+        drive += cut.water.clockwise_moment / cut.radius;
+    }
     if drive.abs() < 1e-9 {
         return None;
     }
@@ -237,7 +385,12 @@ pub fn factor(slices: &[Slice], method: Method) -> Option<(f64, f64)> {
             .map(|s| {
                 let a = dir * s.alpha.to_radians();
                 let l = s.b / a.cos();
-                s.c * l + (s.w * a.cos() - s.u * l).max(0.0) * s.phi.to_radians().tan()
+                let normal = if cut.submerged {
+                    weight(s) * a.cos()
+                } else {
+                    (s.w + s.water.downward) * a.cos() + (s.water.horizontal + s.side_water) * s.alpha.to_radians().sin() - s.u * l
+                };
+                s.c * l + normal.max(0.0) * s.phi.to_radians().tan()
             })
             .sum::<f64>()
             / d
@@ -256,7 +409,8 @@ pub fn factor(slices: &[Slice], method: Method) -> Option<(f64, f64)> {
                     if m < 0.2 {
                         return None;
                     }
-                    num += (s.c * s.b + (s.w - s.u * s.b).max(0.0) * t) / m;
+                    let vertical = if cut.submerged { weight(s) } else { s.w + s.water.downward - s.u * s.b };
+                    num += (s.c * s.b + vertical.max(0.0) * t) / m;
                 }
                 let next = num / d;
                 if (next - f).abs() < 1e-7 {
@@ -302,7 +456,7 @@ pub fn evaluate(sec: &Section, c: &Circle, s: &Search, method: Method) -> Option
     if cut.depth < s.min_depth {
         return None;
     }
-    let (f, dir) = factor(&cut.slices, method)?;
+    let (f, dir) = factor(&cut, method)?;
     (f.is_finite() && f > 0.0).then_some(Trial { circle: *c, f, direction: dir, entry: cut.entry, exit: cut.exit })
 }
 
@@ -312,6 +466,37 @@ pub struct Outcome {
     pub grid: Vec<[f64; 3]>,
     pub grid_box: [f64; 4],
     pub tried: usize,
+}
+
+const MIN_STEP: f64 = 0.02;
+
+fn refine_through_crossings(sec: &Section, s: &Search, mut best: Trial, tried: &mut usize) -> Trial {
+    let mut scale = 0.5;
+    loop {
+        let c = best.circle;
+        let (entry, exit) = (best.entry, best.exit);
+        let (za, zb) = (sec.ground(entry), sec.ground(exit));
+        let dx = exit - entry;
+        let dz = zb - za;
+        if scale * dx.hypot(dz) <= MIN_STEP {
+            return best;
+        }
+        for offset in [-scale, scale] {
+            let xc = c.xc - offset * dz;
+            let zc = c.zc + offset * dx;
+            if zc <= za.max(zb) {
+                continue;
+            }
+            let r = (xc - entry).hypot(zc - za);
+            *tried += 1;
+            if let Some(t) = evaluate(sec, &Circle { xc, zc, r }, s, s.method) {
+                if t.f < best.f {
+                    best = t;
+                }
+            }
+        }
+        scale *= 0.5;
+    }
 }
 
 pub fn search(sec: &Section, s: &Search) -> Option<Outcome> {
@@ -363,7 +548,7 @@ pub fn search(sec: &Section, s: &Search) -> Option<Outcome> {
     }
     let mut cur = best?;
     let mut steps = [(gx1 - gx0) / (s.nx - 1).max(1) as f64, (gz1 - gz0) / (s.nz - 1).max(1) as f64, (zmin - deepest) / s.tangents.max(2) as f64];
-    while steps.iter().any(|d| *d > 0.02) {
+    while steps.iter().any(|d| *d > MIN_STEP) {
         let mut moved = false;
         for k in 0..3 {
             for sign in [-1.0, 1.0] {
@@ -390,7 +575,8 @@ pub fn search(sec: &Section, s: &Search) -> Option<Outcome> {
             }
         }
     }
-    Some(Outcome { critical: cur, grid, grid_box: [gx0, gz0, gx1, gz1], tried })
+    let critical = refine_through_crossings(sec, s, cur, &mut tried);
+    Some(Outcome { critical, grid, grid_box: [gx0, gz0, gx1, gz1], tried })
 }
 
 #[cfg(test)]
@@ -404,7 +590,8 @@ mod tests {
         p.phi = phi;
         p.gamma = gamma;
         p.gamma_sat = gamma;
-        Section { surface, columns: vec![(0.0, vec![SBand { top: 1000.0, bottom: base, unit: 0 }])], units: vec![p], phreatic: vec![[0.0, base - 100.0]], load: None, base }
+        let phreatic = Water::new(&surface, vec![[0.0, base - 100.0]]);
+        Section { surface, columns: vec![(0.0, vec![SBand { top: 1000.0, bottom: base, unit: 0 }])], units: vec![p], phreatic, load: None, base }
     }
 
     #[test]
@@ -414,7 +601,7 @@ mod tests {
         let f = search(&sec, &Search { method: Method::Fellenius, ..Search::default() }).unwrap();
         let (fb, ff) = (b.critical.f, f.critical.f);
         println!("ACADS 1(a): Bishop {fb:.4} at {:?}, Fellenius {ff:.4} at {:?}", b.critical.circle, f.critical.circle);
-        assert!((0.97..=1.01).contains(&fb), "Bishop {fb:.3} at {:?}", b.critical.circle);
+        assert!((0.97..=0.987).contains(&fb), "Bishop {fb:.5} at {:?}", b.critical.circle);
         assert!((0.92..=0.97).contains(&ff), "Fellenius {ff:.3}");
         assert!(ff < fb);
         assert_eq!(b.critical.direction, 1.0);
@@ -448,7 +635,7 @@ mod tests {
         let mut sec = homogeneous(vec![[0.0, 0.0], [10.0, 0.0], [16.0, 3.0], [40.0, 3.0]], -10.0, 5.0, 25.0, 18.0);
         sec.units[0].gamma_sat = 19.0;
         let dry = search(&sec, &Search::default()).unwrap().critical.f;
-        sec.phreatic = vec![[0.0, -0.5], [40.0, 2.0]];
+        sec.phreatic = Water::new(&sec.surface, vec![[0.0, -0.5], [40.0, 2.0]]);
         let wet = search(&sec, &Search::default()).unwrap().critical.f;
         sec.load = Some(Load { q: 20.0, from: 16.0, to: 22.0 });
         let loaded = search(&sec, &Search::default()).unwrap().critical.f;
@@ -460,12 +647,16 @@ mod tests {
     }
 
     #[test]
-    fn bishop_equals_fellenius_without_friction() {
-        let sec = homogeneous(vec![[0.0, 0.0], [10.0, 0.0], [20.0, 5.0], [30.0, 5.0]], -10.0, 15.0, 0.0, 18.0);
+    fn water_against_a_frictionless_slope_gives_the_same_moment_balance_for_both_methods() {
+        let mut sec = homogeneous(vec![[0.0, 0.0], [10.0, 0.0], [20.0, 5.0], [30.0, 5.0]], -10.0, 15.0, 0.0, 18.0);
         let c = Circle { xc: 16.0, zc: 12.0, r: 14.0 };
-        let sl = slices(&sec, &c, 40).unwrap().slices;
+        sec.phreatic = Water::new(&sec.surface, vec![[0.0, 3.0]]);
+        let sl = slices(&sec, &c, 400).unwrap();
+        assert!((sl.water.horizontal - 44.145).abs() < 1e-9);
+        assert!((sl.water.clockwise_moment + 1074.195).abs() < 1e-9);
         let b = factor(&sl, Method::Bishop).unwrap().0;
         let f = factor(&sl, Method::Fellenius).unwrap().0;
         assert!((b - f).abs() < 1e-9);
+        assert!((b - 1.472683879).abs() < 0.0001);
     }
 }
