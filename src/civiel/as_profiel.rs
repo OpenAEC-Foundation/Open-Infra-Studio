@@ -1642,7 +1642,8 @@ pub(super) fn axes_supplied(doc: &CadDocument, supplied: &[(&str, Option<&str>)]
         }
     }
     for (i, (name, _)) in supplied.iter().enumerate() {
-        if let ([only], false) = (drawn[name].as_slice(), revised.contains_key(&i)) {
+        let unmatched: Vec<usize> = (0..supplied.len()).filter(|j| supplied[*j].0 == *name && !revised.contains_key(j)).collect();
+        if let ([only], true) = (drawn[name].as_slice(), unmatched == [i]) {
             if only.id.is_none() && !is_revised(&revised, only) {
                 revised.insert(i, only.axis.clone());
             }
