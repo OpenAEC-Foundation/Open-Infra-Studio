@@ -7,12 +7,13 @@ use serde_json::Value as Json;
 use uuid::Uuid;
 
 use super::{redraw, Panel, Part, PANEL};
+use crate::sources::meaning::{blank, says_unknown};
 use crate::bridge;
 use crate::lang::tr;
 use crate::sources::draft;
-use crate::things::kinds::{Kind, Property, ValueType};
+use crate::things::kinds::{with_unit, Kind, Property, ValueType};
 use crate::things::record::{Layer, Record, Status, Value};
-use crate::things::{change, copies, follow, originals, record, views};
+use crate::things::{change, copies, follow, moment, originals, record, store, views};
 
 const MOST: usize = 20_000;
 const STATUSES: [(&str, Status); 7] = [("existing", Status::Existing), ("planned", Status::Planned), ("under_construction", Status::UnderConstruction), ("temporary", Status::Temporary), ("disused", Status::Disused), ("removed", Status::Removed), ("unknown", Status::Unknown)];
@@ -20,6 +21,7 @@ const STATUSES: [(&str, Status); 7] = [("existing", Status::Existing), ("planned
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub property: String,
+    pub unknown: bool,
     pub name: String,
     pub value: String,
     pub by: String,
@@ -32,6 +34,12 @@ pub struct Row {
     pub editable: bool,
     pub number: bool,
     pub unit: String,
+}
+
+impl Row {
+    pub fn table(&self) -> &'static str {
+        if self.unknown { "rows:unknown" } else if self.property.starts_with("source:") { "rows:source" } else { "rows" }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -89,6 +97,7 @@ fn reread(handles: &[Handle]) {
                     panel.row = 0;
                     panel.typed.clear();
                     panel.whole_history = false;
+                    panel.show_unknown = false;
                     if panel.part == Part::Thing {
                         panel.message = None;
                     }
@@ -128,10 +137,29 @@ fn layer_word(l: Layer) -> &'static str {
     }
 }
 
+fn supplier_date(text: &str) -> Option<String> {
+    if let Some(day) = moment::day_in(text, chrono_tz::UTC) {
+        return Some(date_text(&day));
+    }
+    let local = moment::local(text)?.naive_local();
+    Some(if local.time() == chrono::NaiveTime::MIN { date(local.date()) } else { at(local) })
+}
+
+fn display(v: &Value, property: Option<&Property>) -> String {
+    match v {
+        Value::Text(text) if property.is_some_and(|p| p.value_type() == ValueType::Date) => {
+            supplier_date(text).unwrap_or_else(|| draft::says(v, property))
+        }
+        Value::Number(_) => with_unit(&plain(v, property), property.map_or("", Property::unit_for_people)),
+        Value::Elevation(e) => format!("{} m {}", plain(v, property), e.datum().map_or_else(|| tr("zonder peil", "without reference").to_owned(), |d| d.name())),
+        _ => draft::says(v, property),
+    }
+}
+
 fn plain(v: &Value, property: Option<&Property>) -> String {
     match v {
         Value::Number(n) => draft::exact(property.map_or(*n, |p| p.for_people(*n))),
-        Value::Elevation(e) => draft::number(e.datum().and_then(|d| e.in_datum(d)).or_else(|| e.without_reference()).unwrap_or_else(|| e.metres())),
+        Value::Elevation(e) => draft::exact(e.metres()),
         Value::Text(t) => t.clone(),
         _ => String::new(),
     }
@@ -142,6 +170,7 @@ fn empty(v: Option<&Value>) -> bool {
 }
 
 struct Said {
+    unknown: bool,
     value: String,
     by: String,
     why: String,
@@ -160,11 +189,11 @@ fn unsaid(given: bool, reason: &record::Reason) -> (String, String) {
 
 fn unknown(given: bool, reason: &record::Reason, own: bool) -> Said {
     let (by, why) = unsaid(given, reason);
-    Said { value: tr("onbekend", "unknown").into(), by, why, raw: String::new(), own }
+    Said { unknown: empty(Some(&Value::Unknown(*reason))), value: tr("onbekend", "unknown").into(), by, why, raw: String::new(), own }
 }
 
 fn known(value: String, by: String, raw: String, own: bool) -> Said {
-    Said { value, why: by.clone(), by, raw, own }
+    Said { unknown: false, value, why: by.clone(), by, raw, own }
 }
 
 fn said(kind: &Kind, r: &Record, property: &str, given: bool) -> Said {
@@ -174,13 +203,13 @@ fn said(kind: &Kind, r: &Record, property: &str, given: bool) -> Said {
     if empty(effective) {
         let derived = r.value(kind, property);
         if derived.number().is_some() {
-            return known(draft::says(&derived, p), tr("berekend", "calculated").into(), plain(&derived, p), own);
+            return known(display(&derived, p), tr("berekend", "calculated").into(), plain(&derived, p), own);
         }
     }
     match effective {
         Some(Value::Unknown(reason)) => unknown(given, reason, own),
         None => unknown(given, &record::Reason::Absent, own),
-        Some(v) => known(draft::says(v, p), r.measured(property).and_then(|_| r.origin_of(property)).unwrap_or_else(|| layer_word(r.layer_of(property).unwrap_or(Layer::Supplied)).into()), plain(v, p), own),
+        Some(v) => known(display(v, p), r.measured(property).and_then(|_| r.origin_of(property)).unwrap_or_else(|| layer_word(r.layer_of(property).unwrap_or(Layer::Supplied)).into()), plain(v, p), own),
     }
 }
 
@@ -203,6 +232,7 @@ fn status_row(records: &[&Record]) -> Row {
     let status_code = statuses.first().map(|(s, _)| *s).filter(|_| status_text.is_some()).and_then(|s| STATUSES.iter().find(|(_, x)| *x == s).map(|(c, _)| c.to_string())).unwrap_or_default();
     Row {
         property: change::STATUS.into(),
+        unknown: statuses.iter().all(|(s, _)| *s == Status::Unknown),
         name: tr("Status", "Status").into(),
         value: status_text.unwrap_or_else(differ),
         why: status_by.clone().unwrap_or_default(),
@@ -232,13 +262,14 @@ fn rows_of(kind: &Kind, records: &[&Record], given: &dyn Fn(&str) -> bool) -> Ve
         };
         rows.push(Row {
             property: property.clone(),
+            unknown: saids.iter().all(|s| s.unknown),
             name,
             value: value.clone().unwrap_or_else(differ),
             by: same(saids.iter().map(|s| s.by.clone()).collect()).unwrap_or_default(),
             why: same(saids.iter().map(|s| s.why.clone()).collect()).unwrap_or_default(),
             detail: String::new(),
             raw: value.and(saids.first().map(|s| s.raw.clone())).unwrap_or_default(),
-            supplied: same(records.iter().map(|r| r.properties.get(property).and_then(|vs| vs.iter().find(|(l, _)| *l == Layer::Supplied)).map_or_else(String::new, |(_, v)| draft::says(v, Some(p)))).collect()).filter(|v| !v.is_empty()),
+            supplied: same(records.iter().map(|r| r.properties.get(property).and_then(|vs| vs.iter().find(|(l, _)| *l == Layer::Supplied)).map_or_else(String::new, |(_, v)| display(v, Some(p)))).collect()).filter(|v| !v.is_empty()),
             own: saids.iter().any(|s| s.own),
             terms,
             editable: p.value_type() != ValueType::Table,
@@ -249,37 +280,119 @@ fn rows_of(kind: &Kind, records: &[&Record], given: &dyn Fn(&str) -> bool) -> Ve
     let mut columns = BTreeMap::new();
     for record in records {
         for (name, value) in record.source_columns() {
-            columns.entry(name).or_insert_with(Vec::new).push(record::source_label(name, value));
+            columns.entry(name).or_insert_with(Vec::new).push(value);
         }
     }
     for (name, values) in columns {
-        let value = if values.len() == records.len() { same(values).unwrap_or_else(differ) } else { differ() };
-        rows.push(Row {
-            property: format!("source:{name}"), name: name.clone(), value,
-            by: layer_word(Layer::Supplied).into(), why: tr("Kolom van de bron", "Source column").into(),
-            detail: String::new(), raw: String::new(), supplied: None, own: false, terms: Vec::new(),
-            editable: false, number: false, unit: String::new(),
-        });
+        let unknown = values.iter().all(|v| blank(v));
+        let shared = values.first().copied().filter(|v| values.len() == records.len() && values.iter().all(|w| w == v));
+        let value = if unknown { tr("onbekend", "unknown").into() } else { shared.map_or_else(differ, |v| column_value(name, v)) };
+        let detail = shared.filter(|v| !blank(v)).map(|v| column_detail(name, v)).unwrap_or_default();
+        rows.push(source_row(format!("source:column:{name}"), name.clone(), value, detail, unknown));
     }
     rows
 }
 
-fn day(text: &str) -> String {
-    match chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M") {
-        Ok(t) if draft::language() == "nl" => t.format("%d-%m-%Y %H:%M").to_string(),
-        _ => text.to_string(),
+fn source_row(property: String, name: String, value: String, detail: String, unknown: bool) -> Row {
+    Row {
+        property, name, value, unknown,
+        by: layer_word(Layer::Supplied).into(), why: tr("Kolom van de bron", "Source column").into(),
+        detail, raw: String::new(), supplied: None, own: false, terms: Vec::new(),
+        editable: false, number: false, unit: String::new(),
     }
+}
+
+fn untranslated(kind: &Kind, record: &Record, store: &dyn store::Store) -> Vec<Row> {
+    originals::Sayings::new(store).of(record).into_iter()
+        .filter(|(property, _)| !empty(record.effective(property)))
+        .map(|(property, value)| {
+            let name = kind.property_name(&property, draft::language());
+            source_row(format!("source:original:{property}"), name, value, String::new(), false)
+        }).collect()
+}
+
+fn column_detail(name: &str, value: &Json) -> String {
+    let raw = record::source_text(value);
+    let date = record::source_date(name, value);
+    let text = date.as_deref().unwrap_or(&raw);
+    if let Some(day) = moment::day_in(text, chrono_tz::UTC) {
+        return format!("{day} ({raw})");
+    }
+    if let Some(t) = moment::local(text) {
+        let local = t.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
+        if local != raw {
+            return format!("{local} ({raw})");
+        }
+    }
+    raw
+}
+
+fn column_value(name: &str, value: &Json) -> String {
+    let date = record::source_date(name, value);
+    if let Some(text) = date.as_deref().or_else(|| value.as_str()).and_then(supplier_date) {
+        return text;
+    }
+    if value.is_f64() && draft::language() == "nl" {
+        return value.to_string().replace('.', ",");
+    }
+    record::source_text(value)
+}
+
+fn title(kind: &Kind, record: &Record) -> String {
+    let names = ["name", "street", "number", "code", "text"].into_iter().filter_map(|key| match record.effective(key) {
+        Some(Value::Text(t)) => Some(t.as_str()),
+        _ => None,
+    });
+    let source = record.origin.as_ref().and_then(|o| o.source.as_deref());
+    let name = names.map(str::trim).filter(|name| Uuid::parse_str(name).is_err()).chain(source.map(str::trim)).find(|s| !s.is_empty() && !says_unknown(s));
+    let kind = kind_name(kind);
+    match name {
+        Some(name) => format!("{kind}\n{name}"),
+        None => kind,
+    }
+}
+
+fn date(d: chrono::NaiveDate) -> String {
+    use chrono::Datelike;
+    let month = if draft::language() == "nl" {
+        ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"][d.month0() as usize]
+    } else {
+        return d.format("%-d %b %Y").to_string();
+    };
+    format!("{} {month} {}", d.day(), d.year())
+}
+
+pub fn date_text(text: &str) -> String {
+    if let Some(t) = moment::local(text) {
+        return date(t.date_naive());
+    }
+    chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").map(date).unwrap_or_else(|_| text.to_owned())
+}
+
+pub fn at(t: chrono::NaiveDateTime) -> String {
+    format!("{}, {}", date(t.date()), t.format("%H:%M"))
+}
+
+fn day(text: &str) -> String {
+    chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").map(at).unwrap_or_else(|_| text.to_string())
 }
 
 fn details(rows: &mut [Row], shown: &Json, kind: &Kind, r: &Record, source: &str) {
     for row in rows.iter_mut() {
+        if row.property.starts_with("source:") {
+            row.why = tr("Uit de bron", "From the source").into();
+            if !source.is_empty() {
+                row.why.push_str(&format!(" · {source}"));
+            }
+            continue;
+        }
         let said = if row.property == change::STATUS { &shown["status"] } else { &shown["properties"][&row.property] };
         let mut parts: Vec<String> = Vec::new();
         for s in said.as_array().into_iter().flatten() {
             let layer = [Layer::Supplied, Layer::Corrected, Layer::Designed].into_iter().find(|l| serde_json::to_value(l).ok().as_ref() == Some(&s["layer"]));
             let value = match (layer, row.property.as_str()) {
                 (_, change::STATUS) => s["value"].as_str().unwrap_or_default().to_string(),
-                (Some(l), p) => r.properties.get(p).and_then(|vs| vs.iter().find(|(at, _)| *at == l)).map(|(_, v)| draft::says(v, kind.property(p))).unwrap_or_default(),
+                (Some(l), p) => r.properties.get(p).and_then(|vs| vs.iter().find(|(at, _)| *at == l)).map(|(_, v)| display(v, kind.property(p))).unwrap_or_default(),
                 (None, _) => continue,
             };
             let who = if layer == Some(Layer::Supplied) { Some(source.to_string()).filter(|s| !s.is_empty()) } else { s["who"].as_str().map(str::to_string) };
@@ -294,7 +407,8 @@ fn details(rows: &mut [Row], shown: &Json, kind: &Kind, r: &Record, source: &str
 fn history(shown: &Json) -> Vec<Step> {
     let mut steps: Vec<Step> = shown["history"].as_array().into_iter().flatten().map(|s| Step {
         change: s["change"].as_u64().unwrap_or(0) as u32,
-        line: format!("{} · {} · {}", day(s["when"].as_str().unwrap_or_default()), s["who"].as_str().unwrap_or_default(), s["says"].as_str().unwrap_or_default()),
+        line: [day(s["when"].as_str().unwrap_or_default()).as_str(), s["who"].as_str().unwrap_or_default(), s["says"].as_str().unwrap_or_default()]
+            .into_iter().filter(|part| !part.trim().is_empty()).collect::<Vec<_>>().join(" · "),
         mine: !s["says"].as_str().unwrap_or_default().starts_with(tr("geplaatst uit de bron", "placed from the source")),
     }).collect();
     steps.reverse();
@@ -338,12 +452,12 @@ fn read(handles: &[Handle]) -> Result<Option<Chosen>, String> {
             let here = r.origin.as_ref().and_then(|o| copies::form_here(&o.form, kinds).ok().flatten());
             let meaning = here.as_ref().zip(r.origin.as_ref()).and_then(|(f, o)| f.meaning(&o.layer));
             let mut rows = rows_of(k, list, &|p| meaning.is_none_or(|m| m.properties.contains_key(p)));
+            rows.extend(untranslated(k, r, &store::Live));
             let known = PANEL.lock().unwrap().present.iter().find(|p| p.form == form).map(|p| p.name.clone());
             let source = known.or_else(|| here.as_ref().map(|f| f.called(draft::language()).to_owned())).unwrap_or_default();
-            details(&mut rows, &shown, k, r, &source);
+            details(&mut rows, &shown, k, r, &source.replace('_', " "));
             let quality = quality_of(r)?;
-            let source = r.origin.as_ref().and_then(|o| o.source.clone()).unwrap_or_default();
-            let title = format!("{} {source}", kind_name(k)).trim().to_string();
+            let title = title(k, r);
             let asked = shown["questions"].as_array().is_some_and(|q| !q.is_empty());
             return Ok(Some(Chosen { ids, title, rows, history: history(&shown), asked, more, quality }));
         }

@@ -11,6 +11,7 @@ use super::{record, station, Ctx, Out};
 use crate::lang::DecimalMark;
 use crate::gis::crs::XY;
 use crate::nlcs::{Element, LayerSpec};
+use crate::object_data::pieces;
 
 const TABLE: &str = include_str!("../../assets/criteria/spoor.json");
 
@@ -320,14 +321,32 @@ pub struct RailRequest {
 struct CantBefore {
     applied: String,
     given: Option<Vec<f64>>,
+    given_in_part: bool,
     vmin: Option<f64>,
+}
+
+pub const CANT_GIVEN: &str = "verkanting_invoer";
+pub const CANT_APPLIED: &str = "verkanting_mm";
+
+fn lost_a_part(track: &EntityType, key: &str) -> bool {
+    pieces::pieces_left_of(track, key) > 0 || super::data_value(track, key).is_some_and(|text| pieces::cut_by_an_older_version(key, &text))
+}
+
+pub fn why_its_cant_is_left_out(track: &EntityType) -> Option<String> {
+    lost_a_part(track, CANT_APPLIED).then(|| crate::lang::tr_format!(
+        "De verkanting van spoor {} ({}) is weggelaten: er kunnen waarden ontbreken, want een oudere versie bewaarde er hooguit 255 tekens van. Maak het spoor opnieuw met CIV_TRACK, met VERKANTING= als je de verkanting zelf had gegeven",
+        "The cant of track {} ({}) was left out: values can be missing, because an older version kept at most 255 characters of them. Make the track again with CIV_TRACK, with VERKANTING= if you had given the cant yourself",
+        super::data_value(track, "as").unwrap_or_default(), super::api::handle_text(track.common().handle)
+    ))
 }
 
 impl CantBefore {
     fn of(track: &EntityType) -> CantBefore {
+        let given_in_part = lost_a_part(track, CANT_GIVEN);
         CantBefore {
-            applied: super::data_value(track, "verkanting_mm").unwrap_or_default(),
-            given: super::data_value(track, "verkanting_invoer").map(|given| millimetres(&given)),
+            applied: super::data_value(track, CANT_APPLIED).unwrap_or_default(),
+            given: super::data_value(track, CANT_GIVEN).map(|given| if given_in_part { Vec::new() } else { millimetres(&given) }),
+            given_in_part,
             vmin: super::data_value(track, "vmin_kmh").and_then(|v| v.parse().ok()),
         }
     }
@@ -339,9 +358,14 @@ impl CantBefore {
     }
 
     fn told(&self, applied: &str, curves: usize) -> String {
-        let shown = |cant: &str| cant.replace(';', "; ").with_decimal_mark();
+        let shown = |cant: &str| cant.trim_end_matches(';').replace(';', "; ").with_decimal_mark();
         match &self.given {
             _ if curves == 0 => String::new(),
+            _ if self.given_in_part => crate::lang::tr_format!(
+                " De verkanting die je eerder gaf is niet gebruikt: er kunnen waarden ontbreken, want een oudere versie bewaarde er hooguit 255 tekens van. Hij is nu berekend: {} mm. Geef hem opnieuw met VERKANTING=.",
+                " The cant you gave earlier was not used: values can be missing, because an older version kept at most 255 characters of them. It is now calculated: {} mm. Give it again with VERKANTING=.",
+                shown(applied)
+            ),
             None if self.applied.is_empty() || self.applied == applied => String::new(),
             None => crate::lang::tr_format!(
                 " De verkanting was {} mm en is nu {} mm, berekend uit snelheid en straal. Had je hem zelf gegeven, geef dan opnieuw VERKANTING={}.",
@@ -435,13 +459,13 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
     let distance_before = beside.iter().filter_map(|e| super::data_value(e, "verschuiving_m")?.parse::<f64>().ok()).min_by(|a, b| a.abs().total_cmp(&b.abs()));
     let distance = req.distance.or(distance_before).unwrap_or(table.spoorafstand.v);
     let mut out = Out::default();
-    let cant_text = plan.curves.iter().map(|c| format!("{:.0}", c.d)).collect::<Vec<_>>().join(";");
+    let cant_text = pieces::complete(CANT_APPLIED, plan.curves.iter().map(|c| format!("{:.0}", c.d)).collect::<Vec<_>>().join(";"));
     let about_cant = if req.cant.is_none() { cant_before.told(&cant_text, curves) } else { String::new() };
     let data = vec![
         ("spoor".to_string(), al.name.clone()),
         ("snelheid_kmh".to_string(), format!("{speed}")),
-        ("verkanting_mm".to_string(), cant_text),
-        ("verkanting_invoer".to_string(), if cant_given.is_empty() { "berekend".to_string() } else { joined(&cant_given) }),
+        (CANT_APPLIED.to_string(), cant_text),
+        (CANT_GIVEN.to_string(), if cant_given.is_empty() { "berekend".to_string() } else { pieces::complete(CANT_GIVEN, joined(&cant_given)) }),
         ("vmin_kmh".to_string(), vmin.map(|v| v.to_string()).unwrap_or_default()),
         ("spoorafstand_m".to_string(), format!("{distance:.3}")),
     ];
@@ -476,7 +500,7 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         out.put(&axis_t, [aligned(t, TextHorizontalAlignment::Right, TextVerticalAlignment::Middle)]);
         parallel += 1;
     }
-    let named = earlier.as_ref().filter(|_| along.is_some()).and_then(|(_, line)| as_profiel::with_name_and_start(line, &al, &data));
+    let named = earlier.as_ref().filter(|_| along.is_some()).map(|(_, line)| as_profiel::with_name_and_start(line, &al, &data)).transpose()?.flatten();
     let diagram_run = |axis: Option<Handle>| super::rerun::key("verkantingsdiagram", &axis.map(super::api::handle_text).unwrap_or_default());
     let diagram = |run: &str, at: Option<XY>| {
         let mut band = Out::default();

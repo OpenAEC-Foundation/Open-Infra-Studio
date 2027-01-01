@@ -243,7 +243,7 @@ impl Default for Placement {
             values: BTreeMap::new(),
             path: vec![],
             status: "N".into(),
-            discipline: "XX".into(),
+            discipline: crate::discipline::USUAL.into(),
             link: None,
             instance: String::new(),
             item: String::new(),

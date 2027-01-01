@@ -198,6 +198,7 @@ pub struct Looks {
     pub unit_factor: f64,
     pub language: &'static str,
     pub dotted: bool,
+    pub discipline: &'static str,
 }
 
 const TOWARDS_WHITE: f64 = 0.6;
@@ -214,11 +215,16 @@ fn paler_than_its_label(color: u8) -> (u8, u8, u8) {
 impl Looks {
     pub fn new(region: Region, scale: f64, unit_factor: f64) -> Looks {
         let language = if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" };
-        Looks { standard: Standard::of(region), scale, unit_factor, language, dotted: super::follow::keeps_the_dotted_layer() }
+        Looks { standard: Standard::of(region), scale, unit_factor, language, dotted: super::follow::keeps_the_dotted_layer(), discipline: crate::discipline::USUAL }
+    }
+
+    pub(crate) fn as_in_the_drawing(self) -> Looks {
+        let found = (self.standard == Standard::Nlcs).then(|| crate::discipline::in_the_drawing(crate::discipline::DESIGN).ok()).flatten();
+        Looks { discipline: found.unwrap_or(self.discipline), ..self }
     }
 
     pub fn of_the_drawing(region: Region, unit_factor: f64) -> Looks {
-        Looks::new(region, crate::civiel::plot_scale(), unit_factor)
+        Looks::new(region, crate::civiel::plot_scale(), unit_factor).as_in_the_drawing()
     }
 
     pub fn paper(&self, mm: f64) -> f64 {
@@ -282,8 +288,7 @@ impl Looks {
         let paper = row.and_then(|r| r.paper).unwrap_or(if view == View::Hatch { 2.5 } else { 1.8 });
         let nlcs_object = layer.filter(|_| self.standard == Standard::Nlcs).and_then(|l| l.split_once('/')).and_then(|(g, o)| nlcs::object_by_name(g, o));
         if let (Some(object), Some(status)) = (nlcs_object, nlcs::Status::from_code(&code)) {
-            let discipline = crate::basisdata::NlcsOptions::default().discipline;
-            return Look { layer: nlcs::layer(object, status, &discipline, nlcs::element_for(object, view.element())), paper, listed: true, linetype: status_linetype };
+            return Look { layer: nlcs::layer(object, status, self.discipline, nlcs::element_for(object, view.element())), paper, listed: true, linetype: status_linetype };
         }
         let base = layer.filter(|_| self.standard == Standard::Neutral).map_or_else(|| name.to_uppercase(), str::to_owned);
         let color = row.and_then(|r| r.color).unwrap_or(7);
@@ -309,7 +314,7 @@ impl Looks {
     pub fn gives(&self, kind: &str, said: &dyn Fn(&str) -> Option<Value>, layer: &str) -> bool {
         let name = kind.split('@').next().unwrap_or(kind);
         on_the_dotted_layer(layer)
-            || [Standard::Nlcs, Standard::Neutral].into_iter().map(|standard| Looks { standard, ..*self }).any(|looks| {
+            || [(Standard::Nlcs, self.discipline), (Standard::Nlcs, crate::discipline::USUAL), (Standard::Nlcs, "XX"), (Standard::Neutral, self.discipline)].into_iter().map(|(standard, discipline)| Looks { standard, discipline, ..*self }).any(|looks| {
                 let first_choices = EDITIONS.map(|edition| looks.fitting(name, View::Shape, said).find(|(row, _)| row.edition <= edition));
                 first_choices.into_iter().any(|row| Status::ALL.into_iter().any(|status| looks.dressed(name, View::Shape, status, row.clone(), None).layer.name.eq_ignore_ascii_case(layer)))
             })
@@ -320,8 +325,7 @@ impl Looks {
         let paper = row.and_then(|r| r.paper).unwrap_or(2.0);
         let nlcs_object = row.filter(|_| self.standard == Standard::Nlcs).and_then(|r| r.layer.split_once('/')).and_then(|(g, o)| nlcs::object_by_name(g, o));
         if let Some(object) = nlcs_object {
-            let discipline = crate::basisdata::NlcsOptions::default().discipline;
-            return Look { layer: nlcs::layer(object, nlcs::Status::B, &discipline, if text { Element::T } else { Element::G }), paper, listed: true, linetype: None };
+            return Look { layer: nlcs::layer(object, nlcs::Status::B, self.discipline, if text { Element::T } else { Element::G }), paper, listed: true, linetype: None };
         }
         let color = row.and_then(|r| r.color).unwrap_or(7);
         Look {
@@ -713,7 +717,7 @@ fn put(view: Uuid, doc: &CadDocument, drawn: Drawn, label: &str) -> Result<Json,
 pub fn looks(scale: f64) -> Result<Looks, String> {
     let target = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let region = bridge::site().map_or(crate::localisation::Region::International, |s| s.region);
-    Ok(Looks::new(region, scale, target.unit_factor))
+    Ok(Looks::new(region, scale, target.unit_factor).as_in_the_drawing())
 }
 
 pub fn ground(doc: &CadDocument) -> Result<Option<Ground>, String> {

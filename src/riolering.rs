@@ -1,9 +1,12 @@
-use std::collections::{HashMap, HashSet};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
+use ocs_plugin_api::host::codec::tables::normalize_name;
 use ocs_plugin_api::host::codec::{EntityType, Handle};
 use ocs_plugin_api::host::{ExtendedDataRecord, XDataValue};
 
-use crate::basisdata::NlcsOptions;
+use crate::basisdata::{self, NlcsOptions};
 use crate::bridge;
 use crate::emit;
 use crate::gis::gwsw;
@@ -60,6 +63,88 @@ fn record(layer: &str, f: &Feature) -> ExtendedDataRecord {
     bridge::object_data(ends.chain(system).chain(size).chain(rest).take(40))
 }
 
+const GULLIES: &str = "aansluitingpunt";
+const FROM_THE_MANHOLE_MM: f64 = 2.2;
+const SAME_PLACE_METRES: f64 = 0.01;
+const INVERTS: [&str; 2] = ["bob_beginpunt_leiding", "bob_eindpunt_leiding"];
+const LEVELS: [&str; 3] = [INVERTS[0], INVERTS[1], "maaiveldhoogte"];
+
+fn at_the_same_place(a: &Feature, b: &Feature) -> bool {
+    let corners = |f: &Feature| -> Vec<XY> { f.lines.iter().flat_map(|(line, _)| line.iter().copied()).chain(f.points.iter().copied()).collect() };
+    let (a, b) = (corners(a), corners(b));
+    a.len() == b.len() && a.iter().zip(&b).all(|(p, q)| (p[0] - q[0]).hypot(p[1] - q[1]) <= SAME_PLACE_METRES)
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Standing {
+    Nowhere,
+    Elsewhere,
+    AsImported,
+    InItsPlaceWithEdits,
+}
+
+fn stated<'a>(f: &'a Feature, key: &str) -> &'a str {
+    f.props.get(key).and_then(|v| v.as_str()).unwrap_or_default().trim()
+}
+
+fn system_of(f: &Feature) -> Option<&'static str> {
+    gwsw::system(&gwsw::term(f.props.get("type")), &gwsw::term(f.props.get("stelseltype")))
+}
+
+fn contradict(a: &Feature, b: &Feature) -> bool {
+    let [network, other_network] = [a, b].map(|f| stated(f, "stelsel"));
+    let level = |f: &Feature, end: &str| f.props.get(end).and_then(|v| v.as_f64());
+    let other_level = |end: &str| level(a, end).zip(level(b, end)).is_some_and(|(a, b)| ((a - b) * 100.0).round().abs() > 1.0);
+    (network != other_network && !network.is_empty() && !other_network.is_empty())
+        || system_of(a).zip(system_of(b)).is_some_and(|(a, b)| a != b)
+        || INVERTS.into_iter().any(other_level)
+}
+
+fn preferred_of_each_first<'a, R: Ord>(features: &'a [Feature], ids: &[uuid::Uuid], rank: &dyn Fn(&uuid::Uuid, &Feature) -> R) -> Vec<&'a Feature> {
+    let mut of_each: HashMap<uuid::Uuid, Vec<&Feature>> = HashMap::new();
+    for (feature, id) in features.iter().zip(ids).rev() {
+        of_each.entry(*id).or_default().push(feature);
+    }
+    for (id, records) in of_each.iter_mut().filter(|(_, records)| records.len() > 1) {
+        records.sort_by_cached_key(|feature| rank(id, feature));
+    }
+    ids.iter().filter_map(|id| of_each.get_mut(id)?.pop()).collect()
+}
+
+fn told_again_by_another_dataset<R: Ord>(data: &[(String, Vec<Feature>)], ids: &[Vec<uuid::Uuid>], rank: &dyn Fn(&uuid::Uuid, &Feature) -> R) -> HashSet<uuid::Uuid> {
+    let mut named: BTreeMap<(&str, String, &str), Vec<(uuid::Uuid, &Feature)>> = BTreeMap::new();
+    for ((collection, features), ids) in data.iter().zip(ids) {
+        for (feature, id) in features.iter().zip(ids).filter(|(feature, _)| !stated(feature, "naam").is_empty()) {
+            named.entry((collection, gwsw::term(feature.props.get("type")), stated(feature, "naam"))).or_default().push((*id, feature));
+        }
+    }
+    let (mut told, mut again) = (HashSet::new(), HashSet::new());
+    for mut alike in named.into_values().filter(|alike| alike.len() > 1) {
+        alike.sort_by_cached_key(|(id, feature)| Reverse(rank(id, feature)));
+        let mut objects: Vec<(&Feature, Vec<&Feature>)> = Vec::new();
+        for (id, feature) in alike {
+            let told_before = |(first, others): &&mut (&Feature, Vec<&Feature>)| {
+                first.props.get("dataset") != feature.props.get("dataset") && at_the_same_place(first, feature) && !contradict(first, feature) && !others.iter().any(|other| contradict(other, feature))
+            };
+            if let Some((_, others)) = objects.iter_mut().find(told_before) {
+                others.push(feature);
+                again.insert(id);
+            } else {
+                objects.push((feature, Vec::new()));
+                told.insert(id);
+            }
+        }
+    }
+    again.retain(|id| !told.contains(id));
+    again
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Redrawn {
+    LongerPipe,
+    Symbol,
+}
+
 pub(crate) const CUT: &str = "afgeknipt";
 
 fn as_cut(lines: &[&EntityType], data: impl Iterator<Item = String>, unit: f64) -> String {
@@ -114,28 +199,60 @@ fn left_as_cut(drawn: &[&EntityType], unit: f64) -> bool {
     drawn.iter().all(|e| crate::object_data::value(e, CUT).is_some_and(|m| m == as_cut(drawn, crate::object_data::fields(e).map(|(k, v)| format!("{k}={v}")), unit)))
 }
 
-pub fn import(site: &Site, collections: &[&str], opt: &NlcsOptions, progress: &dyn Fn(String)) -> Result<String, String> {
+pub fn import(site: &Site, collections: &[&str], progress: &dyn Fn(String)) -> Result<String, String> {
     let data = gwsw::fetch(site, collections, progress)?;
+    let unit = bridge::target().map_or(1.0, |target| target.unit_factor);
     progress(tr("Riolering tekenen…", "Drawing the sewers…").into());
-    place(site, &data, opt)
+    place(site, &data, |drawn| NlcsOptions::for_map().as_drawn(drawn, crate::discipline::GWSW, unit))
 }
 
-pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) -> Result<String, String> {
+pub(crate) fn place(site: &Site, data: &[(String, Vec<Feature>)], options: impl FnOnce(&[&EntityType]) -> NlcsOptions) -> Result<String, String> {
     let t = bridge::target().ok_or_else(|| tr("geen tekening actief", "no drawing active").to_string())?;
     let f = t.unit_factor;
     let to_site = vector::data_to_site(site, "EPSG:28992", &[])?;
-    let k = opt.scale / 1000.0 * f;
     let mut entities: Vec<EntityType> = Vec::new();
     let mut layers: Vec<LayerSpec> = Vec::new();
     let mut counts: Vec<(String, usize)> = Vec::new();
     let doc = bridge::snapshot().ok();
+    let opt = &match &doc {
+        Some(doc) => options(&doc.model_space_entities().collect::<Vec<_>>()),
+        None => options(&bridge::own_elements()?.iter().collect::<Vec<_>>()),
+    };
+    let k = opt.scale / 1000.0 * f;
     let held: HashMap<uuid::Uuid, Vec<&EntityType>> = doc
         .as_ref()
         .map(|doc| Identities::read(doc, uuid::Uuid::nil()).holders().into_iter().map(|(id, hs)| (id, hs.into_iter().filter_map(|h| doc.get_entity(h)).collect())).collect())
         .unwrap_or_default();
     let mut seen: HashSet<uuid::Uuid> = HashSet::new();
     let mut times = HashMap::new();
-    let mut outgrown: Vec<(Vec<(Handle, String)>, std::ops::Range<usize>)> = Vec::new();
+    let mut redrawn: Vec<(Redrawn, Vec<(Handle, String)>, std::ops::Range<usize>)> = Vec::new();
+    let mut symbols: BTreeSet<&'static str> = BTreeSet::new();
+    let imported = bridge::Imported::of("GWSW")?;
+    let ids: Vec<Vec<uuid::Uuid>> = data
+        .iter()
+        .map(|(collection, features)| features.iter().map(|feat| qualified(feat, "uri").as_deref().map(identity::from_source).unwrap_or_else(|| described(collection, feat, &mut times))).collect())
+        .collect();
+    let is_label = |e: &EntityType| matches!(e, EntityType::Text(_) | EntityType::MText(_));
+    let in_its_place = |e: &EntityType| is_label(e) || imported.as_drawn(e.common().handle).is_some_and(|now| !now.reshaped);
+    let standing = |id: &uuid::Uuid| match held.get(id) {
+        None => Standing::Nowhere,
+        Some(there) if there.iter().all(|e| imported.left_as_drawn(e.common().handle)) => Standing::AsImported,
+        Some(there) if there.iter().all(|e| in_its_place(e)) => Standing::InItsPlaceWithEdits,
+        Some(_) => Standing::Elsewhere,
+    };
+    let named_by_a_pipe: HashSet<uuid::Uuid> = data.iter().flat_map(|(_, features)| features).flat_map(|f| ["uri_b", "uri_e"].map(|end| qualified(f, end))).flatten().map(|uri| identity::from_source(&uri)).collect();
+    let moved_by_you: HashSet<&str> = data.iter().zip(&ids).flat_map(|((_, features), ids)| features.iter().zip(ids)).filter(|(_, id)| standing(id) == Standing::Elsewhere).map(|(feature, _)| stated(feature, "naam")).collect();
+    let rank = |id: &uuid::Uuid, feature: &Feature| {
+        let (lines, points) = vector::feature_to_drawing(site, feature, &*to_site, f, opt.clip);
+        let standing = standing(id);
+        let filled_in = feature.props.values().filter(|v| !v.is_null() && v.as_str() != Some("")).count();
+        let levels = LEVELS.iter().filter(|level| !moved_by_you.contains(stated(feature, "naam")) && feature.props.get(**level).is_some_and(|v| v.is_number())).count();
+        (!(lines.is_empty() && points.is_empty()), standing == Standing::InItsPlaceWithEdits, levels, standing >= Standing::AsImported, named_by_a_pipe.contains(id), standing, qualified(feature, "uri").is_some(), filled_in, Reverse(stated(feature, "dataset").to_string()))
+    };
+    let again = told_again_by_another_dataset(data, &ids, &rank);
+    let (mut told_twice, mut doubles_of_yours) = (0, 0);
+    let mut doubles: Vec<Vec<(Handle, String)>> = Vec::new();
+    let mut yours = 0;
     let mut standing: Vec<Handle> = Vec::new();
     let (mut skipped, mut called_combined, mut without_status, mut kept_as_drawn) = (0usize, 0usize, 0usize, 0usize);
     let ensure = |s: &LayerSpec, layers: &mut Vec<LayerSpec>| {
@@ -143,24 +260,38 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
             layers.push(s.clone());
         }
     };
-    for (collection, features) in data {
+    for ((collection, features), ids) in data.iter().zip(&ids) {
         let mut n = 0;
-        for feat in features {
-            let Some(object) = gwsw::nlcs_object(collection, feat) else { continue };
+        for (feat, &id) in preferred_of_each_first(features, ids, &rank).into_iter().zip(ids) {
+            let kind = gwsw::term(feat.props.get("type"));
+            let network = gwsw::term(feat.props.get("stelseltype"));
+            let system = gwsw::system(&kind, &network);
+            let in_the_table = if collection == GULLIES { gwsw::system(&network, &kind) } else { system };
+            let as_point = feat.lines.is_empty().then(|| nlcs::sewer_point(in_the_table, &kind)).flatten();
+            let Some(object) = as_point.as_ref().map(|point| point.object).or_else(|| gwsw::nlcs_object(collection, feat)) else { continue };
             let (lines, points) = vector::feature_to_drawing(site, feat, &*to_site, f, opt.clip);
             if lines.is_empty() && points.is_empty() {
                 continue;
             }
             let source = qualified(feat, "uri");
-            let id = source.as_deref().map(identity::from_source).unwrap_or_else(|| described(collection, feat, &mut times));
             if !seen.insert(id) {
                 skipped += 1;
                 continue;
             }
             let there: &[&EntityType] = held.get(&id).map(Vec::as_slice).unwrap_or_default();
-            let label = |e: &&EntityType| matches!(e, EntityType::Text(_) | EntityType::MText(_));
-            let drawn: Vec<&EntityType> = there.iter().filter(|e| !label(e)).copied().collect();
-            let labelled = there.iter().any(label);
+            let untouched = !there.is_empty() && there.iter().all(|e| imported.left_as_drawn(e.common().handle));
+            let as_they_stand = || there.iter().map(|e| (e.common().handle, e.common().layer.clone()));
+            let double = again.contains(&id);
+            told_twice += usize::from(double);
+            if double && (there.is_empty() || untouched) {
+                if untouched {
+                    doubles.push(as_they_stand().collect());
+                }
+                continue;
+            }
+            doubles_of_yours += usize::from(double);
+            let drawn: Vec<&EntityType> = there.iter().filter(|e| !is_label(e)).copied().collect();
+            let labelled = there.iter().any(|e| is_label(e));
             let stated = feat.props.get("ontwerp").and_then(|v| v.as_str());
             let status = if stated == Some("ja") { nlcs::Status::N } else { opt.status };
             let now = spec(object, status, opt, Element::G);
@@ -170,13 +301,16 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
             if further && !outgrows {
                 kept_as_drawn += 1;
             }
-            if !drawn.is_empty() && !outgrows {
+            let old_circle = !points.is_empty() && !drawn.is_empty() && drawn.iter().all(|e| matches!(e, EntityType::Circle(_)));
+            let becomes_symbol = old_circle && untouched;
+            yours += usize::from(old_circle && !untouched && !double && drawn.iter().all(|e| crate::object_data::value(e, "riool").is_none()));
+            if !drawn.is_empty() && !outgrows && !becomes_symbol {
                 skipped += 1;
                 standing.extend(there.iter().map(|e| e.common().handle));
                 called_combined += usize::from(!now.name.contains("-RI-GWA") && drawn.iter().any(|e| e.common().layer.contains("-RI-GWA")));
                 continue;
             }
-            if stated.is_none() && !outgrows {
+            if stated.is_none() && !outgrows && !becomes_symbol {
                 without_status += 1;
             }
             let total = |ls: &vector::Drawn| ls.iter().map(|(l, _)| length(l)).sum::<f64>();
@@ -201,14 +335,24 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
             if !points.is_empty() && !outgrows {
                 let s = spec(object, status, opt, Element::S);
                 ensure(&s, &mut layers);
-                entities.extend(emit::markers(&points, &s.name, 0.6 * k, d.as_ref()));
+                let block = as_point.map(|point| point.block).or_else(|| nlcs::sewer_symbol_of(object));
+                let (block, scale) = basisdata::placed_symbol(block, opt, f);
+                symbols.insert(block);
+                entities.extend(points.iter().map(|&at| emit::symbol(at, block, scale, &s.name, d.as_ref())));
             }
-            if opt.labels && collection == "beheerput" && !labelled && !outgrows {
-                let sys = gwsw::family(&gwsw::term(feat.props.get("type")), &gwsw::term(feat.props.get("stelseltype")));
+            if opt.labels && collection == "beheerput" && (if becomes_symbol { labelled } else { !labelled }) && !outgrows {
+                let sys = system.unwrap_or("OVERIG");
                 if let (Some(label), Some(at)) = (feat.props.get("naam").and_then(text), points.first()) {
-                    if let Some(ts) = nlcs::object_by_name("RI", &format!("{sys}_PUTNUMMER")).map(|number| spec(number, status, opt, Element::T)) {
+                    if let Some(ts) = nlcs::object_by_name("RI", &format!("{sys}_PUTNUMMER")).map(|number| nlcs::text_layer(number, status, &opt.discipline, basisdata::text_mm(status))) {
                         ensure(&ts, &mut layers);
-                        entities.push(emit::text([at[0] + 1.2 * k, at[1] + 1.2 * k], &label, 1.8 * k, 0.0, &ts.name, d.as_ref()));
+                        let mm = basisdata::text_mm(status);
+                        let mut number = emit::text([at[0] + FROM_THE_MANHOLE_MM * k, at[1] + FROM_THE_MANHOLE_MM * k], &label, mm * k, 0.0, &ts.name, d.as_ref());
+                        if let EntityType::Text(text) = &mut number {
+                            text.style = opt.text_style(mm);
+                            text.horizontal_alignment = TextHorizontalAlignment::Left;
+                            text.vertical_alignment = TextVerticalAlignment::Bottom;
+                        }
+                        entities.push(number);
                     }
                 }
             }
@@ -216,7 +360,9 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
                 e.common_mut().extended_data.add_record(identity::imported(id, part as u32, source.as_deref()));
             }
             if outgrows {
-                outgrown.push((drawn.iter().map(|e| (e.common().handle, e.common().layer.clone())).collect(), first..entities.len()));
+                redrawn.push((Redrawn::LongerPipe, drawn.iter().map(|e| (e.common().handle, e.common().layer.clone())).collect(), first..entities.len()));
+            } else if becomes_symbol {
+                redrawn.push((Redrawn::Symbol, as_they_stand().collect(), first..entities.len()));
             }
             n += 1;
         }
@@ -245,34 +391,49 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
         String::new()
     };
     crate::civiel::api::note("ten_onrechte_op_gemengd", called_combined);
-    if entities.is_empty() && skipped > 0 {
+    let yours_note = if doubles_of_yours > 0 {
+        t!(" {} staan er nog dubbel, omdat u een van de twee hebt veranderd.", " {} still stand there twice, because you changed one of the two.", doubles_of_yours)
+    } else {
+        String::new()
+    };
+    if entities.is_empty() && doubles.is_empty() && skipped > 0 {
         return Err(t!(
-            "alle {} GWSW-objecten staan al in de tekening (dezelfde identiteit): niets toegevoegd. Verwijder ze eerst of maak het eerdere inlezen ongedaan om ze opnieuw in te lezen.{}{}",
-            "all {} GWSW objects are in the drawing already (the same identity): nothing added. Erase them first or undo the earlier import to read them again.{}{}",
+            "alle {} GWSW-objecten staan al in de tekening (dezelfde identiteit): niets toegevoegd. Verwijder ze eerst of maak het eerdere inlezen ongedaan om ze opnieuw in te lezen.{}{}{}",
+            "all {} GWSW objects are in the drawing already (the same identity): nothing added. Erase them first or undo the earlier import to read them again.{}{}{}",
             skipped,
+            yours_note,
             combined_note,
             kept_note
         ));
     }
-    if entities.is_empty() {
+    if entities.is_empty() && doubles.is_empty() {
         return Err(tr("geen GWSW-riolering in het importgebied (niet elke gemeente publiceert haar stelsel)", "no GWSW sewer data in the import area (not every municipality publishes its network)").into());
     }
     let label = tr("GWSW-riolering", "GWSW sewers");
     let layers_used = entities.iter().map(|e| e.common().layer.as_str()).collect::<HashSet<_>>().len();
-    let (written, completed) = bridge::credited(label, ["GWSW (Stichting RIONED / PDOK, CC0)".to_owned()], || {
+    let (written, completed, with_symbol, taken_out, locked_doubles) = bridge::credited(label, ["GWSW (Stichting RIONED / PDOK, CC0)".to_owned()], || {
         for spec in &layers {
             bridge::ensure_nlcs_layer(spec);
         }
-        let old: Vec<(Handle, String)> = outgrown.iter().flat_map(|(old, _)| old.iter().cloned()).collect();
-        let removed: HashSet<Handle> = if old.is_empty() { HashSet::new() } else { bridge::remove_drawn(label, &old)?.into_iter().collect() };
-        let kept: Vec<&std::ops::Range<usize>> = outgrown.iter().filter(|(old, _)| !old.iter().all(|(h, _)| removed.contains(h))).map(|(_, new)| new).collect();
-        let completed = outgrown.len() - kept.len();
+        for symbol in &symbols {
+            basisdata::ensure_official_symbol(symbol)?;
+        }
+        basisdata::ensure_label_styles(&entities)?;
+        let objects = || redrawn.iter().map(|(_, old, _)| old).chain(&doubles);
+        let locked: HashSet<String> = bridge::locked_by_hand(label, &objects().flatten().map(|(_, layer)| layer.clone()).collect::<Vec<_>>())?.into_iter().map(|layer| normalize_name(&layer)).collect();
+        let whole = |old: &&Vec<(Handle, String)>| !old.iter().any(|(_, layer)| locked.contains(&normalize_name(layer)));
+        let old: Vec<(Handle, String)> = objects().filter(whole).flatten().cloned().collect();
+        let removed = bridge::remove_imported(label, &old)?;
+        let gone = |old: &[(Handle, String)]| old.iter().all(|(h, _)| removed.contains(h));
+        let kept: Vec<&std::ops::Range<usize>> = redrawn.iter().filter(|(_, old, _)| !gone(old)).map(|(_, _, new)| new).collect();
+        let replaced = |what: Redrawn| redrawn.iter().filter(|(redrawn, old, _)| *redrawn == what && gone(old)).count();
+        let (completed, with_symbol) = (replaced(Redrawn::LongerPipe), replaced(Redrawn::Symbol));
         let entities: Vec<EntityType> = entities.into_iter().enumerate().filter(|(i, _)| !kept.iter().any(|r| r.contains(i))).map(|(_, e)| e).collect();
         let written = bridge::add_imported_entities(label, "GWSW", entities, crate::gis::crs::position("EPSG:28992", &site.crs))?;
         if !written.drawn.is_empty() {
             bridge::note_as_shared(label, "GWSW", standing);
         }
-        Ok((written, completed))
+        Ok((written, completed, with_symbol, doubles.iter().flatten().filter(|(h, _)| removed.contains(h)).count(), doubles.iter().filter(|double| !gone(double)).count()))
     })?;
     bridge::show_project_area();
     crate::civiel::api::note("aangevuld", completed);
@@ -292,11 +453,45 @@ pub fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) ->
             completed
         ));
     }
-    if outgrown.len() > completed {
+    if with_symbol > 0 {
+        msg.push_str(&t!(
+            " {} putten en kolken die als cirkel in de tekening stonden, kregen hun NLCS-symbool.",
+            " {} manholes and gullies that stood in the drawing as a circle got their NLCS symbol.",
+            with_symbol
+        ));
+    }
+    if yours > 0 {
+        msg.push_str(&t!(" {} cirkels zijn na het inlezen veranderd; die bleven zo.", " {} circles were changed after the import; those were left as they are.", yours));
+    }
+    if told_twice > 0 {
+        msg.push_str(&t!(
+            " {} objecten levert de bron twee keer, uit twee gemeentelijke bestanden; {} daarvan staan één keer in de tekening.",
+            " The source delivers {} objects twice, from two municipal datasets; {} of them stand in the drawing once.",
+            told_twice,
+            told_twice - doubles_of_yours - locked_doubles
+        ));
+    }
+    msg.push_str(&yours_note);
+    if locked_doubles > 0 {
+        msg.push_str(&t!(" {} staan er nog dubbel, omdat hun laag vergrendeld is.", " {} still stand there twice, because their layer is locked.", locked_doubles));
+    }
+    if taken_out > 0 {
+        msg.push_str(&t!(" {} dubbele elementen zijn uit de tekening gehaald.", " {} doubled entities were taken out of the drawing.", taken_out));
+    }
+    let found = |what: Redrawn| redrawn.iter().filter(|(redrawn, _, _)| *redrawn == what).count();
+    let (locked, still_circles) = (found(Redrawn::LongerPipe) - completed, found(Redrawn::Symbol) - with_symbol);
+    if still_circles > 0 {
+        msg.push_str(&t!(
+            " {} putten en kolken liggen op een vergrendelde laag en bleven een cirkel.",
+            " {} manholes and gullies lie on a locked layer and stayed a circle.",
+            still_circles
+        ));
+    }
+    if locked > 0 {
         msg.push_str(&t!(
             " {} afgeknipte leidingen liggen op een vergrendelde laag en zijn niet aangevuld.",
             " {} cut-off pipes lie on a locked layer and were not completed.",
-            outgrown.len() - completed
+            locked
         ));
     }
     msg.push_str(&kept_note);
@@ -313,6 +508,132 @@ mod tests {
     use crate::bridge::replacement_test_host::Drawing;
     use ocs_plugin_api::host::codec::CadDocument;
     use std::sync::Arc;
+
+    fn place(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions) -> Result<String, String> {
+        super::place(site, data, |_| opt.clone())
+    }
+
+    fn gully(x: f64, dataset: &str, version: &str, ground: Option<f64>) -> Feature {
+        let mut f = Feature { points: vec![[x, 425_000.0]], ..Default::default() };
+        for (k, v) in [("type", format!("http://data.gwsw.nl/{version}/totaal/Straatkolk")), ("naam", "K1".into()), ("dataset", format!("https://apps.gwsw.nl/item_config?dataset={dataset}"))] {
+            f.props.insert(k.into(), v.into());
+        }
+        f.props.insert("maaiveldhoogte".into(), ground.into());
+        f
+    }
+
+    fn delivered(gullies: Vec<Feature>) -> [(String, Vec<Feature>); 1] {
+        [("aansluitingpunt".to_string(), gullies)]
+    }
+
+    fn symbols_in(host: &Drawing) -> Vec<(f64, String, String)> {
+        let doc = host.doc.lock().unwrap();
+        doc.model_space_entities().filter_map(|e| match e { EntityType::Insert(i) => Some((i.insert_point.x, i.block_name.clone(), i.common.layer.clone())), _ => None }).collect()
+    }
+
+    fn with_a_drawing(tab_id: u64, test: impl FnOnce(&Drawing, &Site)) {
+        crate::settings::with_test_file(|| {
+            let host = Arc::new(Drawing::new(CadDocument::new(), false));
+            let target = bridge::Target { sender: host.clone(), tab_id, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+            let site = Site { origin_e: 105_000.0, origin_n: 425_000.0, width: 40.0, height: 40.0, ..Site::default() };
+            bridge::with_command_context(target, None, None, || test(&host, &site));
+        });
+    }
+
+    #[test]
+    fn a_gully_that_two_datasets_deliver_is_drawn_once_with_its_symbol() {
+        with_a_drawing(143_305, |host, site| {
+            let gullies = vec![gully(105_000.0, "Barneveld", "1.6", None), gully(105_000.005, "Utrecht", "1.5", Some(2.26)), gully(105_010.0, "Utrecht", "1.5", None)];
+            place(site, &delivered(gullies), &NlcsOptions::default()).unwrap();
+            assert_eq!(symbols_in(host), [105_000.005, 105_010.0].map(|x| (x, "B-SRI-KOLK_STRAAT-SO".to_string(), "B-WE-RI-HWA_KOLK_STRAATKOLK-S".to_string())));
+        });
+    }
+
+    #[test]
+    fn a_gully_that_stands_elsewhere_does_not_take_away_the_one_in_its_place() {
+        with_a_drawing(143_306, |host, site| {
+            let (moved, in_place) = (gully(105_000.0, "Barneveld", "1.6", None), gully(105_000.005, "Utrecht", "1.5", None));
+            place(site, &delivered(vec![moved.clone()]), &NlcsOptions::default()).unwrap();
+            {
+                let mut doc = host.doc.lock().unwrap();
+                let handle = doc.model_space_entities().next().unwrap().common().handle;
+                let Some(EntityType::Insert(symbol)) = doc.get_entity_mut(handle) else { panic!("the gully is a symbol") };
+                symbol.insert_point.x += 20.0;
+            }
+            place(site, &delivered(vec![in_place.clone()]), &NlcsOptions::default()).unwrap();
+            let _ = place(site, &delivered(vec![moved, in_place]), &NlcsOptions::default());
+            assert_eq!(symbols_in(host).iter().map(|(x, _, _)| *x).collect::<Vec<_>>(), [105_020.0, 105_000.005]);
+        });
+    }
+
+    #[test]
+    fn two_datasets_that_agree_leave_one_gully_and_two_systems_leave_two() {
+        let from = |dataset: &str, key: &str, value: &str| {
+            let mut gully = gully(105_000.0, dataset, "1.5", None);
+            gully.props.insert(key.into(), value.into());
+            gully
+        };
+        let [waste, storm] = ["Vuilwaterstelsel", "Hemelwaterstelsel"].map(|system| format!("http://data.gwsw.nl/1.5/totaal/{system}"));
+        let uri = "https://data.example.nl/id/kolk/1";
+        for (gullies, left) in [
+            ([from("Barneveld", "uri", uri), from("Utrecht", "uri", uri)], 1),
+            ([from("Barneveld", "stelseltype", &waste), from("Utrecht", "stelseltype", &storm)], 2),
+            ([from("Barneveld", "stelseltype", &waste), from("Utrecht", "stelseltype", "")], 1),
+        ] {
+            with_a_drawing(143_308, |host, site| {
+                place(site, &delivered(gullies.to_vec()), &NlcsOptions::default()).unwrap();
+                assert_eq!(symbols_in(host).len(), left);
+            });
+        }
+    }
+
+    #[test]
+    fn of_two_copies_of_a_pipe_the_one_with_levels_stays_unless_the_other_was_edited() {
+        let pipe = |dataset: &str, levels: Option<[f64; 2]>| {
+            let mut pipe = gully(105_000.0, dataset, "1.5", None);
+            pipe.lines = vec![(vec![[105_000.0, 425_000.0], [105_010.0, 425_000.0]], false)];
+            pipe.points.clear();
+            pipe.props.insert("type".into(), "http://data.gwsw.nl/1.5/totaal/GemengdRiool".into());
+            for (end, level) in INVERTS.into_iter().zip(levels.into_iter().flatten()) {
+                pipe.props.insert(end.into(), level.into());
+            }
+            pipe
+        };
+        let of = |pipes: &[&Feature]| [("beheerleiding".to_string(), pipes.iter().map(|&pipe| pipe.clone()).collect::<Vec<_>>())];
+        let (bare, measured) = (pipe("A", None), pipe("B", Some([2.0, 1.9])));
+        for (edited, left) in [(false, Some("2.0".to_string())), (true, None)] {
+            with_a_drawing(143_309, |host, site| {
+                let drawn = || host.doc.lock().unwrap().model_space_entities().map(|e| (e.common().handle, crate::object_data::value(e, INVERTS[0]).map(str::to_string))).collect::<Vec<_>>();
+                place(site, &of(&[&bare]), &NlcsOptions::default()).unwrap();
+                if edited {
+                    for e in host.doc.lock().unwrap().entities_mut() {
+                        e.common_mut().color = ocs_plugin_api::host::codec::Color::from_index(3);
+                    }
+                }
+                let _ = place(site, &of(&[&bare, &measured]), &NlcsOptions::default());
+                let once = drawn();
+                assert_eq!(once.iter().map(|(_, level)| level.clone()).collect::<Vec<_>>(), [left]);
+                let _ = place(site, &of(&[&bare, &measured]), &NlcsOptions::default());
+                assert_eq!(drawn(), once);
+            });
+        }
+    }
+
+    #[test]
+    fn a_manhole_with_levels_has_its_shaft_in_ifc() {
+        with_a_drawing(143_307, |host, site| {
+            let mut manhole = gully(105_000.0, "Utrecht", "1.5", Some(2.0));
+            manhole.props.insert("type".into(), "http://data.gwsw.nl/1.5/totaal/Inspectieput".into());
+            manhole.props.insert("hoogte_put".into(), 1500.into());
+            manhole.props.insert("breedte_put".into(), 800.into());
+            place(site, &[("beheerput".to_string(), vec![manhole])], &NlcsOptions::default()).unwrap();
+            let doc = host.doc.lock().unwrap().clone();
+            let source = crate::ifc::Source { doc: &doc, f: 1.0, site: Some(site), name: "riool.dwg".into(), drawing: None };
+            let written = String::from_utf8(crate::ifc::export(&source, &Default::default(), Vec::new(), &mut Default::default()).unwrap()).unwrap();
+            assert!(written.contains("IFCCIRCLEPROFILEDEF(.AREA.,$,$,0.4)"), "{written}");
+            assert!(written.lines().any(|line| line.contains("IFCEXTRUDEDAREASOLID") && line.ends_with(",1.5);")), "{written}");
+        });
+    }
 
     #[test]
     fn a_larger_area_completes_a_cut_pipe_on_the_layer_it_was_drawn_on() {
@@ -338,7 +659,7 @@ mod tests {
             };
             bridge::with_command_context(target, None, None, || {
                 place(&area(20.0), &pipe("GemengdRiool"), &NlcsOptions::default()).unwrap();
-                let combined = "B-XX-RI-GWA_RIOOLLEIDING-G".to_string();
+                let combined = "B-WE-RI-GWA_RIOOLLEIDING-G".to_string();
                 assert_eq!(drawn(), [(combined.clone(), 105_010.0)]);
                 place(&area(40.0), &pipe("DIT_riool"), &NlcsOptions::default()).unwrap();
                 assert_eq!(drawn(), [(combined.clone(), 105_020.0)]);

@@ -519,7 +519,7 @@ def height_references(root, ahn=False):
             run("GIS_SITE RD 155000 463000 100 100 Existing", "site")
             run(f"CIV_LANDXML {surface('pierInRd', 10, 'Pier', xy=corner)}", "local")
             run(f"CIV_SEWER_IMPORT {source}", "import")
-            send("select", handles=handles("Mesh") + handles("Circle")[:1])
+            send("select", handles=handles("Mesh") + handles("Block Reference")[:1])
             out = root / "raw.ifc"
             run(f"CIV_IFC BESTAND={out} SELECTIE", "raw")
             text = out.read_text()
