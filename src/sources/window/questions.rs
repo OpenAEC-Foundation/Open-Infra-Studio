@@ -2,7 +2,7 @@ use super::*;
 use crate::sources::{
     draft,
     form::{AnswerChoice, Question},
-    personal, remaining,
+    meaning, personal, remaining,
 };
 
 pub(super) fn kinds() -> Vec<(String, String)> {
@@ -30,7 +30,7 @@ pub(super) fn selectable(form: &Form, name: &str) -> bool {
     form.draft_columns.get(name).is_some_and(|info| info.selectable(name))
 }
 
-pub(super) fn details(s: &Session) -> (Vec<String>, Vec<String>) {
+pub(super) fn details(s: &Session) -> (Vec<String>, Vec<String>, Vec<String>) {
     let mut visible = s.form.clone();
     visible.draft_columns.retain(|name, _| selectable(&s.form, name));
     let hidden = s.form.draft_columns.len() - visible.draft_columns.len();
@@ -38,7 +38,9 @@ pub(super) fn details(s: &Session) -> (Vec<String>, Vec<String>) {
     if hidden > 0 {
         omitted.push(format!("{hidden} {}", tr("kolommen weggelaten wegens persoonsgegevens.", "columns omitted for privacy.")));
     }
-    (lines, omitted)
+    let drawn = s.form.layers.first().and_then(|layer| meaning::objects(&s.form, &layer.name, &s.form.kinds, &s.sample.rows).ok());
+    let lost = s.sample.left_out.iter().cloned().chain(drawn.iter().flat_map(|drawn| drawn.left_unknown(&s.form.kinds))).collect();
+    (lines, lost, omitted)
 }
 
 const CHECKBOX_LIMIT: usize = 8;
@@ -49,16 +51,11 @@ pub(super) fn columns<'a>(q: &'a Question, form: &Form) -> Vec<&'a AnswerChoice>
 
 pub(super) fn extra(q: &Question, form: &Form, previous: &str) -> Vec<Control> {
     let mut fields = vec![
-        label("ask", tr("Welke andere kolommen wil je bewaren?", "Which other columns do you want to keep?")),
-        Control::StyledText {
-            text: tr(
-                "Je ziet de gekozen kolommen bij elk object. Je mag deze stap overslaan.",
-                "The columns you choose will appear on each object. You can skip this step.",
-            )
-            .into(),
-            style: TextStyle::Muted,
-            align_h: None,
-        },
+        heading(tr("Welke andere kolommen wil je bewaren?", "Which other columns do you want to keep?")),
+        muted(tr(
+            "Je ziet de gekozen kolommen bij elk object. Je mag deze stap overslaan.",
+            "The columns you choose will appear on each object. You can skip this step.",
+        )),
     ];
     let columns = columns(q, form);
     let mut options = Vec::new();
@@ -245,7 +242,7 @@ pub(super) fn example(c: &AnswerChoice, form: &Form) -> (String, String) {
 
 pub(super) fn codes(q: &Question, typed: &str) -> Vec<Control> {
     let mut fields = vec![
-        label("ask", &q.ask),
+        heading(&q.ask),
         Control::Checkbox { id: "omit_codes".into(), label: tr("Deze kolom weglaten", "Leave this column out").into(), default: typed == "none" },
     ];
     let mut previous = typed.split(',');

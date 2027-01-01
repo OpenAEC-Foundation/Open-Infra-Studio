@@ -1,54 +1,90 @@
 use super::*;
+use crate::lang::tr_format;
 
-fn facts(fields: &mut Vec<Control>, all: Vec<String>, page: usize, omitted: usize) {
-    let mut pages = vec![Vec::<String>::new()];
+const FACTS_HEIGHT: usize = 216;
+const LOST_AT_MOST: usize = 4;
+
+fn in_two(line: &str) -> Option<(&str, &str)> {
+    line.split_once(": ").filter(|(title, _)| title.chars().count() <= 32)
+}
+
+fn fact(line: &str) -> Control {
+    let Some((title, value)) = in_two(line) else { return muted(line) };
+    let value = Control::StyledText { text: value.into(), style: TextStyle::Normal, align_h: None };
+    Control::Row {
+        controls: vec![Control::sized(ControlWidth::Fixed(104.), vec![muted(title)]), half(vec![value])],
+        align_h: None,
+        align_v: Some(VerticalAlign::Top),
+    }
+}
+
+fn height(line: &str) -> usize {
+    let lines = |text: &str, width: usize| text.chars().count().div_ceil(width);
+    8 + 16 * in_two(line).map_or_else(|| lines(line, 58), |(title, value)| lines(title, 17).max(lines(value, 40)))
+}
+
+fn facts(fields: &mut Vec<Control>, mut all: Vec<String>, page: usize) {
+    all.sort_by_key(|line| in_two(line).is_none());
+    let mut pages = vec![Vec::new()];
     let mut used = 0;
     for line in all {
-        let mut rest = line.as_str();
-        loop {
-            let at = rest.char_indices().nth(240).map_or(rest.len(), |(i, _)| i);
-            let length = rest[..at].chars().count().div_ceil(48).max(1);
-            if used + length > 11 {
-                pages.push(vec![]);
-                used = 0;
-            }
-            pages.last_mut().unwrap().push(rest[..at].to_owned());
-            used += length;
-            rest = &rest[at..];
-            if rest.is_empty() {
-                break;
-            }
+        let height = height(&line);
+        if used > 0 && used + height > FACTS_HEIGHT {
+            pages.push(vec![]);
+            used = 0;
         }
+        used += height;
+        pages.last_mut().unwrap().push(fact(&line));
     }
-    let page = page.min(pages.len() - 1);
-    fields.push(label("details", pages[page].join("\n")));
-    let mut controls = vec![];
-    if pages.len() > 1 {
+    let count = pages.len();
+    let page = page.min(count - 1);
+    fields.append(&mut pages[page]);
+    if count > 1 {
+        let mut controls = vec![];
         if page > 0 {
             controls.push(button("less", tr("Vorige", "Previous")));
         }
-        controls.push(label("page", format!("{} / {}", page + 1, pages.len())));
-        if page + 1 < pages.len() {
+        controls.push(label("page", format!("{} / {count}", page + 1)));
+        if page + 1 < count {
             controls.push(button("more", tr("Meer", "More")));
         }
-    }
-    if omitted > 2 {
-        controls.push(button("omitted", &format!("{} ({omitted})", tr("Niet gebruikt", "Not used"))));
-    }
-    if !controls.is_empty() {
         fields.push(Control::row(controls));
     }
 }
 
-fn initial_size(mut dialog: DialogDef) -> DialogDef {
-    let controls = std::mem::take(&mut dialog.rows).into_iter().flat_map(|row| row.controls).collect();
-    let height = Control::sized(ControlWidth::Fixed(1.), vec![Control::Sketch { id: "frame".into(), width: 1., height: 366., items: Vec::new() }]);
+fn not_taken_over(fields: &mut Vec<Control>, lost: &[String], unused: &[String]) {
+    if lost.is_empty() && unused.is_empty() {
+        return;
+    }
+    fields.push(Control::StyledText { text: tr("Niet overgenomen", "Not taken over").into(), style: TextStyle::Strong, align_h: None });
+    let warning = |text: String| Control::StyledText { text, style: TextStyle::Warning, align_h: None };
+    fields.extend(lost.iter().take(LOST_AT_MOST).cloned().map(warning));
+    if lost.len() > LOST_AT_MOST {
+        fields.push(warning(format!("+{}", lost.len() - LOST_AT_MOST)));
+    }
+    let title = tr("Niet gebruikt", "Not used");
+    match unused {
+        [] => {}
+        [_] | [_, _] => fields.push(muted(format!("{title}: {}", unused.join(", ")))),
+        _ => fields.push(button("omitted", &format!("{title} ({})", unused.len()))),
+    }
+}
+
+fn level(mut dialog: DialogDef) -> DialogDef {
+    let controls = std::mem::take(&mut dialog.rows)
+        .into_iter()
+        .map(|row| match <[Control; 1]>::try_from(row.controls) {
+            Ok([control]) => control,
+            Err(controls) => Control::Row { controls, align_h: row.align_h, align_v: row.align_v },
+        })
+        .collect();
+    let height = Control::sized(ControlWidth::Fixed(1.), vec![Control::Sketch { id: "frame".into(), width: 1., height: 410., items: Vec::new() }]);
     dialog.with_row(DialogRow::new(vec![half(controls), height]).with_align_v(VerticalAlign::Top))
 }
 
 fn dialog() -> DialogDef {
     DialogDef::new(title())
-        .width(630.)
+        .width(720.)
         .searchable("kind")
         .searchable("resume")
         .submit_label(tr("Volgende", "Next"))
@@ -58,13 +94,16 @@ fn dialog() -> DialogDef {
 
 impl Window {
     pub(super) fn layout(&self) -> DialogDef {
+        level(self.contents())
+    }
+
+    fn contents(&self) -> DialogDef {
         let d = dialog();
         if let Some(why) = &self.failure {
-            return initial_size(
-                d.submit_label(tr("Terug", "Back"))
-                    .with_control(heading(tr("Controleer deze bron", "Check this source")))
-                    .with_control(label("reason", why)),
-            );
+            return d
+                .submit_label(tr("Terug", "Back"))
+                .with_control(heading(tr("Controleer deze bron", "Check this source")))
+                .with_control(label("reason", why));
         }
         let Some(site) = &self.site else {
             return d.submit_label(tr("Projectlocatie kiezen", "Choose project location")).with_control(label(
@@ -80,13 +119,12 @@ impl Window {
             return self.review(d, session, site);
         }
         if self.loading.is_some() {
-            return initial_size(
-                d.with_control(button("back", tr("Terug", "Back")))
-                    .with_control(project(site))
-                    .with_control(label("notice", tr("We bekijken de bron…", "Reading the source…")))
-                    .with_control(Control::Sketch { id: "site".into(), width: 272., height: 202., items: vec![] })
-                    .hidden("site"),
-            );
+            return d
+                .with_control(button("back", tr("Terug", "Back")))
+                .with_control(project(site))
+                .with_control(label("notice", tr("We bekijken de bron…", "Reading the source…")))
+                .with_control(Control::Sketch { id: "site".into(), width: 272., height: 202., items: vec![] })
+                .hidden("site");
         }
         if let Some(points) = &self.input.coordinates {
             return position::layout(d, points, site);
@@ -115,12 +153,20 @@ impl Window {
                 extensions: "geojson json csv gpkg shp zip gml xml tif tiff las laz".split_whitespace().map(str::to_owned).collect(),
                 save: false,
             })
+            .with_control(muted(tr(
+                "Bijvoorbeeld de link van een kaartdienst, een downloadlink of een bestand.",
+                "For example the link of a map service, a download link or a file.",
+            )))
             .with_control(Control::Choice {
                 id: "kind".into(),
                 label: tr("Wat wil je tekenen?", "What do you want to draw?").into(),
                 options: self.kinds.iter().map(|(_, label)| label.clone()).collect(),
                 default_index: self.input.kind,
-            });
+            })
+            .with_control(muted(tr(
+                "Klik of typ om te kiezen. Kies bij een bestand met objecten de soort, bijvoorbeeld perceel of put.",
+                "Click or type to choose. For a file of objects, choose the type, such as parcel or manhole.",
+            )));
         if !self.drafts.is_empty() {
             d = d.with_control(Control::Choice {
                 id: "resume".into(),
@@ -132,13 +178,7 @@ impl Window {
             });
         }
         let notice = if self.changed { changed_place() } else { "" };
-        initial_size(d.with_control(project(site)).with_control(label("notice", notice)).with_control(label(
-            "hint",
-            tr(
-                "Kies bij een bestand met objecten de soort, bijvoorbeeld perceel of rioolput.",
-                "For a file of objects, choose the type, such as parcels or manholes.",
-            ),
-        )))
+        d.with_control(project(site)).with_control(label("notice", notice))
     }
 
     fn review(&self, mut d: DialogDef, s: &Session, site: &Site) -> DialogDef {
@@ -167,14 +207,8 @@ impl Window {
                 fields.extend(questions::extra(q, form, &self.typed));
             } else {
                 let names = questions::options(q);
-                fields.push(label("ask", &q.ask));
-                let assigned = q.seen.iter().filter(|e| e.at == "assigned").map(|e| e.says.as_str()).collect::<Vec<_>>().join(" · ");
-                if !assigned.is_empty() {
-                    fields.push(label("assigned", assigned));
-                }
-                if let Some(help) = questions::help(q, form) {
-                    fields.push(Control::StyledText { text: help.into(), style: TextStyle::Muted, align_h: None });
-                }
+                fields.push(heading(&q.ask));
+                fields.extend(questions::help(q, form).map(muted));
                 if !names.is_empty() {
                     if questions::paired(q) {
                         for (i, c) in q.choices.iter().enumerate() {
@@ -187,7 +221,7 @@ impl Window {
                                 horizontal: false,
                             });
                             if !example.is_empty() {
-                                fields.push(Control::StyledText { text: example, style: TextStyle::Muted, align_h: None });
+                                fields.push(muted(example));
                             }
                         }
                     } else if questions::radios(&names) {
@@ -235,6 +269,10 @@ impl Window {
                         marker,
                     ));
                 }
+                let assigned = q.seen.iter().filter(|e| e.at == "assigned").map(|e| e.says.as_str()).collect::<Vec<_>>().join(" · ");
+                if !assigned.is_empty() {
+                    fields.push(muted(format!("{}: {assigned}", tr("Al herkend", "Already recognised"))));
+                }
             }
         } else {
             d = d.submit_label(add());
@@ -243,10 +281,10 @@ impl Window {
                 text.push('\n');
                 text.push_str(&terms);
             }
-            let (summary, omitted) = questions::details(s);
+            let (summary, lost, omitted) = questions::details(s);
             if self.omitted {
                 fields.push(button("omitted", tr("Terug naar overzicht", "Back to summary")));
-                facts(&mut fields, omitted, self.page, 0);
+                facts(&mut fields, omitted, self.page);
             } else {
                 fields.push(heading(tr("In de tekening", "In the drawing")));
                 if let Some(pic) = s.sample.picture.as_ref().filter(|p| p.best.is_some()) {
@@ -259,11 +297,8 @@ impl Window {
                     ));
                     fields.push(label("size", picture::size(site, &self.resolution, best)));
                 }
-                let mut summary: Vec<String> = s.sample.left_out.iter().cloned().chain(summary).collect();
-                if !omitted.is_empty() && omitted.len() <= 2 {
-                    summary.push(format!("{} · {}", tr("Niet gebruikt", "Not used"), omitted.join(", ")));
-                }
-                facts(&mut fields, summary, self.page, omitted.len());
+                facts(&mut fields, summary, self.page);
+                not_taken_over(&mut fields, &lost, &omitted);
             }
             let conflicts = personal::conflicting_units(form);
             if !conflicts.is_empty() {
@@ -274,16 +309,21 @@ impl Window {
                 });
             }
         }
-        d.with_row(DialogRow::new(vec![half(drawing), half(fields)]).with_align_v(VerticalAlign::Top)).with_control(label(
-            "notice",
-            if form.questions.is_empty() {
-                tr(
-                    "Door jou toegevoegd, niet door ons gecontroleerd. Na Ctrl+Z blijft de bron in Mijn bronnen.",
-                    "Added by you, not checked by us. After Ctrl+Z the source stays in My sources.",
-                )
-            } else {
-                tr("Na Volgende kun je sluiten en later doorgaan.", "After Next you can close and continue later.")
-            },
-        ))
+        let drawing = Control::sized(ControlWidth::Fixed(280.), drawing);
+        let notice = match form.questions.len() {
+            0 => tr(
+                "Door jou toegevoegd, niet door ons gecontroleerd. Na Ctrl+Z blijft de bron in Mijn bronnen.",
+                "Added by you, not checked by us. After Ctrl+Z the source stays in My sources.",
+            )
+            .to_owned(),
+            left => {
+                let left = match left {
+                    1 => tr("Nog 1 vraag.", "1 question left.").to_owned(),
+                    _ => tr_format!("Nog {} vragen.", "{} questions left.", left),
+                };
+                format!("{left} {}", tr("Na Volgende kun je sluiten en later doorgaan.", "After Next you can close and continue later."))
+            }
+        };
+        d.with_row(DialogRow::new(vec![drawing, half(fields)]).with_align_v(VerticalAlign::Top)).with_control(label("notice", notice))
     }
 }

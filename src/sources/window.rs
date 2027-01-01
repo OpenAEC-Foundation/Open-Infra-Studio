@@ -146,24 +146,26 @@ fn text(id: &str, label: &str, default: &str) -> Control {
 fn notice(message: impl Into<String>) -> Act {
     Act::UpdateValues(HashMap::from([("notice".into(), Value::Text(message.into()))]))
 }
+fn muted(text: impl Into<String>) -> Control {
+    Control::StyledText { text: text.into(), style: TextStyle::Muted, align_h: None }
+}
 fn site_description(site: &Site) -> String {
-    let coordinates = format!(
-        "{:.5}° {}  {:.5}° {}",
-        site.lat.abs(),
-        if site.lat < 0. { "S" } else { "N" },
-        site.lon.abs(),
-        if site.lon < 0. { "W" } else { "E" }
-    );
-    let location = if site.label.starts_with(&format!("{:.5}", site.lat.abs())) || site.label.is_empty() {
-        coordinates
-    } else {
-        format!("{} · {coordinates}", site.label)
-    };
-    format!("{location}   ·   {:.0} × {:.0} m   ·   {}", site.width, site.height, site.crs)
+    let coordinates = !site.label.starts_with(char::is_alphabetic) || site.label.contains("EPSG:");
+    let place = if coordinates { String::new() } else { format!("{} · ", compact(&site.label, 40)) };
+    format!(
+        "{place}{}: {:.0} × {:.0} m {} {:.0}, {:.0} ({})",
+        tr("Projectgebied", "Project area"),
+        site.width,
+        site.height,
+        tr("rond", "around"),
+        site.origin_e,
+        site.origin_n,
+        site.crs
+    )
 }
 
 fn project(site: &Site) -> Control {
-    Control::StyledText { text: site_description(site), style: TextStyle::Muted, align_h: None }
+    muted(site_description(site))
 }
 
 fn display_name(form: &Form) -> String {
