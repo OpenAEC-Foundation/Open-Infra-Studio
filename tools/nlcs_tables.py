@@ -62,7 +62,7 @@ def main(src, dst):
             v = row.get(k, "")
             if isinstance(v, float):
                 v = str(int(v)) if v == int(v) else str(v)
-            vals.append(str(v).strip())
+            vals.append(str(v).strip().replace("KRUIDACHTINGEN", "KRUIDACHTIGEN"))
         data.append(vals)
     write(os.path.join(dst, "bgt.tsv"), keep, data)
     sh = xlrd.open_workbook(os.path.join(src, "NLCS-GWSW-5.0.xls")).sheet_by_index(0)

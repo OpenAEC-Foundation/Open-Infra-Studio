@@ -175,7 +175,12 @@ fn update_drawing(
                 let id = crate::nlcs::bgt_lookup(collection, props).and_then(|(_, symbol)| symbol);
                 basisdata::bgt_symbol(id, opt, f)
             };
+            let object = crate::nlcs::bgt_lookup(collection, &feat.props).map(|(object, _)| object).or_else(|| crate::nlcs::bgt_default(collection));
+            let another_object = |e: &EntityType| crate::object_data::value(e, "nlcs").zip(object).is_some_and(|(saved, now)| saved != now.to_string());
             let unchanged = || {
+                if d.pieces.iter().any(another_object) {
+                    return false;
+                }
                 let different_symbol = |e: &EntityType| match e {
                     EntityType::Insert(i) => i.block_name != symbol(&feat.props).0,
                     EntityType::Circle(_) => {
