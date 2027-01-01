@@ -174,6 +174,14 @@ pub fn says(value: &Value, property: Option<&Property>) -> String {
     }
 }
 
+pub fn says_exactly(value: &Value, property: Option<&Property>) -> String {
+    match value {
+        Value::Number(n) => with_unit(&exact(property.map_or(*n, |p| p.for_people(*n))), property.map_or("", Property::unit_for_people)),
+        Value::Elevation(e) => format!("{} m {}", exact(e.metres()), e.datum().map_or_else(|| tr("zonder peil", "without reference").to_owned(), |d| d.name())),
+        _ => says(value, property),
+    }
+}
+
 fn in_the_language(number: String) -> String {
     if language() == "nl" { number.replace('.', ",") } else { number }
 }
