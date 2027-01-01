@@ -9,6 +9,7 @@ use crate::sources::{columns, fetch::Field};
 #[derive(Default)]
 struct Row {
     cells: Vec<String>,
+    heading_cells: usize,
     in_cell: bool,
     merges_columns: bool,
     merges_rows: bool,
@@ -17,6 +18,7 @@ struct Row {
 #[derive(Default)]
 struct Table {
     row: Option<Row>,
+    in_heading: bool,
     has_pairs: bool,
 }
 
@@ -25,6 +27,7 @@ struct Reading {
     open: Vec<Table>,
     tables_with_pairs: usize,
     pairs: Vec<(String, String)>,
+    line_outside: String,
     description: String,
     personal_column: bool,
     personal_elsewhere: bool,
@@ -44,6 +47,13 @@ fn merges(tag: &Tag, attribute: &str) -> bool {
 }
 
 impl Reading {
+    fn finish_line_outside(&mut self) {
+        let line = plain(&std::mem::take(&mut self.line_outside));
+        self.personal_elsewhere |= is_personal(&line);
+        self.description.push_str(&line);
+        self.description.push(' ');
+    }
+
     fn finish_row(&mut self) {
         let Some(table) = self.open.last_mut() else { return };
         let Some(row) = table.row.take() else { return };
@@ -62,10 +72,11 @@ impl Reading {
                 }
                 self.unreadable |= row.merges_columns || name.is_empty();
                 let personal = is_personal(name);
+                let names_columns = table.in_heading || row.heading_cells == 2;
                 let only_a_name = name.split_once(':').is_none_or(|(_, detail)| detail.trim().is_empty());
                 let emptied_address = personal && columns::contains_address(&Value::from(value.as_str()));
                 self.personal_column |= personal;
-                self.personal_elsewhere |= personal && !only_a_name || is_personal(value) && !emptied_address;
+                self.personal_elsewhere |= personal && (names_columns || !only_a_name) || is_personal(value) && !emptied_address;
                 self.pairs.push((name.clone(), value.clone()));
             }
             cells => {
@@ -80,13 +91,14 @@ impl Reading {
         let Some(table) = self.open.last_mut() else { return };
         let row = table.row.get_or_insert_default();
         row.cells.push(String::new());
+        row.heading_cells += usize::from(&*tag.name == "th");
         row.in_cell = true;
         row.merges_columns |= merges(tag, "colspan");
         row.merges_rows |= merges(tag, "rowspan");
     }
 
     fn text(&mut self, text: &str) {
-        let Some(table) = self.open.last_mut() else { return self.description.push_str(text) };
+        let Some(table) = self.open.last_mut() else { return self.line_outside.push_str(text) };
         if let Some(cell) = table.row.as_mut().filter(|row| row.in_cell).and_then(|row| row.cells.last_mut()) {
             cell.push_str(text);
         } else if !text.trim().is_empty() {
@@ -96,6 +108,7 @@ impl Reading {
     }
 
     fn finish(mut self) -> Result<(Vec<(String, String)>, String), Unread> {
+        self.finish_line_outside();
         self.unreadable |= !self.open.is_empty() || self.tables_with_pairs != 1;
         while !self.open.is_empty() {
             self.finish_row();
@@ -131,7 +144,7 @@ impl TokenSink for Description {
                 let start = tag.kind == StartTag;
                 match &*tag.name {
                     "table" if start => {
-                        reading.description.push(' ');
+                        reading.finish_line_outside();
                         reading.open.push(Table::default());
                     }
                     "table" => {
@@ -139,7 +152,19 @@ impl TokenSink for Description {
                         reading.open.pop();
                     }
                     "script" | "style" | "iframe" | "form" => reading.unreadable = true,
-                    "br" | "p" | "div" | "li" => reading.text(" "),
+                    "br" | "p" | "div" | "li" | "hr" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                        if reading.open.is_empty() {
+                            reading.finish_line_outside();
+                        } else {
+                            reading.text(" ");
+                        }
+                    }
+                    "thead" => {
+                        reading.finish_row();
+                        if let Some(table) = reading.open.last_mut() {
+                            table.in_heading = start;
+                        }
+                    }
                     "tr" => reading.finish_row(),
                     "caption" => {
                         reading.finish_row();
