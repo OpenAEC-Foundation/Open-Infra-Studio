@@ -149,7 +149,10 @@ impl Datum {
     }
 
     pub(crate) fn recognized(text: &str) -> Option<Datum> {
-        Datum::coded(text).filter(|datum| datum.code().is_some_and(|code| table().names.contains_key(&code)))
+        let datum = Datum::coded(text).filter(|datum| datum.code().is_some_and(|code| table().names.contains_key(&code)))?;
+        let Some(at) = text.to_ascii_uppercase().find("EPSG:") else { return Some(datum) };
+        let rest = format!("{} {}", &text[..at], text[at + "EPSG:".len()..].trim_start_matches(|c: char| c.is_ascii_digit()));
+        (key(&rest).is_empty() || Datum::recognized(&rest) == Some(datum)).then_some(datum)
     }
 
     pub fn declared(text: &str) -> Option<Datum> {
