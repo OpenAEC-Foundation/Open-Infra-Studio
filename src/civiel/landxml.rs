@@ -1000,7 +1000,10 @@ fn state_system<S: Iterator<Item = (&'static str, String)>>(label: &str, standin
     let mut stated = Vec::new();
     for (e, (_, at)) in crate::bridge::entities(&handles)?.into_iter().zip(standing) {
         let Some(mut e) = e.filter(|e| !super::uitwisseling::states_its_system(e)) else { continue };
-        let pairs: Vec<(String, String)> = super::grading::data_pairs(&e).into_iter().chain(supplied(*at).map(|(key, value)| (key.to_owned(), value))).collect();
+        let mut pairs = super::grading::data_pairs(&e);
+        let known = pairs.len();
+        pairs.extend(supplied(*at).map(|(key, value)| (key.to_owned(), value)));
+        if pairs.len() == known { continue }
         e.common_mut().extended_data.upsert_record(crate::bridge::object_data(pairs.iter().map(|(key, value)| (key.as_str(), value.clone()))));
         stated.push(e);
     }
@@ -1187,6 +1190,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         writes.extend(marks.layers.iter().map(|(spec, _)| spec.name.clone()));
     }
     let mut designs: Vec<Option<Result<SuppliedDesign, String>>> = Vec::new();
+    let mut not_stated = None;
     let refreshed = crate::bridge::with_import_undo(&label, || {
         if !writes.is_empty() {
             crate::bridge::refuse_locked(&label, &writes)?;
@@ -1229,7 +1233,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
                     }
                 }
             }
-            state_system(&label, &without_system, &supplied)?;
+            not_stated = state_system(&label, &without_system, &supplied).err();
             if x.alignments.iter().any(|a| a.design.is_some()) {
                 let doc = super::document(&["ontwerpprofiel", "lengteprofiel"], &axis_handles.iter().flatten().copied().collect::<Vec<_>>())?;
                 designs = x.alignments.iter().zip(&placed_axes).zip(&axis_handles).map(|((a, (al, start_was)), axis)| {
@@ -1257,10 +1261,11 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     super::api::note("punten", x.points.len());
     super::api::note("oppervlakken", x.surfaces.iter().map(|(n, f)| serde_json::json!({"naam": n, "driehoeken": f.len()})).collect::<Vec<_>>());
     super::api::note("assen", x.alignments.iter().zip(&axis_handles).map(|(a, h)| serde_json::json!({"naam": a.name, "handle": h.map(super::api::handle_text).unwrap_or_default(), "beginstation": a.start})).collect::<Vec<_>>());
+    x.warnings.extend(not_stated.map(|why| trf!("het stelsel van de ongewijzigde oppervlakken is niet vastgelegd: {why}", "the coordinate system of the unchanged surfaces was not recorded: {why}")));
     let mut stale = Vec::new();
     for ((h, _), new, old, name, _) in &revised {
-        if super::labels::entity_fingerprint(new) != super::labels::entity_fingerprint(old) {
-            let design = axis_handles.iter().position(|axis| *axis == Some(*h)).and_then(|at| designs.get(at)?.as_ref());
+        let design = axis_handles.iter().position(|axis| *axis == Some(*h)).and_then(|at| designs.get(at)?.as_ref());
+        if matches!(design, Some(Ok(SuppliedDesign::Revised(_)))) || super::labels::entity_fingerprint(new) != super::labels::entity_fingerprint(old) {
             let design_current = matches!(design, Some(Ok(SuppliedDesign::Drawn(_) | SuppliedDesign::Revised(_) | SuppliedDesign::AlreadyHere)));
             let drawn = super::as_profiel::drawn_on(*h, &super::api::handle_text(*h), name);
             stale.extend(drawn.into_iter().filter(|what| !design_current || *what != super::as_profiel::design_out_of_date()));
