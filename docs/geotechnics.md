@@ -257,8 +257,12 @@ The symbols:
    the lowest ground down to 2 H + 5 m deeper (or the model base), and to six
    levels within the slope height (slips in the slope face). Circles tangent
    to **every layer boundary** in that range are added.
-3. **Refinement.** A compass (pattern) search on centre x, centre z and the
-   tangent level, halving the steps until they are below 2 cm.
+3. **Refinement.** First vary centre x, centre z and the tangent level one
+   at a time. Then vary the curvature through the two ground crossings by
+   moving the centre along the perpendicular bisector of their chord and
+   adjusting the radius with it. This lets a circle deepen or flatten
+   without moving a crossing off the toe. Both searches halve their steps
+   down to 2 cm. The result is the lowest factor found in the search.
 4. **Valid circles.** A circle must enter and leave the ground inside the
    section, stay above the model base and reach at least `MINDIEPTE` (0.5 m)
    below the ground. This keeps out skin slips in cohesionless soil, whose
@@ -413,8 +417,9 @@ values:
     problems for testing soil slope stability programs*, Civil Engineering
     Research Report 8/1989, Monash University. The referee factor of safety
     is 1.00; it is repeated in Donald 1994, *Proc. XIII ICSMFE* New Delhi,
-    Example 1. Our Bishop must lie in 0.97–1.01, Fellenius in 0.92–0.97 and
-    below Bishop. Published runs give about 0.99 and 0.95.
+    Example 1. The Bishop search must find a factor between 0.97 and the
+    0.987 reported in [Slide2 verification example 1, figure 1.2](https://static.rocscience.cloud/assets/verification-and-theory/Slide2/Slide_SlopeStabilityVerification.pdf#page=21).
+    Fellenius must lie in 0.92–0.97 and below Bishop.
   - **Taylor's stability number.** For φ = 0 and a 60° slope, Ns = 0.191
     (Taylor, D.W. 1937, "Stability of earth slopes", *J. Boston Soc. Civil
     Eng.* 24(3), 197–246). It is checked for both methods, within ±0.004.
