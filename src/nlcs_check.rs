@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle, LineWeight};
 
 use crate::lang::{tr, DecimalMark};
-use crate::nlcs::{self, Element, LayerSpec};
+use crate::nlcs::{self, Element, Pen};
 use crate::things::record::{self, Read};
 use crate::things::views::{Looks, View};
 
@@ -84,8 +84,8 @@ impl Rule {
 
 #[derive(Clone, Debug)]
 pub enum Repair {
-    LayerStyle(LayerSpec),
-    ByLayer(Vec<Handle>),
+    LayerStyle(String, Pen),
+    ByLayer(Rule, Vec<Handle>),
 }
 
 #[derive(Clone, Debug)]
@@ -230,6 +230,34 @@ impl Report {
     }
 }
 
+fn without_plot_scale(name: &str) -> &str {
+    match name.rsplit_once('-') {
+        Some((layer, scale)) if !scale.is_empty() && scale.bytes().all(|b| b.is_ascii_digit()) => layer,
+        _ => name,
+    }
+}
+
+fn as_drawn_status(name: &str) -> String {
+    let Some((status, rest)) = name.split_once('-') else { return name.to_string() };
+    let phase = status.len().saturating_sub(1);
+    let plain = if phase <= 2 { status.trim_end_matches(|c: char| c.is_ascii_digit()) } else { status };
+    let drawn = match plain {
+        "R" => "N",
+        "X" => "B",
+        plain => plain,
+    };
+    format!("{drawn}-{rest}")
+}
+
+fn plain_element(element: &str) -> &str {
+    match element {
+        "GN" | "GD" | "GV" => "G",
+        "AD" => "A",
+        "SN" | "SD" | "SV" => "S",
+        _ => nlcs::element_code(element.strip_suffix('V').unwrap_or(element)),
+    }
+}
+
 fn exempt(name: &str) -> bool {
     name == "0" || name.eq_ignore_ascii_case("Defpoints") || name.contains('|')
 }
@@ -248,12 +276,17 @@ fn lineweight_value(l: &LineWeight) -> Option<i16> {
     }
 }
 
-fn text_height(e: &EntityType) -> Option<f64> {
+fn text_height(e: &EntityType) -> Option<(f64, &str)> {
     match e {
-        EntityType::Text(t) => Some(t.height),
-        EntityType::MText(t) => Some(t.height),
+        EntityType::Text(t) => Some((t.height, &t.style)),
+        EntityType::MText(t) => Some((t.height, &t.style)),
         _ => None,
     }
+}
+
+fn scale_of_style(style: &str) -> Option<f64> {
+    let metres = style.strip_prefix("NLCS-ISO-M").or_else(|| style.strip_prefix("NLCS-RVV-M"))?;
+    metres.split(['-', '_']).next()?.parse().ok().filter(|scale| *scale > 0.0)
 }
 
 fn leave_pictures_out(doc: &CadDocument, per_layer: &mut HashMap<String, Vec<&EntityType>>, report: &mut Report) {
@@ -318,7 +351,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
     leave_pictures_out(doc, &mut per_layer, &mut report);
     let mut layers: Vec<_> = doc.layers.iter().collect();
     layers.sort_by(|a, b| a.name.cmp(&b.name));
-    let paper = opt.scale / 1000.0 * opt.unit_factor;
+    let on_paper = |(height, style): (f64, &str)| height * 1000.0 / (scale_of_style(style).unwrap_or(opt.scale) * opt.unit_factor);
     let looks = Looks::new(crate::localisation::Region::Netherlands, opt.scale, opt.unit_factor);
 
     for layer in layers {
@@ -352,8 +385,8 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
             report.conform_entities += elements.len();
             continue;
         }
-        let parsed = match nlcs::parse_layer(&name) {
-            Ok(p) => p,
+        let (parsed, element) = match nlcs::parse_layer(&as_drawn_status(without_plot_scale(&name))) {
+            Ok(p) => (p, without_plot_scale(&name).rsplit('-').next().unwrap_or_default().to_string()),
             Err(why) => {
                 report.findings.push(Finding { rule: Rule::LayerName, layer: name, message: crate::lang::tr_format!("{why} — {} element(en)", "{why} — {} element(s)", elements.len()), handles: handles(), repair: None });
                 continue;
@@ -371,7 +404,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
         };
         report.nlcs_layers += 1;
         let mut layer_ok = true;
-        if !nlcs::element_allowed(obj, &parsed.element) {
+        if !matches!(element.as_str(), "O" | "V") && !nlcs::element_allowed(obj, plain_element(&element)) {
             layer_ok = false;
             report.findings.push(Finding {
                 rule: Rule::LayerElement,
@@ -381,44 +414,42 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
                 repair: None,
             });
         }
-        let spec = nlcs::layer_of(obj, &parsed, &name);
-        let mut style = Vec::new();
-        if color_index(&layer.color) != Some(spec.color.max(1)) {
-            style.push(Rule::LayerColor);
+        let pen = nlcs::pen(obj, parsed.status, &element);
+        let mut wrong = Pen::default();
+        if let Some(color) = pen.color.filter(|c| color_index(&layer.color) != Some((*c).max(1))) {
+            wrong.color = Some(color);
             report.findings.push(Finding {
                 rule: Rule::LayerColor,
                 layer: name.clone(),
-                message: crate::lang::tr_format!("kleur {} — NLCS {}", "colour {} — NLCS {}", describe_color(&layer.color), spec.color),
+                message: crate::lang::tr_format!("kleur {} — NLCS {}", "colour {} — NLCS {}", describe_color(&layer.color), color),
                 handles: Vec::new(),
                 repair: None,
             });
         }
-        if let Some(lw) = spec.lineweight {
-            if lineweight_value(&layer.line_weight) != Some(lw) {
-                style.push(Rule::LayerLineweight);
-                report.findings.push(Finding {
-                    rule: Rule::LayerLineweight,
-                    layer: name.clone(),
-                    message: crate::lang::tr_format!("lijndikte {} — NLCS {:.2} mm", "lineweight {} — NLCS {:.2} mm", describe_lineweight(&layer.line_weight), lw as f64 / 100.0),
-                    handles: Vec::new(),
-                    repair: None,
-                });
-            }
+        if let Some(lw) = pen.lineweight.filter(|lw| lineweight_value(&layer.line_weight) != Some(*lw)) {
+            wrong.lineweight = Some(lw);
+            report.findings.push(Finding {
+                rule: Rule::LayerLineweight,
+                layer: name.clone(),
+                message: crate::lang::tr_format!("lijndikte {} — NLCS {:.2} mm", "lineweight {} — NLCS {:.2} mm", describe_lineweight(&layer.line_weight), lw as f64 / 100.0),
+                handles: Vec::new(),
+                repair: None,
+            });
         }
-        if !layer.line_type.eq_ignore_ascii_case(&spec.linetype) {
-            style.push(Rule::LayerLinetype);
+        if let Some(linetype) = pen.linetype.filter(|linetype| !layer.line_type.eq_ignore_ascii_case(linetype)) {
             report.findings.push(Finding {
                 rule: Rule::LayerLinetype,
                 layer: name.clone(),
-                message: crate::lang::tr_format!("lijntype {} — NLCS {}", "linetype {} — NLCS {}", layer.line_type, spec.linetype),
+                message: crate::lang::tr_format!("lijntype {} — NLCS {}", "linetype {} — NLCS {}", layer.line_type, linetype),
                 handles: Vec::new(),
                 repair: None,
             });
+            wrong.linetype = Some(linetype);
         }
-        if !style.is_empty() {
+        if wrong != Pen::default() {
             layer_ok = false;
-            if let Some(f) = report.findings.iter_mut().rev().find(|f| f.layer == name && style.contains(&f.rule)) {
-                f.repair = Some(Repair::LayerStyle(spec.clone()));
+            if let Some(f) = report.findings.last_mut() {
+                f.repair = Some(Repair::LayerStyle(name.clone(), wrong));
             }
         }
         let legend = parsed.group == "AL" && parsed.object == "LEGENDA" && parsed.element == "G";
@@ -429,22 +460,22 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
         let mut entity_bad = 0usize;
         for e in elements {
             let c = e.common();
-            let mm = text_height(e).map(|h| h / paper);
+            let mm = text_height(e).map(on_paper);
             let class = mm.and_then(nlcs::text_class);
             let pen_ok = |col: &Color, lw: &LineWeight| class.is_some_and(|(cc, cl)| color_index(col) == Some(cc) && lineweight_value(lw).is_none_or(|v| v == cl));
             let mut bad = false;
-            let sample = legend && crate::tekenblad::is_legend_sample(e) || crate::coloured::is_a_swatch(e);
+            let may_differ = matches!(e, EntityType::Insert(_)) || legend && crate::tekenblad::is_legend_sample(e) || crate::coloured::is_a_swatch(e);
             let color = crate::coloured::own(e);
-            if !sample && !matches!(color, Color::ByLayer) && !pen_ok(&color, &c.line_weight) {
+            if !may_differ && !matches!(color, Color::ByLayer) && !pen_ok(&color, &c.line_weight) {
                 colour.push(c.handle);
                 bad = true;
             }
-            if !sample && !matches!(c.line_weight, LineWeight::ByLayer) && !pen_ok(&color, &c.line_weight) {
+            if !may_differ && !matches!(c.line_weight, LineWeight::ByLayer) && !pen_ok(&color, &c.line_weight) {
                 weight.push(c.handle);
                 bad = true;
             }
             let guessed = c.linetype.eq_ignore_ascii_case(crate::things::views::GUESSED);
-            if !sample && !guessed && !(c.linetype.is_empty() || c.linetype.eq_ignore_ascii_case("ByLayer")) && !crate::things::marked_disused(e) {
+            if !may_differ && !guessed && !(c.linetype.is_empty() || c.linetype.eq_ignore_ascii_case("ByLayer")) && !crate::things::marked_disused(e) {
                 ltype.push(c.handle);
                 bad = true;
             }
@@ -466,7 +497,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
                     layer: name.clone(),
                     message: crate::lang::tr_format!("{} van {} element(en)", "{} of {} element(s)", list.len(), elements.len()),
                     handles: list.clone(),
-                    repair: Some(Repair::ByLayer(list.clone())),
+                    repair: Some(Repair::ByLayer(rule, list.clone())),
                 });
             }
         }
@@ -514,29 +545,34 @@ fn describe_lineweight(l: &LineWeight) -> String {
 
 pub fn repair(doc: &CadDocument, repairs: &[&Repair]) -> Result<String, String> {
     let mut layers = 0;
-    let mut wanted: std::collections::HashSet<Handle> = std::collections::HashSet::new();
+    let mut wanted: std::collections::HashMap<Handle, Vec<Rule>> = std::collections::HashMap::new();
     for r in repairs {
         match r {
-            Repair::LayerStyle(spec) => {
-                crate::bridge::restyle_layer(spec)?;
+            Repair::LayerStyle(layer, pen) => {
+                crate::bridge::restyle_layer(layer, pen)?;
                 layers += 1;
             }
-            Repair::ByLayer(h) => wanted.extend(h.iter().copied()),
+            Repair::ByLayer(rule, handles) => handles.iter().for_each(|handle| wanted.entry(*handle).or_default().push(*rule)),
         }
     }
     let mut changed: Vec<EntityType> = Vec::new();
     for e in doc.model_space_entities() {
-        if wanted.contains(&e.common().handle) {
+        if let Some(wrong) = wanted.get(&e.common().handle) {
             let mut e = e.clone();
-            crate::coloured::give(&mut e, Color::ByLayer);
-            let c = e.common_mut();
-            c.line_weight = LineWeight::ByLayer;
-            c.linetype = String::new();
+            if wrong.contains(&Rule::EntityColor) {
+                crate::coloured::give(&mut e, Color::ByLayer);
+            }
+            if wrong.contains(&Rule::EntityLineweight) {
+                e.common_mut().line_weight = LineWeight::ByLayer;
+            }
+            if wrong.contains(&Rule::EntityLinetype) {
+                e.common_mut().linetype = String::new();
+            }
             changed.push(e);
         }
     }
     let n = crate::bridge::update_entities(crate::lang::tr("NLCS: elementen DuLaag", "NLCS: elements ByLayer"), changed)?;
-    Ok(crate::lang::tr_format!("NLCS hersteld: {layers} laag/lagen kregen de NLCS-kleur, -lijndikte en -lijntype; {n} element(en) staan nu op DuLaag.", "NLCS repaired: {layers} layer(s) got the NLCS colour, line weight and line type; {n} element(s) are ByLayer now."))
+    Ok(crate::lang::tr_format!("NLCS hersteld: {layers} laag/lagen kregen de kleur, lijndikte of het lijntype van NLCS; {n} element(en) staan nu op DuLaag.", "NLCS repaired: {layers} layer(s) got the colour, line weight or line type of NLCS; {n} element(s) are ByLayer now."))
 }
 
 pub fn markdown(r: &Report, drawing: &str, opt: &Options) -> String {
@@ -620,10 +656,48 @@ mod tests {
             assert!(rules.contains(&expected), "{expected:?} ontbreekt in {rules:?}");
         }
         assert!(r.findings.iter().filter(|f| f.layer == good.name).all(|f| f.rule == Rule::TextHeight), "{:?}", r.findings);
-        assert!(r.repairs().iter().any(|x| matches!(x, Repair::LayerStyle(s) if s.name == "B-XX-VH-OPENVERHARDING-G")));
-        assert!(r.repairs().iter().any(|x| matches!(x, Repair::ByLayer(h) if h.len() == 1)));
+        assert!(r.repairs().iter().any(|x| matches!(x, Repair::LayerStyle(name, _) if name == "B-XX-VH-OPENVERHARDING-G")));
+        assert!(r.repairs().iter().any(|x| matches!(x, Repair::ByLayer(_, h) if h.len() == 1)));
         assert!(r.score() < 100.0 && r.score() > 0.0);
         assert!(markdown(&r, "test.dwg", &Options::default()).contains(crate::lang::tr("L4 Laagkleur", "L4 Layer colour")));
+    }
+
+    #[test]
+    fn repairs_only_what_the_formal_description_lays_down() {
+        let mut doc = CadDocument::new();
+        for (name, color, lw, lt) in [
+            ("B-WE-GR-BOOM-S", 90, 18, "Continuous"),
+            ("N-WE-GR-BOOM-S", 90, 25, "Continuous"),
+            ("B-WE-OG-BEBOUWING_HUISNUMMER-T18", 10, 18, "Continuous"),
+            ("B-WE-RI-GWA_BOB-T25", 7, 25, "Continuous"),
+            ("B-WE-RI-GWA_PUTNUMMER-T35", 50, 35, "Continuous"),
+            ("B-WE-RI-GWA_PUTNUMMER-T35-1000", 50, 35, "Continuous"),
+            ("B-WE-RI-GWA_PUTNUMMER-T", 1, 50, "Continuous"),
+            ("B-WE-GR-GRAS-A", 62, 18, "Continuous"),
+            ("B-WE-GR-GRAS-GV", 1, 50, "Continuous"),
+            ("N03-WE-GR-BOOM-S", 90, 25, "Continuous"),
+            ("R-WE-GR-BOOM-S", 90, 25, "Continuous"),
+            ("X-XX-AL-TEKENBLAD_KADER-G", 7, 70, "Continuous"),
+        ] {
+            layer(&mut doc, name, color, lw, lt);
+        }
+        let mut number = EntityType::Text(Text::with_value("12", Vector3::new(0.0, 0.0, 0.0)).with_height(0.36).into());
+        number.common_mut().layer = "B-WE-OG-BEBOUWING_HUISNUMMER-T18".into();
+        if let EntityType::Text(text) = &mut number {
+            text.style = "NLCS-ISO-M200-T18".into();
+        }
+        let _ = doc.add_entity(number);
+        let options = Options { empty_layers: false, ..Options::default() };
+        let right = check(&doc, &options);
+        assert!(right.findings.is_empty(), "{:?}", right.findings);
+
+        layer(&mut doc, "B-WE-GR-GRAS_GAZON-A", 62, 50, "Continuous");
+        layer(&mut doc, "V-WE-RI-GWA_BOB-T25", 7, 35, "Continuous");
+        layer(&mut doc, "B-WE-OG-BEBOUWING_HUISNUMMER-T20", 7, 18, "Continuous");
+        let wrong = check(&doc, &options);
+        let weight = |mm| Pen { lineweight: Some(mm), ..Pen::default() };
+        let repairs: Vec<(&str, &Pen)> = wrong.repairs().into_iter().filter_map(|r| match r { Repair::LayerStyle(name, pen) => Some((name.as_str(), pen)), _ => None }).collect();
+        assert_eq!(repairs, [("B-WE-GR-GRAS_GAZON-A", &weight(18)), ("V-WE-RI-GWA_BOB-T25", &weight(25))]);
     }
 
     #[test]

@@ -415,8 +415,7 @@ fn bgt_draw(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions, wit
                 let street = collection == STREET_NAMES;
                 let mm = if street || opt.status == Status::N { STREET_NAME_MM } else { HOUSE_NUMBER_MM };
                 let code = format!("{:.0}", mm * 10.0);
-                let mut spec = nlcs::layer(obj, opt.status, &opt.discipline, Element::T);
-                spec.name.push_str(&code);
+                let spec = nlcs::text_layer(obj, opt.status, &opt.discipline, mm);
                 let style = format!("NLCS-ISO-M{}-T{code}", opt.scale);
                 let height = opt.paper(mm, f);
                 let (_, pts) = vector::feature_within(site, feat, &*to_site, f, area);
