@@ -562,7 +562,7 @@ fn point_cloud(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn
         true
     })?;
     if xyz.is_empty() {
-        return Err(crate::lang::tr("geen punten in het bestand", "no points in the file").into());
+        return Err(crate::import::followed_by(crate::lang::tr("geen punten in het bestand", "no points in the file").into(), pass.what_was_left_out()));
     }
     let cols: Vec<[u8; 3]> = if any_rgb {
         rgb
@@ -596,7 +596,8 @@ fn point_cloud(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn
         thinned,
         file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     );
-    Ok(with_assumption(attached.tell(summary), &height_unit))
+    let told = crate::import::followed_by(attached.tell(summary), pass.what_was_left_out());
+    Ok(with_assumption(told, &height_unit))
 }
 
 fn halve<T>(v: &mut Vec<T>) {

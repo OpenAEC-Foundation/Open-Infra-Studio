@@ -612,6 +612,7 @@ pub struct Hoogtebron {
     src: Source,
     ground: crate::gis::terrain::Sampler,
     surface: Option<crate::gis::terrain::Sampler>,
+    surface_said: Option<String>,
     to_source: Option<crs::Transformer>,
     site: Site,
     f: f64,
@@ -856,7 +857,7 @@ fn hoogtebron_from(ctx: &Ctx, pick: fn(&Site, Model) -> Result<Source, String>) 
 
 fn hoogtebron_of(ctx: &Ctx, site: Site, src: Source) -> Result<Hoogtebron, String> {
     let ground = src.sampler(1.0)?;
-    Ok(Hoogtebron { to_source: conversion(&site, &src)?, src, ground, surface: None, site, f: ctx.f })
+    Ok(Hoogtebron { to_source: conversion(&site, &src)?, src, ground, surface: None, surface_said: None, site, f: ctx.f })
 }
 
 fn conversion(site: &Site, src: &Source) -> Result<Option<crs::Transformer>, String> {
@@ -868,12 +869,14 @@ impl Hoogtebron {
         let site = height_site(ctx)?;
         let src = Source::of_form(form, layer, &site)?;
         let ground = src.sampler(1.0)?;
-        Ok(Hoogtebron { to_source: conversion(&site, &src)?, src, ground, surface: None, site, f: ctx.f })
+        Ok(Hoogtebron { to_source: conversion(&site, &src)?, src, ground, surface: None, surface_said: None, site, f: ctx.f })
     }
 
     pub(crate) fn with_surface(self) -> Result<Hoogtebron, String> {
-        let surface = Source::surface_for(&self.site, &self.src).map(|s| s.sampler_in(&self.src.crs, 1.0)).transpose()?;
-        Ok(Hoogtebron { surface, ..self })
+        let found = Source::surface_for(&self.site, &self.src);
+        let surface_said = found.said(crate::lang::tr("bruggen liggen op maaiveldhoogte en bouwwerken hebben een aangenomen hoogte (panden 6 m, andere 1 m).", "bridges lie at ground height and structures have an assumed height (buildings 6 m, others 1 m)."));
+        let surface = found.source.map(|s| s.sampler_in(&self.src.crs, 1.0)).transpose()?;
+        Ok(Hoogtebron { surface, surface_said, ..self })
     }
 
     pub fn source(&self) -> &Source {

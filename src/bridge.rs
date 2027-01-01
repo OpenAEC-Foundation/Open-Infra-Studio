@@ -55,6 +55,12 @@ impl Target {
         OpenedDrawing(Arc::downgrade(&self.sender))
     }
 
+    pub(crate) fn post_info(&self, msg: &str) {
+        if !self.is_closed() {
+            let _ = self.sender.post(PluginRequest::PushInfo(format!("[Open Infra] {}", crate::typed::keeping_its_spaces(msg))));
+        }
+    }
+
     fn is_closed(&self) -> bool {
         CLOSED_WHILE_WORKING.lock().unwrap().contains(&self.opened())
     }
@@ -1288,7 +1294,7 @@ pub fn push_info(msg: &str) {
 
 pub(crate) fn post_info(msg: &str) {
     if let Some(t) = target() {
-        let _ = t.sender.post(PluginRequest::PushInfo(format!("[Open Infra] {}", crate::typed::keeping_its_spaces(msg))));
+        t.post_info(msg);
     }
 }
 

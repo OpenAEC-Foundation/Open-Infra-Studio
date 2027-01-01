@@ -656,6 +656,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         if let Some(order) = delivery.sheet_order() {
             report["sheet_order"] = json!(order);
         }
+        if let Some(withheld) = delivery.personal_descriptions() {
+            report["personal_descriptions"] = json!(withheld);
+        }
         if let Some(assumed) = delivery.code_page_assumed() {
             report["code_page_assumed"] = json!(assumed);
         }
@@ -1308,7 +1311,7 @@ pub(crate) fn columns_left_out<'a>(records: impl Iterator<Item = &'a Record>) ->
 pub fn said_of_the_file(report: &Json) -> Vec<String> {
     let layers = || report["layers"].as_array().into_iter().flatten();
     let notes = |key: &'static str| layers().flat_map(move |l| l[key].as_array().into_iter().flatten()).filter_map(Json::as_str);
-    distinct(["sheet_order", "earlier_companion", "code_page_assumed", "without_position", "two_shapes", "told_twice", "heights_disagree", "not_listed", "filed_in_one_square", "columns_left_out"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())).chain(notes("without_area")).chain(notes("omitted_values")))
+    distinct(["sheet_order", "earlier_companion", "code_page_assumed", "personal_descriptions", "without_position", "two_shapes", "told_twice", "heights_disagree", "not_listed", "filed_in_one_square", "columns_left_out"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())).chain(notes("without_area")).chain(notes("omitted_values")))
 }
 
 pub fn measured_series(report: &Json) -> Vec<String> {

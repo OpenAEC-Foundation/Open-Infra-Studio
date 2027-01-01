@@ -985,15 +985,18 @@ def t_soil_profile(a):
             "phreatic_points": {"type": "array", "items": {"type": "array", "items": NUM, "minItems": 2, "maxItems": 2}, "description": "[[x along the section, level], …]"},
             "load": {"type": "array", "items": NUM, "minItems": 3, "maxItems": 3, "description": "[kPa, from x, to x]"},
             "method": {"type": "string", "enum": ["bishop", "fellenius"]}, "surface": {"type": "string", "enum": ["AUTO", "B", "N"]},
-            "min_depth": NUM, "name": STR, "at": PT}, **SOIL))
+            "min_depth": NUM,
+            "extend": {"type": "array", "items": NUM, "minItems": 2, "maxItems": 2, "description": "Metres to lengthen the section [at the start, at the end], 0 to 500 each"},
+            "name": STR, "at": PT}, **SOIL))
 def t_slope_stability(a):
     phreatic = a.get("phreatic")
     if a.get("phreatic_points"):
         phreatic = ";".join(f"{_num(x)}:{_num(z)}" for x, z in a["phreatic_points"])
     load = ":".join(_num(v) for v in a["load"]) if a.get("load") else None
+    extend = ":".join(_num(v) for v in a["extend"]) if a.get("extend") else None
     return OCS.run("CIV_SLOPE_STABILITY " + _kv(LIJN=a.get("line"), AS=a.get("axis"), STATION=a.get("station"), LINKS=a.get("left"), RECHTS=a.get("right"),
                                            FREATISCH=phreatic, BELASTING=load, METHODE=a.get("method"), OPPERVLAK=a.get("surface"),
-                                           MINDIEPTE=a.get("min_depth"), NAAM=a.get("name"), PLAATS=a.get("at") and _pt(a["at"])) + " " + _soil(a), 1800)
+                                           MINDIEPTE=a.get("min_depth"), VERLENG=extend, NAAM=a.get("name"), PLAATS=a.get("at") and _pt(a["at"])) + " " + _soil(a), 1800)
 
 
 @tool("civ_settlement", "Settlement of a fill: the design surface (N) above the existing ground, or 'height' m over an 'area' polygon; "

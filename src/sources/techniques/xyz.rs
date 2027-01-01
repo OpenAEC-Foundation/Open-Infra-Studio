@@ -15,6 +15,10 @@ pub(super) fn is_template(address: &str) -> bool {
     address.contains("{z}") && address.contains("{x}") && (address.contains("{y}") || address.contains("{-y}"))
 }
 
+pub(in crate::sources) fn is_vector_template(address: &str) -> bool {
+    is_template(address) && matches!(super::file::suffix(&super::file::file_name(address)).as_deref(), Some("pbf" | "mvt"))
+}
+
 fn map_server(server: &Server) -> MapServer {
     let form = server.form;
     let tiles = form.tiles.as_ref();

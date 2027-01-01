@@ -905,6 +905,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
             let mut seen_text: HashSet<String> = HashSet::new();
             let (mut complete, mut crs_new, mut stored, mut at, mut updated) = (true, String::new(), None, String::new(), None);
             let (mut without_position, mut nameless_without_position) = (BTreeSet::new(), false);
+            let mut personal_descriptions: Option<String> = None;
             for area in &areas {
                 progress(format!("{form_id} · {layer} · {}", tr("opnieuw ophalen…", "fetching again…")));
                 let clock = Instant::now();
@@ -921,7 +922,8 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 complete &= delivery.complete;
                 without_position.extend(delivery.identifiers_without_position().cloned());
                 nameless_without_position |= delivery.has_nameless_rows_without_position();
-                for said in delivery.short.iter().map(fetch::Short::says).chain(delivery.without_position()).chain(delivery.heights_disagree()).chain(delivery.not_listed()).chain(delivery.filed_in_one_square()).map(|said| format!("{form_id}: {said}")) {
+                personal_descriptions = personal_descriptions.or_else(|| delivery.personal_descriptions());
+                for said in delivery.short.iter().map(fetch::Short::says).chain(delivery.without_position()).chain(delivery.heights_disagree()).chain(delivery.personal_descriptions()).chain(delivery.not_listed()).chain(delivery.filed_in_one_square()).map(|said| format!("{form_id}: {said}")) {
                     if !notes.contains(&said) {
                         notes.push(said);
                     }
@@ -1039,7 +1041,10 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                     }
                     let undescribed: Vec<String> = lost.into_iter().filter(|field| !described.as_ref().is_ok_and(|known| known.contains(field))).collect();
                     if !undescribed.is_empty() {
-                        return Err(format!("{form_id} · {}", no_longer_filled(&undescribed, &described)));
+                        let (withheld, gone): (Vec<String>, Vec<String>) = undescribed.into_iter().partition(|field| field == "description" && personal_descriptions.is_some());
+                        let withheld = personal_descriptions.filter(|_| !withheld.is_empty()).map(|said| format!("{said} {}", tr("Kies in het formulier een andere kolom.", "Choose another column in the form.")));
+                        let gone = (!gone.is_empty()).then(|| no_longer_filled(&gone, &described));
+                        return Err(format!("{form_id} · {}", withheld.into_iter().chain(gone).collect::<Vec<_>>().join(" ")));
                     }
                 }
                 notes.push(format!("{form_id}: {} {}.", tr("de bron geeft hier nu bij geen enkel object een waarde voor:", "the source now gives no value for any object here for:"), absent_fields.iter().map(String::as_str).collect::<Vec<_>>().join(", ")));

@@ -375,11 +375,11 @@ fn refuse(host: &mut dyn HostApi, id: Option<api::Reply>, label: &str, e: String
 
 fn geotechnics_help() -> &'static str {
     tr("[Open Infra — Geotechniek] CIV_SOIL_PROFILE [LIJN=|AS=] [BRON=sonderingen|boringen|alles] [STRAAL=50] [MAX=30] [MINLAAG=0.3] [NAAM=] [GROND=] [PLAATS=x,y]; \
-     CIV_SLOPE_STABILITY [LIJN= | AS= STATION=] [LINKS=] [RECHTS=] [FREATISCH=<m NAP>|x:z;x:z] [BELASTING=kPa:van:tot] [METHODE=bishop|fellenius] [OPPERVLAK=AUTO|B|N] [MINDIEPTE=0.5] [NAAM=] [PLAATS=]; \
+     CIV_SLOPE_STABILITY [LIJN= | AS= STATION=] [LINKS=] [RECHTS=] [FREATISCH=<m NAP>|x:z;x:z] [BELASTING=kPa:van:tot] [METHODE=bishop|fellenius] [OPPERVLAK=AUTO|B|N] [MINDIEPTE=0.5] [VERLENG=links:rechts] [NAAM=] [PLAATS=]; \
      CIV_SETTLEMENT [GEBIED=x,y;… HOOGTE=m | ONTWERP=ja [GEBIED=]] [GAMMA=18] [TIJD=30 (jaar)] [CEL=] [PUNT=x,y] [METHODE=koppejan|terzaghi] [FREATISCH=<m NAP>|GRONDWATER=<m onder maaiveld, 1>] [MARGE=5] [BANDEN=]; \
      grond: [LAGEN=bovenkant:code;… [BASIS=]] [MODEL=<grondmodel>] [GROND=code:g=,gsat=,c=,phi=,cp=,cs=,cr=,rr=,ca=,cc=,e0=,cv=,pop=;…] [BRON=] [STRAAL=]; CIV_SOIL_UNITS (NEN 9997-1 tabel 2.b). \
      Rekenhulpmiddel, geen gewaarmerkt ontwerp.", "[Open Infra — Geotechnics] CIV_SOIL_PROFILE [LIJN=|AS=] [BRON=sonderingen|boringen|alles] [STRAAL=50] [MAX=30] [MINLAAG=0.3] [NAAM=] [GROND=] [PLAATS=x,y]; \
-     CIV_SLOPE_STABILITY [LIJN= | AS= STATION=] [LINKS=] [RECHTS=] [FREATISCH=<m NAP>|x:z;x:z] [BELASTING=kPa:van:tot] [METHODE=bishop|fellenius] [OPPERVLAK=AUTO|B|N] [MINDIEPTE=0.5] [NAAM=] [PLAATS=]; \
+     CIV_SLOPE_STABILITY [LIJN= | AS= STATION=] [LINKS=] [RECHTS=] [FREATISCH=<m NAP>|x:z;x:z] [BELASTING=kPa:van:tot] [METHODE=bishop|fellenius] [OPPERVLAK=AUTO|B|N] [MINDIEPTE=0.5] [VERLENG=left:right] [NAAM=] [PLAATS=]; \
      CIV_SETTLEMENT [GEBIED=x,y;… HOOGTE=m | ONTWERP=ja [GEBIED=]] [GAMMA=18] [TIJD=30 (years)] [CEL=] [PUNT=x,y] [METHODE=koppejan|terzaghi] [FREATISCH=<m NAP>|GRONDWATER=<m below ground, 1>] [MARGE=5] [BANDEN=]; \
      soil: [LAGEN=top:code;… [BASIS=]] [MODEL=<soil model>] [GROND=code:g=,gsat=,c=,phi=,cp=,cs=,cr=,rr=,ca=,cc=,e0=,cv=,pop=;…] [BRON=] [STRAAL=]; CIV_SOIL_UNITS (NEN 9997-1 table 2.b). \
      A calculation aid, not a stamped design.")
@@ -431,7 +431,7 @@ fn run_geotechnics(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<a
             job(host, tr("Grondprofiel", "Soil profile"), id, move |p| profile::soil_profile(&o, req, p));
         }
         "CIV_SLOPE_STABILITY" => {
-            let o = args.apply(&base, &own(&["LIJN", "AS", "STATION", "FREATISCH", "BELASTING", "METHODE", "OPPERVLAK", "MINDIEPTE", "NAAM", "PLAATS"]))?;
+            let o = args.apply(&base, &own(&["LIJN", "AS", "STATION", "FREATISCH", "BELASTING", "METHODE", "OPPERVLAK", "MINDIEPTE", "VERLENG", "NAAM", "PLAATS"]))?;
             let place = match (args.handle("AS")?, args.f64("STATION")?) {
                 (axis, Some(st)) => section::Place::Axis { axis, station: st, left: o.left, right: o.right },
                 (Some(_), None) => return Err(tr("AS= vraagt ook STATION=<m>", "AS= needs STATION=<m> too").into()),
@@ -469,7 +469,13 @@ fn run_geotechnics(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<a
                 Some(s) if s == "N" || s == "ONTWERP" => section::Surface::Design,
                 Some(_) => return Err(tr("OPPERVLAK: AUTO, B (bestaand) of N (ontwerp)", "OPPERVLAK: AUTO, B (existing) or N (design)").into()),
             };
+            let extend = match args.pairs("VERLENG")?.as_deref() {
+                None => [0.0; 2],
+                Some(&[(l, r)]) if [l, r].iter().all(|v| (0.0..=500.0).contains(v)) => [l, r],
+                _ => return Err(tr("VERLENG=links:rechts in meter (0 tot 500)", "VERLENG=left:right in metres (0 to 500)").into()),
+            };
             let req = section::Request {
+                extend,
                 place,
                 phreatic,
                 load,
@@ -1458,10 +1464,13 @@ fn run(host: &mut dyn HostApi, cmd: &str, args: &Args, id: Option<api::Reply>) -
     let base = civiel::settings();
     let opt = |own: &[&str]| args.apply(&base, own);
     let unexpected = |words: &[String]| format!("{} «{}».", tr("Onverwacht argument:", "Unexpected argument:"), words.join(" "));
-    let cloud_options = |own: &[&str], source: Option<&civiel::puntenwolk::Invoer>| match source {
-        Some(civiel::puntenwolk::Invoer::Bestand(file)) => args.file_options(&base, &file.to_string_lossy(), own),
-        _ if !args.words.is_empty() => Err(unexpected(&args.words)),
-        _ => opt(own),
+    let cloud_options = |own: &[&str], source: Option<&civiel::puntenwolk::Invoer>| {
+        civiel::puntenwolk::Invoer::refuse_an_unused_edition(verb, args, source)?;
+        match source {
+            Some(civiel::puntenwolk::Invoer::Bestand(file)) => args.file_options(&base, &file.to_string_lossy(), own),
+            _ if !args.words.is_empty() => Err(unexpected(&args.words)),
+            _ => opt(own),
+        }
     };
     let keeping_profile_scale = |own: &[&str]| -> Result<_, String> {
         let o = opt(own)?;
@@ -1615,9 +1624,6 @@ fn run(host: &mut dyn HostApi, cmd: &str, args: &Args, id: Option<api::Reply>) -
                 terrein::TinSource::Puntenwolk(cloud) => Some(&cloud.invoer),
                 _ => None,
             };
-            if cloud.is_none() {
-                civiel::puntenwolk::Invoer::refuse_an_edition_without_points(verb, args)?;
-            }
             let mut o = cloud_options(&own, cloud)?;
             o.ahn_spacing = resolution.unwrap_or(o.ahn_spacing);
             let source = source.with_roles(args.str("ROLLEN"), args.str("CODETABEL"))?;
@@ -1689,9 +1695,6 @@ fn run(host: &mut dyn HostApi, cmd: &str, args: &Args, id: Option<api::Reply>) -
             let mut own = vec!["AS", "PLAATS"];
             own.extend(civiel::puntenwolk::Grondbron::ARGS);
             let cloud = civiel::puntenwolk::Grondbron::from_args(args)?;
-            if cloud.is_none() {
-                civiel::puntenwolk::Invoer::refuse_an_edition_without_points(verb, args)?;
-            }
             let mut o = cloud_options(&own, cloud.as_ref().map(|g| &g.invoer))?;
             o.puntenwolk = cloud;
             o.grond = civiel::GivenGround::from_args(args);

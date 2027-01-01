@@ -149,22 +149,42 @@ impl TileAnswers {
         })
     }
 
+    fn given_by_no_edition(&self) -> Vec<Withheld> {
+        Edition::ALL.into_iter().map(|edition| self.withheld(edition, |answer| answer.given.is_none())).filter(|withheld| !withheld.tiles.is_empty()).collect()
+    }
+
     pub fn nothing_given(&self) -> Option<String> {
-        if self.0.is_empty() || self.given() > 0 {
+        if self.given() > 0 {
             return None;
         }
-        let asked: BTreeSet<Edition> = self.0.values().flat_map(|answer| &answer.withheld).map(|(edition, _)| *edition).collect();
-        let withheld = Withheld { edition: asked.iter().rev().map(|edition| edition.short()).collect::<Vec<_>>().join(tr(" en ", " and ")), ..self.withheld(*asked.first()?, |_| true) };
-        let why = withheld.why();
+        let withheld = self.given_by_no_edition();
+        let why = if answered_alike(&withheld) {
+            let editions = withheld.iter().map(|withheld| withheld.edition.as_str()).collect::<Vec<_>>().join(tr(" en ", " and "));
+            Withheld { edition: editions, tiles: withheld.into_iter().next()?.tiles }.why()
+        } else {
+            let answers = answers_of(&withheld);
+            tr_format!("{answers}. De server antwoordt 403 als hij weigert, maar ook als een tegel er niet is.", "{answers}. The server answers 403 when it refuses, but also when a tile is not there.")
+        };
         Some(tr_format!("Geen AHN-punten: {why} Er is niets getekend.", "No AHN points: {why} Nothing was drawn."))
     }
 
     pub fn left_empty(&self) -> Option<String> {
-        let withheld = self.withheld(Edition::Ahn4, |answer| answer.given.is_none());
-        (!withheld.tiles.is_empty() && self.given() > 0).then(|| {
-            let answers = withheld.answers();
+        let withheld = self.given_by_no_edition();
+        (!withheld.is_empty() && self.given() > 0).then(|| {
+            let answers = answers_of(&withheld);
             tr_format!("Een deel van het gebied is leeg: geen enkele AHN-editie gaf daar punten ({answers}).", "Part of the area is empty: no AHN edition gave points there ({answers}).")
         })
+    }
+}
+
+fn answered_alike(editions: &[Withheld]) -> bool {
+    editions.windows(2).all(|pair| pair[0].tiles == pair[1].tiles)
+}
+
+fn answers_of(editions: &[Withheld]) -> String {
+    match editions {
+        [first, ..] if answered_alike(editions) => first.answers(),
+        _ => editions.iter().map(|withheld| format!("{}: {}", withheld.edition, withheld.answers())).collect::<Vec<_>>().join("; "),
     }
 }
 
@@ -396,6 +416,13 @@ pub struct Pass {
     pub beyond: TileAnswers,
     pub bytes: u64,
     pub stopped: bool,
+    pub withheld: bool,
+}
+
+impl Pass {
+    pub fn what_was_left_out(&self) -> &'static str {
+        if self.withheld { tr("De punten die als vervallen (withheld) zijn gemarkeerd, zijn weggelaten.", "The points marked as withheld were left out.") } else { "" }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -451,10 +478,11 @@ fn stream_tile(tile: &OpenTile, at: (usize, usize), bbox: [f64; 4], spacing: f64
         fetched.fetch_add(part.len() as u64, std::sync::atomic::Ordering::Relaxed);
         Ok(part)
     };
-    let mut read = pass.read;
+    let (mut read, mut withheld) = (pass.read, pass.withheld);
     let whole = read_nodes(&tile.index, &nodes, Some(&area), 1.0, downloads::CONNECTIONS, fetch, |s| {
         read += 1;
-        if !visit(tile.edition, &s) {
+        withheld |= s.withheld;
+        if !s.withheld && !visit(tile.edition, &s) {
             return false;
         }
         if read.is_multiple_of(250_000) {
@@ -469,7 +497,7 @@ fn stream_tile(tile: &OpenTile, at: (usize, usize), bbox: [f64; 4], spacing: f64
         }
         true
     });
-    pass.read = read;
+    (pass.read, pass.withheld) = (read, withheld);
     pass.stopped = !whole.map_err(|e| format!("{}: {}: {e}", tile.edition.short(), crate::lang::tr("de puntenwolk kon niet worden gelezen", "the point cloud could not be read")))?;
     Ok(())
 }
@@ -842,7 +870,8 @@ pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, crs: &str,
         let index = copc_index(path).ok();
         let mut each = |s: Sample| {
             pass.read += 1;
-            pass.stopped = !visit(&s);
+            pass.withheld |= s.withheld;
+            pass.stopped = !s.withheld && !visit(&s);
             if !pass.stopped && pass.read.is_multiple_of(1_000_000) {
                 progress(match index {
                     Some(_) => format!("{name}: {}…", pass.read),
@@ -1406,6 +1435,19 @@ mod tests {
             let i = pts.iter().position(|q| (q[0] - p[0]).abs() < 0.001 && (q[1] - p[1]).abs() < 0.001 && (q[2] - p[2]).abs() < 0.001).expect("point back");
             assert_eq!(*c, cols[i]);
         }
+    }
+
+    #[test]
+    fn a_return_marked_withheld_gives_no_height() {
+        let file = std::env::temp_dir().join(format!("open-infra-withheld-{}.las", std::process::id()));
+        let mut cloud = las::Writer::from_path(&file, las::Builder::from((1, 4)).into_header().unwrap()).unwrap();
+        for (z, is_withheld) in [(1.0, false), (9.0, true)] {
+            cloud.write_point(las::Point { z, is_withheld, ..Default::default() }).unwrap();
+        }
+        cloud.close().unwrap();
+        let heights: Vec<f64> = collect(&file).iter().map(|s| s.xyz[2]).collect();
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(heights, [1.0]);
     }
 
     fn collect(path: &Path) -> Vec<Sample> {
