@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Read;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -694,6 +694,7 @@ struct Fragment {
 
 struct Mesh {
     node: String,
+    bounds: Json,
     attributes: String,
     rows: usize,
     fragments: Vec<Fragment>,
@@ -701,6 +702,7 @@ struct Mesh {
 
 type Bounds = [f64; 4];
 
+#[derive(Default)]
 struct Selection {
     area: Bounds,
     global: bool,
@@ -708,10 +710,12 @@ struct Selection {
     objects: BTreeMap<String, Object>,
     wanted: HashSet<u64>,
     meshes: Vec<Mesh>,
+    incomplete: BTreeSet<String>,
+    uncertain: Vec<Json>,
 }
 
 impl Selection {
-    fn mesh(&mut self, layer: &Layer, reading: &mut Reading, center: Point, node: &str, attributes: String, geometry: Geometry) -> Result<()> {
+    fn mesh(&mut self, layer: &Layer, reading: &mut Reading, center: Point, (node, bounds): (&str, &Json), attributes: String, geometry: Geometry) -> Result<()> {
         let faces = geometry.positions.len() / 36;
         reading.faces += faces;
         if reading.faces > MAX_FACES {
@@ -720,7 +724,8 @@ impl Selection {
         let mut spans = Vec::new();
         let mut ranges = geometry.ranges;
         let mut ids = geometry.ids;
-        let mut bad = 0;
+        let mut fragments = Vec::new();
+        let invalid_row = |row, id| Fragment { row, id, triangles: Vec::new(), touches: false };
         for row in 0..geometry.features {
             let id = match geometry.ids.len() / geometry.features {
                 2 => u64::from(u16::from_le_bytes(take(&mut ids)?)),
@@ -730,13 +735,12 @@ impl Selection {
             let first = u32::from_le_bytes(take(&mut ranges)?) as usize;
             let last = u32::from_le_bytes(take(&mut ranges)?) as usize;
             if first > last || last >= faces {
-                bad += 1;
+                fragments.push(invalid_row(row, id));
                 continue;
             }
             spans.push((first, last + 1, row, id));
         }
         spans.sort_unstable();
-        let mut fragments = Vec::new();
         let mut end = 0;
         let mut unused = 0;
         for (i, &(first, stop, row, id)) in spans.iter().enumerate() {
@@ -744,7 +748,7 @@ impl Selection {
             let overlap = first < end || spans.get(i + 1).is_some_and(|next| next.0 < stop);
             end = end.max(stop);
             if overlap {
-                bad += 1;
+                fragments.push(invalid_row(row, id));
                 continue;
             }
             let mut triangles = Vec::with_capacity(stop - first);
@@ -768,7 +772,7 @@ impl Selection {
                 triangles.push(triangle);
             }
             if triangles.is_empty() {
-                bad += 1;
+                fragments.push(invalid_row(row, id));
                 continue;
             }
             if touches && layer.oid.is_some() {
@@ -778,11 +782,17 @@ impl Selection {
                 fragments.push(Fragment { row, id, triangles, touches });
             }
         }
-        reading.nowhere.unread(bad as u64);
-        reading.omissions.add(tr("Objecten met ongeldige of overlappende vlakken overgeslagen", "Objects with invalid or overlapping faces skipped"), bad);
+        let bad = fragments.iter().filter(|f| f.triangles.is_empty()).count();
+        reading.omissions.add(tr("Delen met ongeldige of overlappende vlakken overgeslagen", "Parts with invalid or overlapping faces skipped"), bad);
         reading.omissions.add(tr("Driehoeken zonder object overgeslagen", "Triangles without an object skipped"), unused + faces - end);
+        if bad == 0 && unused + faces - end > 0 && geometry.features == 1 {
+            for f in &mut fragments {
+                f.triangles.clear();
+            }
+        }
         if !fragments.is_empty() {
-            self.meshes.push(Mesh { node: node.into(), attributes, rows: geometry.features, fragments });
+            let bounds = serde_json::json!({"mbs": bounds["mbs"], "obb": bounds["obb"]});
+            self.meshes.push(Mesh { node: node.into(), bounds, attributes, rows: geometry.features, fragments });
         }
         Ok(())
     }
@@ -792,7 +802,7 @@ impl Selection {
         let columns = list(&layer.info, "attributeStorageInfo")?;
         let mut changed = HashSet::new();
         for mesh in self.meshes.drain(..) {
-            if !mesh.fragments.iter().any(|f| f.touches || self.wanted.contains(&f.id)) {
+            if !mesh.fragments.iter().any(|f| f.triangles.is_empty() || f.touches || self.wanted.contains(&f.id)) {
                 continue;
             }
             let mut rows = vec![Map::new(); mesh.rows];
@@ -828,12 +838,25 @@ impl Selection {
                     column(field, &mut rows)?;
                 }
             }
-            let shared = |f: &Fragment, row: &Map<String, Json>| oid.and_then(|name| row.get(name)).and_then(Json::as_u64) == Some(f.id);
+            let identifier = |row: &Map<String, Json>| oid.and_then(|name| row.get(name)).and_then(Json::as_u64);
+            if oid.is_some() && rows.iter().any(|row| identifier(row).is_none()) {
+                self.uncertain.push(mesh.bounds);
+                continue;
+            }
             let targets: Vec<_> = mesh
                 .fragments
                 .into_iter()
                 .filter_map(|f| {
-                    let across = shared(&f, &rows[f.row]);
+                    let object_id = identifier(&rows[f.row]);
+                    let across = object_id == Some(f.id);
+                    if f.triangles.is_empty() {
+                        let key = match object_id {
+                            Some(id) => format!("{}{id}", layer.prefix),
+                            None => format!("{}{}/{}", layer.prefix, mesh.node, f.id),
+                        };
+                        self.incomplete.insert(key);
+                        return None;
+                    }
                     if !f.touches && !(across && self.wanted.contains(&f.id)) {
                         return None;
                     }
@@ -1051,6 +1074,9 @@ impl Selection {
                     let mesh = &node["mesh"];
                     let shape = &mesh["geometry"];
                     if shape.is_null() {
+                        if !mesh["attribute"].is_null() {
+                            self.uncertain.push(node);
+                        }
                         reading.empty_leaf();
                         continue;
                     }
@@ -1059,13 +1085,16 @@ impl Selection {
                     let resource = number(shape, "resource")?;
                     let data = reading.bytes(&format!("{}/nodes/{resource}/geometries/{index}", layer.url))?;
                     let attributes = mesh["attribute"].get("resource").unwrap_or(&shape["resource"]);
-                    self.mesh(layer, reading, center, &id, segment(attributes)?, geometry(layout, Some(shape), &data)?)?;
+                    self.mesh(layer, reading, center, (&id, &node), segment(attributes)?, geometry(layout, Some(shape), &data)?)?;
                 } else {
                     if !node["transform"].is_null() && array::<16>(&node, "transform")? != [1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.] {
                         return Err(invalid("transform"));
                     }
                     let resources = list(&node, "geometryData")?;
                     if resources.is_empty() {
+                        if node["attributeData"].as_array().is_some_and(|a| !a.is_empty()) {
+                            self.uncertain.push(node.clone());
+                        }
                         reading.empty_leaf();
                     }
                     for resource in resources {
@@ -1075,12 +1104,49 @@ impl Selection {
                             .and_then(|s| s.parse::<u32>().ok())
                             .ok_or_else(|| invalid("geometryData.href"))?;
                         let data = reading.bytes(&format!("{}/nodes/{id}/geometries/{name}", layer.url))?;
-                        self.mesh(layer, reading, center, &id, id.clone(), geometry(&layer.info["store"]["defaultGeometrySchema"], None, &data)?)?;
+                        self.mesh(layer, reading, center, (&id, &node), id.clone(), geometry(&layer.info["store"]["defaultGeometrySchema"], None, &data)?)?;
                     }
                 }
             }
             search = self.collect(layer, reading)?;
             pending = deferred;
+        }
+        self.withhold_incomplete(layer, reading)
+    }
+
+    fn withhold_incomplete(&mut self, layer: &Layer, reading: &mut Reading) -> Result<()> {
+        if !self.uncertain.is_empty() {
+            let unknown = self.uncertain.len();
+            reading.omissions.add(
+                tr("Delen zonder herkenbaar object, aangrenzende gebouwen kunnen ontbreken", "Parts without an identifiable object, adjacent buildings may be withheld"),
+                unknown,
+            );
+            for (key, object) in self.objects.range(layer.prefix.clone()..).take_while(|(key, _)| key.starts_with(&layer.prefix)) {
+                let Some(bounds) = object.bounds else { continue };
+                for node in &self.uncertain {
+                    if self.center(node, bounds)?.is_some() {
+                        self.incomplete.insert(key.clone());
+                        break;
+                    }
+                }
+            }
+            reading.nowhere.unread(unknown.saturating_sub(self.incomplete.len()) as u64);
+            self.uncertain.clear();
+        }
+        if !self.incomplete.is_empty() {
+            let count = self.incomplete.len();
+            reading.nowhere.unread(count as u64);
+            let examples = self.incomplete.iter().take(crate::sources::meaning::NAMED_AT_MOST).cloned().collect::<Vec<_>>();
+            let names = crate::sources::meaning::some_of(&examples, count);
+            reading.omissions.add(format!("{} · {names}", tr("Onvolledige objecten in hun geheel overgeslagen", "Incomplete objects skipped in full")), count);
+            self.objects.retain(|key, object| {
+                if !key.starts_with(&layer.prefix) {
+                    return true;
+                }
+                let id = layer.oid.as_ref().and_then(|name| object.attributes.get(name)).and_then(Json::as_u64);
+                !self.incomplete.contains(key) && !id.is_some_and(|id| self.incomplete.contains(&format!("{}{id}", layer.prefix)))
+            });
+            self.incomplete.clear();
         }
         Ok(())
     }
@@ -1095,7 +1161,7 @@ impl Scene<'_> {
     fn read(&mut self, area: [f64; 4], room: u64) -> Result<Part> {
         let global = crs::is_geographic(self.crs());
         let margin = if global { 0.0 } else { 0.01 / crs::metres_per_unit(self.crs()).ok_or_else(|| invalid("spatialReference"))? };
-        let mut selection = Selection { area, global, margin, objects: BTreeMap::new(), wanted: HashSet::new(), meshes: Vec::new() };
+        let mut selection = Selection { area, global, margin, ..Default::default() };
         for layer in &self.layers {
             self.reading.server.tell(layer.heights.model.clone());
             selection.traverse(layer, &mut self.reading)?;
@@ -1123,7 +1189,7 @@ impl Scene<'_> {
                 objects.push(object.whole(id));
             }
         }
-        let mut features = city::features(Wholes { objects, unread: 0 }, city::Axes { crs: Some(self.crs()), north_first: false });
+        let mut features = city::features(Wholes { objects, ..Default::default() }, city::Axes { crs: Some(self.crs()), north_first: false });
         self.reading.omissions.add(
             tr("Objecten zonder omtrek, niet te tekenen", "Objects without an outline, cannot be drawn"),
             features.iter().filter(|f| f["geometry"].is_null()).count(),
