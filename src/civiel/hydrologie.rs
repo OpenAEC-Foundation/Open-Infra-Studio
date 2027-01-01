@@ -891,7 +891,7 @@ impl DropSession {
             let bron = super::hoogtebron(&ctx)?;
             progress(t!("{} ophalen…", "Fetching {}…", bron.label()));
             let (pts, gaps) = bron.grid_points(&ctx, spacing, progress)?;
-            let tin = Tin::build(&pts, spacing * 3.0 * ctx.f)?;
+            let tin = Tin::build(&pts, spacing * 3.0 * ctx.f, ctx.f)?;
             DropGround::Fetched {
                 flow: Flow::new(tin),
                 source: t!("{} om de {spacing} m (geen TIN in de tekening)", "{} every {spacing} m (no TIN in the drawing)", bron.described()),
@@ -1310,7 +1310,7 @@ mod tests {
                 pts.push([x, y, f(x, y)]);
             }
         }
-        Tin::build(&pts, 0.0).unwrap()
+        Tin::build(&pts, 0.0, 1.0).unwrap()
     }
 
     #[test]

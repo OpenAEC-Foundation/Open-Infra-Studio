@@ -94,7 +94,34 @@ impl VertexJoin {
     }
 }
 
-fn area2(a: P3, b: P3, c: P3) -> f64 {
+const STEPS_PER_METRE: f64 = 100_000.0;
+const STEPS_PER_MILLIMETRE: f64 = STEPS_PER_METRE / 1000.0;
+
+struct Plan {
+    first: XY,
+    steps: f64,
+}
+
+impl Plan {
+    fn of(points: &[P3], units_per_metre: f64) -> Plan {
+        Plan { first: points.first().map_or([0.0; 2], |p| [p[0], p[1]]), steps: STEPS_PER_METRE / units_per_metre }
+    }
+
+    fn at(&self, p: P3) -> XY {
+        [0, 1].map(|i| ((p[i] - self.first[i]) * self.steps).round())
+    }
+
+    fn millimetre(at: XY) -> [i64; 2] {
+        at.map(|x| (x / STEPS_PER_MILLIMETRE).round() as i64)
+    }
+
+    fn keeps(&self, corners: [XY; 3], max_edge: f64) -> bool {
+        let [a, b, c] = corners;
+        area2(a, b, c) != 0.0 && (max_edge <= 0.0 || [(a, b), (b, c), (c, a)].iter().all(|(p, q)| (q[0] - p[0]).hypot(q[1] - p[1]) <= max_edge * self.steps))
+    }
+}
+
+fn area2<const N: usize>(a: [f64; N], b: [f64; N], c: [f64; N]) -> f64 {
     (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
 }
 
@@ -115,29 +142,15 @@ impl Tin {
         Tin { points, triangles, reference: HeightReference::default(), index }
     }
 
-    pub fn build(points: &[P3], max_edge: f64) -> Result<Tin, String> {
+    pub fn build(points: &[P3], max_edge: f64, units_per_metre: f64) -> Result<Tin, String> {
+        let plan = Plan::of(points, units_per_metre);
         let mut seen = HashSet::new();
-        let pts: Vec<P3> = points.iter().copied().filter(|p| seen.insert(((p[0] * 1000.0).round() as i64, (p[1] * 1000.0).round() as i64))).collect();
+        let (pts, at): (Vec<P3>, Vec<XY>) = points.iter().map(|&p| (p, plan.at(p))).filter(|(_, at)| seen.insert(Plan::millimetre(*at))).unzip();
         if pts.len() < 3 {
             return Err(tr_format!("een terrein heeft minstens drie punten met een hoogte nodig ({} gevonden)", "a terrain needs at least three points with a level ({} found)", pts.len()));
         }
-        let c = [pts.iter().map(|p| p[0]).sum::<f64>() / pts.len() as f64, pts.iter().map(|p| p[1]).sum::<f64>() / pts.len() as f64];
-        let d: Vec<delaunator::Point> = pts.iter().map(|p| delaunator::Point { x: p[0] - c[0], y: p[1] - c[1] }).collect();
-        let tri = delaunator::triangulate(&d);
-        let mut triangles = Vec::with_capacity(tri.triangles.len() / 3);
-        for t in tri.triangles.chunks_exact(3) {
-            let (a, b, cc) = (pts[t[0]], pts[t[1]], pts[t[2]]);
-            if area2(a, b, cc).abs() < 1e-12 {
-                continue;
-            }
-            if max_edge > 0.0 {
-                let long = [(a, b), (b, cc), (cc, a)].iter().any(|(p, q)| (q[0] - p[0]).hypot(q[1] - p[1]) > max_edge);
-                if long {
-                    continue;
-                }
-            }
-            triangles.push([t[0], t[1], t[2]]);
-        }
+        let d: Vec<delaunator::Point> = at.iter().map(|&[x, y]| delaunator::Point { x, y }).collect();
+        let triangles: Vec<[usize; 3]> = delaunator::triangulate(&d).triangles.as_chunks::<3>().0.iter().copied().filter(|t| plan.keeps(t.map(|i| at[i]), max_edge)).collect();
         if triangles.is_empty() {
             return Err(tr("geen driehoeken: liggen de punten op één lijn, of is de maximale ribbe te kort?", "no triangles: are the points on one line, or is the longest edge too short?").into());
         }
@@ -529,7 +542,7 @@ const BRIDGED_CELLS: f64 = 3.0;
 
 fn cells_as_tin(points: &[P3], widest: f64, f: f64) -> Result<(Tin, Option<crate::sources::heights::Note>), String> {
     if points.len() <= CHOSEN_TRIANGLES / 2 {
-        return Ok((Tin::build(points, widest * BRIDGED_CELLS * f)?, None));
+        return Ok((Tin::build(points, widest * BRIDGED_CELLS * f, f)?, None));
     }
     let chosen = super::puntenwolk::dunnen::greedy_tin(points, CLOSE_ENOUGH_M * f, CHOSEN_TRIANGLES, widest * BRIDGED_CELLS / 2.0 * f)?;
     let faces: Vec<[P3; 3]> = chosen.triangles.iter().map(|t| t.map(|i| chosen.points[i])).collect();
@@ -813,7 +826,7 @@ fn made(ctx: &Ctx, opt: &super::CivielOptions, source: TinSource, counted_from: 
         notes.extend(kept);
         tin
     } else if lines.is_empty() {
-        Tin::build(&points, max_edge).map_err(|why| format!("{why}{gaps}"))?
+        Tin::build(&points, max_edge, ctx.f).map_err(|why| format!("{why}{gaps}"))?
     } else {
         roles::constrained(&points, &lines, max_edge, ctx.f)?
     };
@@ -1807,7 +1820,7 @@ mod tests {
                 pts.push([x, y, x / 10.0]);
             }
         }
-        Tin::build(&pts, 0.0).unwrap()
+        Tin::build(&pts, 0.0, 1.0).unwrap()
     }
 
     #[test]
@@ -1836,7 +1849,7 @@ mod tests {
                 pts.push([x, y, 10.0 - (x * x + y * y).sqrt() / 5.0]);
             }
         }
-        let t = Tin::build(&pts, 0.0).unwrap();
+        let t = Tin::build(&pts, 0.0, 1.0).unwrap();
         let rings = t.contour(8.0);
         assert_eq!(rings.len(), 1);
         assert!(rings[0].1, "a contour around a hill top is closed");
@@ -1865,8 +1878,8 @@ mod tests {
             pts.push([0.0, i as f64 * 10.0, 0.0]);
             pts.push([10.0, i as f64 * 10.0, 0.0]);
         }
-        let all = Tin::build(&pts, 0.0).unwrap();
-        let cut = Tin::build(&pts, 15.0).unwrap();
+        let all = Tin::build(&pts, 0.0, 1.0).unwrap();
+        let cut = Tin::build(&pts, 15.0, 1.0).unwrap();
         assert!(cut.triangles.len() < all.triangles.len());
         assert_eq!(cut.height([40.0, 40.0]), None);
     }
@@ -1879,7 +1892,7 @@ mod tests {
                 pts.push([x, y, h(x, y)]);
             }
         }
-        Tin::build(&pts, 0.0).unwrap()
+        Tin::build(&pts, 0.0, 1.0).unwrap()
     }
 
     #[test]
@@ -1929,7 +1942,7 @@ mod tests {
             let t = k as f64;
             pts.push([(t * 7.31).rem_euclid(10.0), (t * 3.77 + 1.3).rem_euclid(10.0)]);
         }
-        let b = Tin::build(&pts.iter().map(|p| [p[0], p[1], plane(p[0], p[1])]).collect::<Vec<_>>(), 0.0).unwrap();
+        let b = Tin::build(&pts.iter().map(|p| [p[0], p[1], plane(p[0], p[1])]).collect::<Vec<_>>(), 0.0, 1.0).unwrap();
         let v = volume_between(&a, &b, 1.0);
         assert!(v.cut < 1e-9 && v.fill < 1e-9 && (v.area - 100.0).abs() < 1e-6, "{v:?}");
         let c = grid_tin(0.0, 0.0, 3, 10.0 / 3.0, |x, y| plane(x, y) + 0.1 * x);

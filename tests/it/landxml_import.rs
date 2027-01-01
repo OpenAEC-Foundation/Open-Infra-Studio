@@ -272,7 +272,7 @@ fn check_survey(import: impl FnOnce(&CivielOptions)) {
         .filter(|e| matches!(e, EntityType::Point(_)))
         .map(|e| e.common().handle)
         .collect();
-    check_terrain(terrein::Tin::build(&terrein::points_from(&doc, &selected), 0.0).unwrap());
+    check_terrain(terrein::Tin::build(&terrein::points_from(&doc, &selected), 0.0, 1.0).unwrap());
 
     let mut unrelated = Point::from_coords(300.0, 500.0, 8000.0);
     unrelated.common.layer = "Survey".into();
