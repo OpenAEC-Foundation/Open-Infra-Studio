@@ -735,7 +735,7 @@ pub(crate) fn bounds(geometry: &Json) -> Option<[f64; 4]> {
 }
 
 enum Source {
-    City { model: citygml::Wholes, crs: Option<String>, north_first: bool },
+    City { model: citygml::Wholes, unread_ids: Vec<String>, crs: Option<String>, north_first: bool },
     Package { path: PathBuf, table: String, geometry: String },
     Shapes { path: PathBuf, text: Text },
     Stream { path: PathBuf },
@@ -808,12 +808,13 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
         }
         (CITYGML | CITYJSON, _) => {
             let text = whole(&layer.path, size)?;
+            let mut unread_ids = Vec::new();
             let (mut read, stated) = if ext == CITYGML {
                 let stated = citygml::crs_of(&text);
                 let as_the_file_says = stated.as_ref().ok().filter(|_| server.form.axis_order == AxisOrder::Auto);
-                (citygml::wholes(&text, as_the_file_says.and_then(citygml::latitude_first))?, stated)
+                (citygml::file(&text, as_the_file_says.and_then(citygml::latitude_first), &mut unread_ids)?, stated)
             } else {
-                cityjson::file(&text)?
+                cityjson::file(&text, &mut unread_ids)?
             };
             let north_first = server.north_first(false);
             let heights = stated.as_ref().ok().and_then(heights_of);
@@ -824,7 +825,7 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
                 read.objects.retain(|object| object.theme == Some(citygml::Theme::Building));
             }
             let other_themes = count - read.objects.len();
-            let source = Source::City { model: read, crs: crs.clone(), north_first };
+            let source = Source::City { model: read, unread_ids, crs: crs.clone(), north_first };
             Ok(Opened { source, crs, north_first, heights, other_themes, description_withheld: false, descriptions_shortened: 0 })
         }
         ("gml", _) => {
@@ -1154,7 +1155,7 @@ fn read(source: &Source, area: Option<[f64; 4]>, cancelled: &dyn Fn() -> bool, u
             features.iter().all(|feature| visit(Row::Feature(Cow::Borrowed(feature))));
             Ok(*unread)
         }
-        Source::City { model, crs, north_first } => {
+        Source::City { model, crs, north_first, .. } => {
             let axes = city::Axes { crs: crs.as_deref(), north_first: *north_first };
             model.objects.iter().all(|object| visit(Row::City(object, axes)));
             Ok(model.unread as u64)
@@ -2046,7 +2047,16 @@ impl Session for Download<'_> {
         });
         match read {
             Err(fault) => Part { features, matched: None, end: fault.into() },
-            Ok(unread) => {
+            Ok(mut unread) => {
+                if let Source::City { unread_ids, .. } = &self.opening.opened.source {
+                    let room = meaning::NAMED_AT_MOST.saturating_sub(nowhere.first.len());
+                    nowhere.first.extend(unread_ids.iter().take(room).cloned());
+                    if self.server.form.meaning(&self.server.layer.name).is_some_and(|m| m.numbered_by_own_id()) {
+                        nowhere.identifiers.extend(unread_ids.iter().cloned());
+                        nowhere.rows += unread_ids.len() as u64;
+                        unread -= unread_ids.len() as u64;
+                    }
+                }
                 nowhere.unread(unread);
                 self.nowhere = nowhere;
                 Part { features, matched: Some(matched), end: if matched > room { End::Capped } else { End::All } }
@@ -2057,7 +2067,7 @@ impl Session for Download<'_> {
     fn count_where(&self, bbox: [f64; 4], filters: &[&Filter]) -> Option<u64> {
         let bbox = if self.opening.opened.north_first { [bbox[1], bbox[0], bbox[3], bbox[2]] } else { bbox };
         let mut counted = 0;
-        if let Source::City { model, crs, north_first } = &self.opening.opened.source {
+        if let Source::City { model, crs, north_first, .. } = &self.opening.opened.source {
             let axes = city::Axes { crs: crs.as_deref(), north_first: *north_first };
             let rows = self.counted.get_or_init(|| model.objects.iter().map(|_| CountedCityRow::default()).collect());
             for (object, values) in model.objects.iter().zip(rows) {

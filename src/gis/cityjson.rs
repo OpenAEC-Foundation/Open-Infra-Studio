@@ -200,47 +200,104 @@ fn apply(t: &Option<Transform>, v: &mut [[f64; 3]]) {
     }
 }
 
-fn whole(id: &str, mut root: Value, doc: &Doc) -> Result<Whole, String> {
-    let attributes = root.get_mut("attributes").map(Value::take).unwrap_or_default();
-    let mut out = Whole { id: id.to_owned(), theme: root["type"].as_str().map(theme_of), ..Whole::default() };
-    if let Value::Object(attributes) = attributes {
-        out.attributes = attributes;
+fn families<'a>(doc: &'a Doc<'_>) -> Vec<Vec<&'a str>> {
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct Links {
+        parents: Vec<String>,
+        children: Vec<String>,
     }
-    let children = root["children"].as_array().into_iter().flatten().filter_map(Value::as_str);
-    let parts: Vec<Value> = children.filter_map(|child| serde_json::from_str(doc.objects.get(child)?.get()).ok()).collect();
-    let top = |o: &Value| shapes(o).map(lod_rank).fold(0.0, f64::max);
-    let highest_part = parts.iter().map(top).fold(0.0, f64::max);
-    let whole = top(&root);
-    for (index, object) in std::iter::once(&root).chain(&parts).enumerate() {
-        let use_body = if index == 0 { whole >= highest_part } else { highest_part >= whole };
-        let best = top(object);
-        for g in shapes(object) {
-            let lod = lod_rank(g);
-            if lod < 1.0 {
-                out.footprint.extend(surfaces_of(id, g, &doc.vertices)?.into_iter().map(|(_, rings)| rings));
-            } else if use_body && lod == best {
-                out.surfaces.extend(surfaces_of(id, g, &doc.vertices)?);
-                let told = g["semantics"]["surfaces"].as_array().into_iter().flatten().filter_map(Value::as_object);
-                out.told_of_surfaces.extend(told.map(|told| (part_of(told.get("type").and_then(Value::as_str).unwrap_or_default()), told.clone())));
-            }
+    let mut ids: Vec<_> = doc.objects.keys().map(String::as_str).collect();
+    ids.sort_unstable();
+    let links = crate::parallel::map(&ids, |id| serde_json::from_str::<Links>(doc.objects[*id].get()).unwrap_or_default());
+    let index: HashMap<_, _> = ids.iter().copied().enumerate().map(|(i, id)| (id, i)).collect();
+    let mut children = vec![Vec::new(); ids.len()];
+    let mut has_parent = vec![false; ids.len()];
+    for (i, links) in links.iter().enumerate() {
+        for &child in links.children.iter().filter_map(|id| index.get(id.as_str())) {
+            children[i].push(child);
+            has_parent[child] = true;
         }
     }
-    Ok(out)
+    for (i, links) in links.iter().enumerate() {
+        for &parent in links.parents.iter().filter_map(|id| index.get(id.as_str())) {
+            children[parent].push(i);
+            has_parent[i] = true;
+        }
+    }
+    let roots = (0..ids.len()).filter(|&i| !has_parent[i]);
+    let mut seen = vec![false; ids.len()];
+    let mut families = Vec::new();
+    for root in roots.chain(0..ids.len()) {
+        if seen[root] { continue; }
+        let mut pending = vec![root];
+        let mut members = Vec::new();
+        while let Some(i) = pending.pop() {
+            if std::mem::replace(&mut seen[i], true) { continue; }
+            members.push(ids[i]);
+            pending.extend(children[i].iter().rev().copied());
+        }
+        families.push(members);
+    }
+    families
 }
 
-fn read_wholes(doc: &Doc, out: &mut Wholes) {
-    let mut objects: Vec<_> = doc.objects.iter().collect();
-    objects.sort_unstable_by_key(|(id, _)| *id);
-    let roots = crate::parallel::map(&objects, |&(id, raw)| {
-        let root = serde_json::from_str::<Value>(raw.get()).ok()?;
-        if root["parents"].as_array().is_some_and(|parents| !parents.is_empty()) { return None; }
-        Some(whole(id, root, doc))
-    });
-    for result in roots.into_iter().flatten() {
-        match result {
-            Ok(found) => out.objects.push(found),
-            Err(_) => out.unread += 1,
+fn read_wholes(doc: &Doc, out: &mut Wholes, unread: &mut Vec<String>) {
+    let groups = families(doc);
+    let results = crate::parallel::map(&groups, |group| {
+        let mut failed = Vec::new();
+        let mut members = group.iter().filter_map(|&id| {
+            match serde_json::from_str::<Value>(doc.objects[id].get()) {
+                Ok(value) if value.is_object() => Some((id, value)),
+                _ => { failed.push(id.to_owned()); None }
+            }
+        }).collect::<Vec<_>>();
+        let Some((id, root)) = members.first_mut() else { return (None, failed) };
+        let theme = match root["type"].as_str() {
+            Some("BuildingInstallation" | "BuildingConstructiveElement" | "BuildingFurniture" | "BuildingRoom")
+                if root["parents"].as_array().is_some_and(|parents| !parents.is_empty()) => Some(super::citygml::Theme::Building),
+            kind => kind.map(theme_of),
+        };
+        let mut found = Whole { id: (*id).into(), theme, ..Whole::default() };
+        if let Some(Value::Object(attributes)) = root.get_mut("attributes").map(Value::take) {
+            found.attributes = attributes;
         }
+        let best = |o: &Value| shapes(o).map(lod_rank).fold(0.0, f64::max);
+        let root = best(&members[0].1);
+        let highest_part = members[1..].iter().map(|(_, o)| best(o)).fold(0.0, f64::max);
+        for (i, (id, object)) in members.iter().enumerate() {
+            let body = if i == 0 { root >= highest_part } else { highest_part >= root };
+            let level = best(object);
+            let selected = shapes(object).filter(|g| lod_rank(g) < 1.0 || body && lod_rank(g) == level);
+            let shapes = selected.map(|g| surfaces_of(id, g, &doc.vertices).map(|faces| (g, faces))).collect::<Result<Vec<_>, _>>();
+            let Ok(shapes) = shapes else { failed.push((*id).into()); continue };
+            for (g, surfaces) in shapes {
+                if lod_rank(g) < 1.0 {
+                    found.footprint.extend(surfaces.into_iter().map(|(_, rings)| rings));
+                } else {
+                    found.surfaces.extend(surfaces);
+                    let told = g["semantics"]["surfaces"].as_array().into_iter().flatten().filter_map(Value::as_object);
+                    found.told_of_surfaces.extend(told.map(|told| (part_of(told.get("type").and_then(Value::as_str).unwrap_or_default()), told.clone())));
+                }
+            }
+        }
+        let missing = found.surfaces.is_empty() && found.footprint.is_empty() && failed.contains(&found.id);
+        ((!missing).then_some(found), failed)
+    });
+    for (found, failed) in results {
+        out.objects.extend(found);
+        out.unread += failed.len();
+        unread.extend(failed);
+    }
+}
+
+fn read_feature(text: &str, transform: &Option<Transform>, out: &mut Wholes, unread: &mut Vec<String>) {
+    match document(text) {
+        Ok(mut doc) => {
+            apply(transform, &mut doc.vertices);
+            read_wholes(&doc, out, unread);
+        }
+        Err(_) => out.unread += 1,
     }
 }
 
@@ -249,38 +306,33 @@ pub fn wholes_of_a_page(page: &Value, header: &Value) -> Result<Wholes, String> 
     let placed = [&page["metadata"], page, &header["metadata"], header].into_iter().map(|at| &at["transform"]).find(|t| t.is_object());
     let transform: Option<Transform> = placed.map(|t| serde_json::from_value(t.clone())).transpose().map_err(|e| format!("CityJSON: {e}"))?;
     for feature in page["features"].as_array().into_iter().flatten() {
-        let text = feature.to_string();
-        match document(&text) {
-            Ok(mut doc) => {
-                apply(&transform, &mut doc.vertices);
-                read_wholes(&doc, &mut out);
-            }
-            Err(_) => out.unread += 1,
-        }
+        read_feature(&feature.to_string(), &transform, &mut out, &mut Vec::new());
     }
     Ok(out)
 }
 
 pub fn wholes(text: &str) -> Result<Wholes, String> {
-    file(text).map(|(model, _)| model)
+    file(text, &mut Vec::new()).map(|(model, _)| model)
 }
 
 type Reference = Result<super::files::Reference, super::files::Unresolved>;
 
-pub(crate) fn file(text: &str) -> Result<(Wholes, Reference), String> {
+pub(crate) fn file(text: &str, unread: &mut Vec<String>) -> Result<(Wholes, Reference), String> {
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
     let first = lines.next();
     let header: Option<Value> = first.filter(|_| lines.clone().next().is_some()).and_then(|line| serde_json::from_str(line).ok());
     if let Some(header) = header.filter(|h| h["type"] == "CityJSON") {
-        let features: Vec<Value> = lines.map(|line| serde_json::from_str(line).unwrap_or_default()).collect();
-        let model = wholes_of_a_page(&serde_json::json!({"features": features}), &header)?;
+        let placed = [&header["metadata"], &header].into_iter().map(|at| &at["transform"]).find(|t| t.is_object());
+        let transform = placed.map(|t| serde_json::from_value(t.clone())).transpose().map_err(|e| format!("CityJSON: {e}"))?;
+        let mut model = Wholes::default();
+        for line in lines { read_feature(line, &transform, &mut model, unread); }
         return Ok((model, crs_of(text)));
     }
     let mut doc = document(text).map_err(|e| format!("CityJSON: {e}"))?;
     let transform = doc.transform.take();
     apply(&transform, &mut doc.vertices);
     let mut out = Wholes::default();
-    read_wholes(&doc, &mut out);
+    read_wholes(&doc, &mut out, unread);
     let reference = match &doc.reference {
         Value::String(_) | Value::Null if !doc.unread_reference => system(doc.metadata.as_ref().unwrap_or(&Value::Null), doc.reference.as_str(), &doc.epsg),
         _ => Err(super::files::Unresolved::named(None, None)),
@@ -369,6 +421,34 @@ mod tests {
 
     const BUILDING: &str = include_str!("../../tests/fixtures/cityjson/building.city.json");
     const SEQUENCE: &str = include_str!("../../tests/fixtures/cityjson/building.city.jsonl");
+
+    #[test]
+    fn a_building_shows_the_installation_on_its_part() {
+        use crate::sources::city;
+        use crate::things::{body, kinds::Kinds, record::{Reason, Status, Value as Property}, views::{Looks, plan::Placed}};
+        use uuid::Uuid;
+
+        let text = r#"{"type":"CityJSON","CityObjects":{
+            "house":{"type":"Building","children":["wing"]},
+            "wing":{"type":"BuildingPart","parents":["house"],"children":["stack"],
+                "geometry":[{"type":"MultiSurface","lod":"2","boundaries":[[[0,1,2,3]]]}]},
+            "stack":{"type":"BuildingInstallation","parents":["wing"],
+                "geometry":[{"type":"MultiSurface","lod":"2","boundaries":[[[4,5,6,7]]]}]}
+        },"vertices":[[0,0,7],[10,0,7],[10,8,7],[0,8,7],[2,2,10],[4,2,10],[4,4,10],[2,4,10]]}"#;
+        let features = city::features(wholes(text).unwrap(), city::Axes { crs: Some("EPSG:28992"), north_first: false });
+        assert_eq!(features.len(), 1);
+        assert_eq!(features[0]["id"], "house");
+        let body = body::Body::read(&features[0][city::BODY], 1.0, None).unwrap();
+        let outline = Placed::Areas(vec![vec![vec![[0., 0.], [10., 0.], [10., 8.], [0., 8.]]]]);
+        let kinds = Kinds::shipped().unwrap();
+        let looks = Looks::new(crate::localisation::Region::Netherlands, 500., 1.);
+        let drawn = body.views(kinds.get("building@3").unwrap(), &looks, Uuid::new_v4(), Uuid::new_v4(), Status::Existing, &outline, &|_| Property::Unknown(Reason::Absent));
+        let triangles = drawn.iter().flat_map(|d| body::triangles(&d.entity)).collect::<Vec<_>>();
+        assert_eq!(triangles.len(), 4);
+        for height in [7., 10.] {
+            assert_eq!(triangles.iter().filter(|face| face.iter().all(|p| p[2] == height)).count(), 2);
+        }
+    }
 
     #[test]
     fn fixture_and_file_route_preserve_crs_transform_and_filter() {

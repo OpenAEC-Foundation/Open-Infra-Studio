@@ -462,9 +462,17 @@ fn parse_in(xml: &str, reference: super::files::Reference, keep: &dyn Fn(&CityOb
 }
 
 pub fn wholes(xml: &str, latitude_first: Option<bool>) -> Result<Wholes, String> {
+    file(xml, latitude_first, &mut Vec::new())
+}
+
+pub(crate) fn file(xml: &str, latitude_first: Option<bool>, names: &mut Vec<String>) -> Result<Wholes, String> {
     let mut objects = Vec::new();
     let unread = walk(xml, &|_| {}, &mut |o, fallback_dim| {
-        let Some(found) = whole(o, fallback_dim, latitude_first)? else { return Ok(false) };
+        let found = whole(o, fallback_dim, latitude_first);
+        if !matches!(found, Ok(Some(_))) {
+            names.extend(o.attributes().find(|a| a.name() == "id").map(|a| a.value().to_owned()));
+        }
+        let Some(found) = found? else { return Ok(false) };
         objects.push(found);
         Ok(true)
     })?.len();
