@@ -103,6 +103,30 @@ fn a_landxml_says_what_it_leaves_out_and_its_curves_survive_the_export() {
 }
 
 #[test]
+fn an_alignment_from_another_system_keeps_its_id_and_is_never_exported_under_the_project_system() {
+    let path = std::env::temp_dir().join(format!("ois-landxml-foreign-{}.xml", std::process::id()));
+    std::fs::write(&path, r#"<LandXML><Units><Metric linearUnit="meter"/></Units><CoordinateSystem epsgCode="25833"/>
+        <Alignments><Alignment name="BX" oID="BX-4711"><CoordGeom><Line><Start>5700050 420000</Start><End>5700050 420100</End></Line></CoordGeom></Alignment></Alignments></LandXML>"#).unwrap();
+    let drawing = Arc::new(Drawing::default());
+    let target = || bridge::Target { sender: drawing.clone(), tab_id: 73011, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+    let options = CivielOptions::default();
+    bridge::with_command_context(target(), None, None, || landxml::import(&path, &options, &Choice::Default, &[], &|_| {})).unwrap();
+    std::fs::remove_file(path).unwrap();
+    let mut doc = CadDocument::new();
+    for e in drawing.entities.lock().unwrap().drain(..) {
+        doc.add_entity(e).unwrap();
+    }
+    let doc = dwg::reopen(doc);
+    for (code, its_own) in [("EPSG:25833", true), ("EPSG:25832", false)] {
+        let site = open_infra::gis::site::Site { crs: code.into(), origin_e: 420000.0, origin_n: 5700000.0, ..Default::default() };
+        let ctx = bridge::with_command_context(target(), Some(site), None, || Ctx::new(&options)).unwrap();
+        let model = uitwisseling::gather_from(&ctx, &doc, &uitwisseling::Scope::everything(), &[], &mut uitwisseling::Ground::new(Box::new(|_| None)), &|_| {}).unwrap();
+        let back = landxml::parse(&landxml::write(&model, &landxml::Stamp::now()).unwrap()).unwrap();
+        assert_eq!((back.alignments[0].id.as_deref(), !back.stated_systems.is_empty()), (Some("BX-4711"), its_own), "{code}: {:?}", back.stated_systems);
+    }
+}
+
+#[test]
 fn a_landxml_in_another_system_lands_where_proj_puts_it() {
     let path = std::env::temp_dir().join(format!("ois-landxml-utm-{}.xml", std::process::id()));
     std::fs::write(&path, r#"<LandXML><Units><Metric linearUnit="meter"/></Units><CoordinateSystem epsgCode="26918"/>

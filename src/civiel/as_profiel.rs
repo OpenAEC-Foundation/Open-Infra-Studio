@@ -2915,7 +2915,7 @@ mod tests {
         };
         for (len, first, last) in [(60.0, 80.0, -40.0), (60.0, -80.0, 40.0), (60.0, 40.0, -80.0), (80.0, 100.0, -100.0), (50.0, 80.0, 40.0), (90.0, 20.0, 15.0)] {
             let curve = Seg::Spiral { a: [155_000.0, 463_000.0], dir: 2.4, len, k0: 1.0 / first, k1: 1.0 / last };
-            let axis = uitwisseling::Axis { name: "as".into(), start: 100.0, segs: drawn(vec![curve.clone()]).segs, ground: None, design: None };
+            let axis = uitwisseling::Axis { name: "as".into(), id: None, start: 100.0, segs: drawn(vec![curve.clone()]).segs, ground: None, design: None };
             let text = landxml::write(&uitwisseling::Model { axes: vec![axis], ..Default::default() }, &landxml::Stamp::now()).unwrap();
             let read = landxml::parse(&text).unwrap();
             assert!(read.warnings.is_empty(), "{first} to {last}: {:?}", read.warnings);
