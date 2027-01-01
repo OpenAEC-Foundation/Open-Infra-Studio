@@ -160,7 +160,7 @@ fn with_texts_split(mut req: PluginRequest) -> Result<PluginRequest, PluginReque
         Q::AddEntity(e) | Q::UpdateEntity(e) => prepare(e),
         Q::AddEntities(entities) | Q::UpdateEntities(entities) | Q::UpdateEntitiesTransaction { entities, .. } => entities.iter_mut().try_for_each(prepare),
         Q::WriteRecord { record, .. } => match pieces::stored_bytes(record) {
-            bytes if bytes > pieces::RECORD_BYTES => Err(pieces::too_much(bytes)),
+            bytes if bytes > pieces::RECORD_BYTES => Err(pieces::too_much(bytes, pieces::RECORD_BYTES)),
             _ => {
                 *record = pieces::split_texts_of(std::mem::replace(record, ExtendedDataRecord::new("")));
                 Ok(())
@@ -2663,7 +2663,21 @@ pub fn object_data<'a>(pairs: impl IntoIterator<Item = (&'a str, String)>) -> Ex
     object_data_of(XDATA_APP, pairs)
 }
 
+pub(crate) fn whole_object_data<'a>(pairs: impl IntoIterator<Item = (&'a str, String)>) -> Result<ExtendedDataRecord, String> {
+    let record = every_text(XDATA_APP, pairs);
+    match object_data_bytes(&record) {
+        bytes if bytes > ROOM_FOR_TEXTS => Err(pieces::too_much(bytes, ROOM_FOR_TEXTS)),
+        _ => Ok(record),
+    }
+}
+
 pub(crate) fn object_data_of<'a>(app: &str, pairs: impl IntoIterator<Item = (&'a str, String)>) -> ExtendedDataRecord {
+    let mut record = every_text(app, pairs);
+    leave_out_what_does_not_fit(&mut record);
+    record
+}
+
+fn every_text<'a>(app: &str, pairs: impl IntoIterator<Item = (&'a str, String)>) -> ExtendedDataRecord {
     let mut r = ExtendedDataRecord::new(app);
     for (k, v) in pairs {
         let v = v.replace(['\n', '\r'], " ");
@@ -2677,19 +2691,14 @@ pub(crate) fn object_data_of<'a>(app: &str, pairs: impl IntoIterator<Item = (&'a
             texts_left_out().push(k.to_owned());
         }
     }
-    leave_out_what_does_not_fit(&mut r);
     r
 }
 
 const ROOM_FOR_WHAT_IS_ADDED_LATER: usize = 2_000;
-
-pub(crate) fn fits_in_object_data(text: &str) -> bool {
-    let alone = ExtendedDataRecord { application_name: XDATA_APP.into(), values: vec![XDataValue::String(format!("text={text}"))] };
-    object_data_bytes(&alone) <= OBJECT_DATA_MAX_BYTES - ROOM_FOR_WHAT_IS_ADDED_LATER
-}
+const ROOM_FOR_TEXTS: usize = OBJECT_DATA_MAX_BYTES - ROOM_FOR_WHAT_IS_ADDED_LATER;
 
 fn leave_out_what_does_not_fit(r: &mut ExtendedDataRecord) {
-    while object_data_bytes(r) > OBJECT_DATA_MAX_BYTES - ROOM_FOR_WHAT_IS_ADDED_LATER {
+    while object_data_bytes(r) > ROOM_FOR_TEXTS {
         let length = |value: &XDataValue| if let XDataValue::String(text) = value { text.len() } else { 0 };
         let Some(longest) = (0..r.values.len()).max_by_key(|i| length(&r.values[*i])) else { return };
         if let XDataValue::String(text) = r.values.remove(longest) {

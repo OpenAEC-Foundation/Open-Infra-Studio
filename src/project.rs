@@ -95,8 +95,12 @@ pub fn write(doc: &CadDocument, path: &Path) -> Result<Format, String> {
     if doc.entities().any(pieces::has_long_text) {
         let mut stored = doc.clone();
         stored.entities_mut().for_each(pieces::split_texts);
-        return write(&stored, path);
+        return write_as_it_is(&stored, path);
     }
+    write_as_it_is(doc, path)
+}
+
+fn write_as_it_is(doc: &CadDocument, path: &Path) -> Result<Format, String> {
     let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     let path = exchange_file(path.to_path_buf())?;
     if format(&path) == Some(Format::Dxf) {

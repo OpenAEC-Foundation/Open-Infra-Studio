@@ -532,6 +532,10 @@ pub fn record(pairs: &[(&str, String)]) -> ExtendedDataRecord {
     bridge::object_data(pairs.iter().map(|(k, v)| (*k, v.clone())))
 }
 
+pub fn whole_record(pairs: &[(&str, String)]) -> Result<ExtendedDataRecord, String> {
+    bridge::whole_object_data(pairs.iter().map(|(k, v)| (*k, v.clone())))
+}
+
 pub fn data_value(e: &EntityType, key: &str) -> Option<String> {
     crate::object_data::value(e, key).map(str::to_owned)
 }

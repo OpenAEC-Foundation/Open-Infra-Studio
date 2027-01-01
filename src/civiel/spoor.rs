@@ -11,6 +11,7 @@ use super::{record, station, Ctx, Out};
 use crate::lang::DecimalMark;
 use crate::gis::crs::XY;
 use crate::nlcs::{Element, LayerSpec};
+use crate::object_data::pieces;
 
 const TABLE: &str = include_str!("../../assets/criteria/spoor.json");
 
@@ -328,7 +329,6 @@ const CANT_GIVEN: &str = "verkanting_invoer";
 const CANT_APPLIED: &str = "verkanting_mm";
 
 fn lost_a_part(track: &EntityType, key: &str) -> bool {
-    use crate::object_data::pieces;
     pieces::pieces_left_of(track, key) > 0 || super::data_value(track, key).is_some_and(|text| pieces::cut_by_an_older_version(key, &text))
 }
 
@@ -358,7 +358,7 @@ impl CantBefore {
     }
 
     fn told(&self, applied: &str, curves: usize) -> String {
-        let shown = |cant: &str| cant.replace(';', "; ").with_decimal_mark();
+        let shown = |cant: &str| cant.trim_end_matches(';').replace(';', "; ").with_decimal_mark();
         match &self.given {
             _ if curves == 0 => String::new(),
             _ if self.given_in_part => crate::lang::tr_format!(
@@ -459,13 +459,13 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
     let distance_before = beside.iter().filter_map(|e| super::data_value(e, "verschuiving_m")?.parse::<f64>().ok()).min_by(|a, b| a.abs().total_cmp(&b.abs()));
     let distance = req.distance.or(distance_before).unwrap_or(table.spoorafstand.v);
     let mut out = Out::default();
-    let cant_text = plan.curves.iter().map(|c| format!("{:.0}", c.d)).collect::<Vec<_>>().join(";");
+    let cant_text = pieces::complete(CANT_APPLIED, plan.curves.iter().map(|c| format!("{:.0}", c.d)).collect::<Vec<_>>().join(";"));
     let about_cant = if req.cant.is_none() { cant_before.told(&cant_text, curves) } else { String::new() };
     let data = vec![
         ("spoor".to_string(), al.name.clone()),
         ("snelheid_kmh".to_string(), format!("{speed}")),
         (CANT_APPLIED.to_string(), cant_text),
-        (CANT_GIVEN.to_string(), if cant_given.is_empty() { "berekend".to_string() } else { joined(&cant_given) }),
+        (CANT_GIVEN.to_string(), if cant_given.is_empty() { "berekend".to_string() } else { pieces::complete(CANT_GIVEN, joined(&cant_given)) }),
         ("vmin_kmh".to_string(), vmin.map(|v| v.to_string()).unwrap_or_default()),
         ("spoorafstand_m".to_string(), format!("{distance:.3}")),
     ];
@@ -500,7 +500,7 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         out.put(&axis_t, [aligned(t, TextHorizontalAlignment::Right, TextVerticalAlignment::Middle)]);
         parallel += 1;
     }
-    let named = earlier.as_ref().filter(|_| along.is_some()).and_then(|(_, line)| as_profiel::with_name_and_start(line, &al, &data));
+    let named = earlier.as_ref().filter(|_| along.is_some()).map(|(_, line)| as_profiel::with_name_and_start(line, &al, &data)).transpose()?.flatten();
     let diagram_run = |axis: Option<Handle>| super::rerun::key("verkantingsdiagram", &axis.map(super::api::handle_text).unwrap_or_default());
     let diagram = |run: &str, at: Option<XY>| {
         let mut band = Out::default();

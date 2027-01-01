@@ -176,14 +176,14 @@ pub(crate) fn fits(e: &EntityType) -> Result<(), String> {
     let ours = |record: &&ExtendedDataRecord| record.application_name.starts_with(OUR_RECORDS);
     match e.common().extended_data.records().iter().filter(ours).map(stored_bytes).find(|bytes| *bytes > RECORD_BYTES) {
         None => Ok(()),
-        Some(bytes) => Err(too_much(bytes)),
+        Some(bytes) => Err(too_much(bytes, RECORD_BYTES)),
     }
 }
 
-pub(crate) fn too_much(bytes: usize) -> String {
+pub(crate) fn too_much(bytes: usize, most: usize) -> String {
     tr_format!(
-        "de gegevens van een object zijn te groot voor een tekening ({bytes} van ten hoogste {RECORD_BYTES} bytes); er is niets geschreven",
-        "the data of one object is too large for a drawing ({bytes} of at most {RECORD_BYTES} bytes); nothing was written"
+        "de gegevens van een object zijn te groot voor een tekening ({bytes} van ten hoogste {most} bytes); er is niets geschreven",
+        "the data of one object is too large for a drawing ({bytes} of at most {most} bytes); nothing was written"
     )
 }
 
@@ -193,6 +193,10 @@ pub(crate) fn can_be_stored(string: &str) -> bool {
 
 pub(crate) fn pieces_left_of(e: &EntityType, key: &str) -> usize {
     e.common().extended_data.records().iter().flat_map(|record| &record.values).filter_map(Piece::of_value).filter(|piece| piece.key == key).count()
+}
+
+pub(crate) fn complete(key: &str, list: String) -> String {
+    if cut_by_an_older_version(key, &list) { list + ";" } else { list }
 }
 
 pub(crate) fn cut_by_an_older_version(key: &str, value: &str) -> bool {
@@ -216,12 +220,14 @@ mod tests {
 
     #[test]
     fn a_long_text_comes_back_whole_and_a_short_one_is_left_as_it_was() {
-        for text in ["a b ".repeat(250), "é".repeat(400), "😀=#1/2".repeat(200), "x".repeat(20_000), format!("{} ", "y".repeat(300)).repeat(3)] {
+        for text in ["a b ".repeat(250), "é".repeat(400), "😀=#1/2".repeat(200), "x".repeat(20_000), format!("{} ", "y".repeat(300)).repeat(3), "z".repeat(LONGEST_STRING - "omschrijving=".len())] {
             let given = record(&["bron=BGT".into(), format!("omschrijving={text}"), "naam#1/2=kort".into(), "naam#2/2=ook".into()]);
             let written = split_record(&given).unwrap();
             assert!(strings(&written).iter().all(|string| string.len() <= LONGEST_STRING && width(string) <= LONGEST_STRING));
             assert_eq!(joined_record(&written).unwrap(), given);
         }
+        let list = "1".repeat(LONGEST_STRING - "pvi=".len());
+        assert!(cut_by_an_older_version("pvi", &list) && !cut_by_an_older_version("pvi", &complete("pvi", list.clone())));
         let short = record(&[format!("omschrijving={}", "x".repeat(241)), "naam#1/2=kort".into()]);
         assert_eq!((split_record(&short), joined_record(&short)), (None, None));
     }

@@ -1242,17 +1242,17 @@ fn has_curves(existing: bool) -> String {
     }
 }
 
-pub(super) fn with_name_and_start(axis: &EntityType, al: &Alignment, data: &[(String, String)]) -> Option<EntityType> {
+pub(super) fn with_name_and_start(axis: &EntityType, al: &Alignment, data: &[(String, String)]) -> Result<Option<EntityType>, String> {
     let mut pairs = vec![("as".to_string(), al.name.clone()), ("beginstation".to_string(), format!("{:.3}", al.start))];
     pairs.extend(data.iter().cloned());
     if pairs.iter().all(|(key, value)| super::data_value(axis, key).unwrap_or_default() == *value) {
-        return None;
+        return Ok(None);
     }
     let before = super::grading::data_pairs(axis);
     pairs.extend(before.into_iter().filter(|(key, _)| !["as", "beginstation"].contains(&key.as_str()) && data.iter().all(|(k, _)| k != key)));
     let mut named = axis.clone();
-    named.common_mut().extended_data.upsert_record(record(&pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>()));
-    Some(named)
+    named.common_mut().extended_data.upsert_record(super::whole_record(&pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>())?);
+    Ok(Some(named))
 }
 
 pub(super) fn name_taken(name: &str, by: Handle) -> String {
@@ -1310,7 +1310,7 @@ pub fn draw_axis(ctx: &Ctx, al: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec
     let mut pairs: Vec<(&str, String)> = vec![("as", al.name.clone()), ("beginstation", format!("{:.3}", al.start)), ("lengte_m", format!("{:.3}", len / f))];
     pairs.extend(data.iter().map(|(k, v)| (k.as_str(), v.clone())));
     pairs.extend(spiral_data.iter().map(|(k, v)| (k.as_str(), v.clone())));
-    let d = record(&pairs);
+    let d = super::whole_record(&pairs)?;
     let km = ctx.layer("AM", "KILOMETRERING", Element::G)?;
     let km_t = ctx.layer("AM", "KILOMETRERING", Element::T)?;
     let tp = ctx.layer("AM", "TANGENTPUNT", Element::G)?;
@@ -1420,7 +1420,7 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     let guideline = from.drawn_line().filter(|line| !chosen_before.is_some_and(|axis| super::ontwerpcriteria::chosen_later(axis, line.common().handle))).and_then(guideline_of);
     let drawing = draw_axis(&ctx, &al.clone().in_the_pieces_of(old.as_ref()), &axis, &axis_t, drawn, guideline.as_slice(), &mut out)?;
     let from_file = old.as_ref().filter(|_| drawn).and_then(|e| super::data_value(e, "bron"));
-    let along = from.kept_as_drawn().map(|axis| Along { line: axis.common().handle, changed: with_name_and_start(axis, &al, guideline.as_slice()) });
+    let along = from.kept_as_drawn().map(|axis| Ok::<_, String>(Along { line: axis.common().handle, changed: with_name_and_start(axis, &al, guideline.as_slice())? })).transpose()?;
     let data_changed = along.as_ref().is_some_and(|along| along.changed.is_some());
     let Laid { handles, axis: axis_h, changed, unmatched } = crate::bridge::with_import_undo(&al.name, || {
         let laid = lay(&ctx, &al.name, (&axis, &axis_t), revised.as_ref(), old.as_ref(), along, out)?;
@@ -2616,11 +2616,10 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     let pvi_text = pvis.iter().map(|p| format!("{:.3}:{:.3}", p.s, p.z)).collect::<Vec<_>>().join(";");
     let mut pairs = vec![("ontwerpprofiel", format!("Ontwerpprofiel {as_name}")), ("as", as_name.clone())];
     pairs.extend(as_handle.clone().map(|h| ("as_handle", h)));
-    if !crate::bridge::fits_in_object_data(&pvi_text) {
-        return Err(tr_format!("{} PVI's passen niet in één ontwerpprofiel; verdeel ze over meer assen", "{} PVIs do not fit in one design profile; divide them over more alignments", pvis.len()));
-    }
-    pairs.extend([(DESIGN_POINTS, pvi_text), ("boog_m", format!("{}", opt.vertical_curve))]);
-    let data = record(&pairs);
+    pairs.extend([(DESIGN_POINTS, crate::object_data::pieces::complete(DESIGN_POINTS, pvi_text)), ("boog_m", format!("{}", opt.vertical_curve))]);
+    let data = super::whole_record(&pairs).map_err(|_| {
+        tr_format!("{} PVI's passen niet in één ontwerpprofiel; verdeel ze over meer assen", "{} PVIs do not fit in one design profile; divide them over more alignments", pvis.len())
+    })?;
     let tag = record(&[("rol", "profiel".into())]);
     let mut out = Out::default();
     out.put(&spec, crate::emit::polylines(&[(curve, false)], &spec.name, k, Some(&data)));
