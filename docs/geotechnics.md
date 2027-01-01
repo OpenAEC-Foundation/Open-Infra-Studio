@@ -382,6 +382,11 @@ especially after a rapid fall in river level.
 
 ### Output
 
+Run again with the same section and options, the command replaces its earlier
+result. A result drawn with version 2026.52.3 or older does not say which
+calculation it belongs to. It stays, and the reply gives its name, factor and
+place, so that you can look at it and erase it yourself.
+
 - **The drawing**, at 1:1:
   - the section with the soil in colour, the ground and the phreatic line;
   - the load;

@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
 
-use ocs_plugin_api::host::codec::{CadDocument, Handle};
+use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 
 use super::model::{self, Subsoil};
 use super::stability::{self, Load, Method, SBand, Search, Section};
 use super::{band_boundaries, band_polygons, coloured, disclaimer, hatch, num, side_text, soil, tf, SoilArgs};
 use crate::civiel::as_profiel;
 use crate::civiel::terrein::Tin;
-use crate::civiel::{api, nice_step, record, rerun, Ctx, Maaiveld, Out};
+use crate::civiel::{api, data_value, nice_step, record, rerun, Ctx, Maaiveld, Out};
 use crate::gis::crs::XY;
 use crate::gis::site::Metric;
 use crate::hoogte::nap;
@@ -463,6 +463,7 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     for (i, n) in notes.iter().enumerate() {
         out.put(&frame_t, [side_text(&ctx, [fx0, fy1 + (14.0 - 4.5 * i as f64) * k + lift], n, 1.8, &frame_t, false)]);
     }
+    let older = unrecorded_results()?;
     let handles = rerun::replace_each(&name, vec![(own, out)])?;
     let mut codes = vec![String::new(); units.len()];
     for (c, i) in &index {
@@ -506,7 +507,7 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
         ));
     }
     Ok(format!(
-        "{boundary}{warning}{title}{directions} — {} {} {}, {} {} {}; {water_note}{} · {} {}. {}",
+        "{boundary}{warning}{title}{directions} — {} {} {}, {} {} {}; {water_note}{} · {} {}. {}{}",
         tr("cirkel middelpunt", "circle centre"),
         num(c.xc, 1),
         nap(c.zc, 1),
@@ -516,8 +517,42 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
         other_text,
         handles.len(),
         tr("elementen", "entities"),
-        disclaimer()
+        disclaimer(),
+        older
     ))
+}
+
+const OLDER_IN_REPLY: usize = 3;
+
+fn unrecorded_results() -> Result<String, String> {
+    let recorded: std::collections::HashSet<Handle> = rerun::runs("stabiliteit").into_iter().flat_map(|(_, handles)| handles).collect();
+    let frames = crate::bridge::query(serde_json::json!({"type": "LWPOLYLINE", "xdata_app": crate::bridge::XDATA_APP, "layer": "*PROFIELBALK*"}))?;
+    let older: Vec<(String, String)> = frames
+        .iter()
+        .filter(|e| !recorded.contains(&e.common().handle))
+        .filter_map(|e| {
+            let EntityType::LwPolyline(frame) = e else { return None };
+            let name = data_value(e, "stabiliteit")?;
+            let [x0, y0, x1, y1] = frame.vertices.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, v| {
+                [b[0].min(v.location.x), b[1].min(v.location.y), b[2].max(v.location.x), b[3].max(v.location.y)]
+            });
+            let f = data_value(e, "veiligheidsfactor").and_then(|f| f.parse().ok()).map_or_else(|| "F ?".into(), factor);
+            Some((format!("{name}: {f}"), format!("ZOOM W {x0:.0},{y0:.0} {x1:.0},{:.0}", y1 + (y1 - y0) / 4.0)))
+        })
+        .collect();
+    if older.is_empty() {
+        return Ok(String::new());
+    }
+    api::note("eerdere_niet_herkend", older.iter().map(|(result, view)| serde_json::json!({"resultaat": result, "zoom": view})).collect::<Vec<_>>());
+    let mut lines = vec![tr(
+        "Nog in de tekening en niet vervangen, want getekend met versie 2026.52.3 of ouder of gekopieerd. Kijk of dit bij deze berekening hoort en wis het dan zelf:",
+        "Still in the drawing and not replaced, because it was drawn with version 2026.52.3 or older or copied. See whether it belongs to this calculation, and erase it yourself if so:",
+    ).to_string()];
+    lines.extend(older.iter().take(OLDER_IN_REPLY).map(|(result, view)| format!("{result}\n{view}")));
+    if older.len() > OLDER_IN_REPLY {
+        lines.push(tf!("En nog {}.", "And {} more.", older.len() - OLDER_IN_REPLY));
+    }
+    Ok(format!("\n{}", lines.join("\n")))
 }
 
 fn direction_factor(trial: &Option<stability::Trial>) -> String {
