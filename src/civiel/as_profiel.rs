@@ -2929,17 +2929,21 @@ fn draw_design(ctx: &Ctx, doc: &CadDocument, place: &Graph, of: &ProfiledAxis, p
         }
         Ok(earlier)
     };
-    let (handles, _, _) = super::rerun::replace("Ontwerpprofiel", Some(&run), earlier, || {
-        let handles = out.write_handles(tr("Ontwerpprofiel", "Design profile"))?;
+    let replaced: Vec<Handle> = doc.model_space_entities().filter(|e| ours(e)).map(|e| e.common().handle).collect();
+    crate::bridge::with_import_undo("Ontwerpprofiel", || {
+        let (handles, _, _) = super::rerun::replace("Ontwerpprofiel", Some(&run), earlier, || {
+            let handles = out.write_handles(tr("Ontwerpprofiel", "Design profile"))?;
+            if let Some(h) = handles.first() {
+                crate::bridge::index_add("ontwerpprofiel", &key, &[*h], true);
+            }
+            Ok(handles)
+        })?;
         if let Some(h) = handles.first() {
-            crate::bridge::index_add("ontwerpprofiel", &key, &[*h], true);
+            super::api::note("ontwerpprofiel", super::api::handle_text(*h));
+            super::labels::follow(&ctx.opt, &replaced, *h)?;
         }
         Ok(handles)
-    })?;
-    if let Some(h) = handles.first() {
-        super::api::note("ontwerpprofiel", super::api::handle_text(*h));
-    }
-    Ok(handles)
+    })
 }
 
 pub fn sections_extent(al: &Alignment, opt: &super::CivielOptions, f: f64) -> (f64, f64) {

@@ -873,10 +873,25 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     Ok(crate::lang::tr_format!("Labels: {total} elementen ({list}), stijl {path}.", "Labels: {total} entities ({list}), style {path}."))
 }
 
+pub(super) fn follow(opt: &CivielOptions, replaced: &[Handle], by: Handle) -> Result<usize, String> {
+    let moved: Vec<(String, String, Vec<Handle>)> = bridge::index_read()
+        .into_iter()
+        .filter(|(k, _, _)| k == "labels")
+        .filter_map(|(_, old, handles)| {
+            let (kind, source, variant) = parse_key(&old)?;
+            let follows = api::parse_handle(&source).is_ok_and(|source| replaced.contains(&source));
+            follows.then(|| (key(kind, &hex(by), &variant), old, handles))
+        })
+        .collect();
+    if moved.is_empty() {
+        return Ok(0);
+    }
+    let (new_keys, old_keys): (Vec<_>, Vec<_>) = moved.into_iter().map(|(new, old, handles)| ((new, handles), (old, Vec::new()))).unzip();
+    bridge::index_set_many("labels", &old_keys.into_iter().chain(new_keys.iter().cloned()).collect::<Vec<_>>());
+    Ok(redraw_changed(opt, new_keys, &|_| {})?.updated)
+}
+
 pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, String> {
-    let style = style()?;
-    let ctx = Ctx::new(opt)?;
-    let painter = Painter { ctx: &ctx, style: &style };
     let groups: Vec<(String, Vec<Handle>)> = bridge::index_read().into_iter().filter(|(k, _, _)| k == "labels").map(|(_, key, h)| (key, h)).collect();
     if groups.is_empty() {
         api::note("bijgewerkt", 0);
@@ -884,6 +899,23 @@ pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, 
         api::note("ongewijzigd", 0);
         return Ok(tr("Geen labels om bij te werken (CIV_LABELS).", "No labels to update (CIV_LABELS).").into());
     }
+    let Redrawn { updated, gone, same } = redraw_changed(opt, groups, progress)?;
+    api::note("bijgewerkt", updated);
+    api::note("verwijderd", gone);
+    api::note("ongewijzigd", same);
+    Ok(crate::lang::tr_format!("Labels bijgewerkt: {updated} bron(nen) opnieuw gelabeld, {gone} verwijderd (bron weg), {same} ongewijzigd.", "Labels updated: {updated} source(s) labelled again, {gone} removed (source gone), {same} unchanged."))
+}
+
+struct Redrawn {
+    updated: usize,
+    gone: usize,
+    same: usize,
+}
+
+fn redraw_changed(opt: &CivielOptions, groups: Vec<(String, Vec<Handle>)>, progress: &dyn Fn(String)) -> Result<Redrawn, String> {
+    let style = style()?;
+    let ctx = Ctx::new(opt)?;
+    let painter = Painter { ctx: &ctx, style: &style };
     let sources: Vec<Handle> = groups.iter().filter_map(|(k, _)| parse_key(k)).filter(|(_, b, _)| !b.starts_with("tin:")).filter_map(|(_, b, _)| api::parse_handle(&b).ok()).collect();
     let tins = groups.iter().any(|(k, _)| k.contains(" tin:"));
     let needs: &[&str] = if tins { &["lengteprofiel", "tin"] } else { &["lengteprofiel"] };
@@ -962,10 +994,7 @@ pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, 
         changes.extend(write(tr("Labels bijwerken", "Update labels"), redraw)?);
     }
     bridge::index_set_many("labels", &changes);
-    api::note("bijgewerkt", updated);
-    api::note("verwijderd", gone);
-    api::note("ongewijzigd", same);
-    Ok(crate::lang::tr_format!("Labels bijgewerkt: {updated} bron(nen) opnieuw gelabeld, {gone} verwijderd (bron weg), {same} ongewijzigd.", "Labels updated: {updated} source(s) labelled again, {gone} removed (source gone), {same} unchanged."))
+    Ok(Redrawn { updated, gone, same })
 }
 
 #[cfg(test)]
