@@ -1246,7 +1246,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
                 let marks = super::as_profiel::axis_marks(&ctx, &al)?;
                 if !super::stationing::same_equations(&found.1, &al) && !found.1.equations.list.is_empty() {
                     x.warnings.push(if al.equations.list.is_empty() {
-                        format!("{} {}: {}", crate::lang::tr("as", "alignment"), al.name, super::stationing::dropped_said(&found.1, &al, ctx.f).trim())
+                        format!("{} {}: {}", crate::lang::tr("as", "alignment"), al.name, super::stationing::dropped_said(&found.1, &al, ctx.f).trim().trim_end_matches('.'))
                     } else {
                         trf!(
                             "as {}: de stationssprongen uit het bestand vervangen die van de tekening ({})",

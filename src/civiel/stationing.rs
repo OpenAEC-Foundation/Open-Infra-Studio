@@ -417,7 +417,18 @@ pub fn settle(al: &mut Alignment, before: Option<&Alignment>, unit: f64) -> Stri
         )
         .to_owned();
     }
-    before.map(|before| dropped_said(before, al, unit)).unwrap_or_default()
+    before.map(|before| renumbered_said(before, al, unit) + &dropped_said(before, al, unit)).unwrap_or_default()
+}
+
+fn renumbered_said(before: &Alignment, after: &Alignment, unit: f64) -> String {
+    if after.equations.list.is_empty() || (before.start - after.start).abs() < SAME_LENGTH {
+        return String::new();
+    }
+    let kept = said_all(after, unit);
+    tr_format!(
+        " Het nieuwe beginstation geldt tot de eerste stationssprong; daarna blijven de stations zoals ze waren ({kept}).",
+        " The new start station holds up to the first station equation; after it the stations stay as they were ({kept})."
+    )
 }
 
 fn same_up_to(before: &Alignment, after: &Alignment, s: f64) -> bool {

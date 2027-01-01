@@ -348,7 +348,12 @@ pub fn entity_fingerprint(e: &EntityType) -> String {
 
 fn source_fingerprint(doc: &CadDocument, kind: Kind, e: &EntityType) -> String {
     let of_the_line = entity_fingerprint(e);
-    let equations = if kind == Kind::Pvi { profile_map(doc, e).map(|map| map.stations.listed()).unwrap_or_default() } else { Vec::new() };
+    let stations = match kind {
+        Kind::Pvi => profile_map(doc, e).ok().map(|map| map.stations),
+        Kind::Stationering | Kind::Bogen => Alignment::from_entity(e).map(|al| al.stationing(1.0)),
+        _ => None,
+    };
+    let equations = stations.map(|stations| stations.listed()).unwrap_or_default();
     if equations.is_empty() { of_the_line } else { fingerprint(&[], &[of_the_line, serde_json::Value::from(equations).to_string()]) }
 }
 
