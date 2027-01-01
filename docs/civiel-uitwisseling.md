@@ -673,7 +673,7 @@ target/e2e-uitwisseling/venv/bin/python tests/e2e/uitwisseling_check.py --landxm
 
 - **No spirals yet:** they come with `Seg::Spiral` (see above).
 - **No cross sections, superelevation or assembly in LandXML:** the corridor goes out as its surface (with breaklines) and feature lines.
-- **The reader** (`CIV_LANDXML`) does not read profiles back; the round trip compares points, surfaces and alignments.
+- **The reader** (`CIV_LANDXML`) reads points, surfaces, alignments and the design profile of an alignment. It names what it leaves out: ground profiles, a second design profile, and circular and unsymmetrical vertical curves.
 - **Pavement build-up (IFC):** the assemblies have no layer thicknesses, so the pavement and shoulders are surfaces (the top), not solids. The fill body under them is a solid.
 - **Ground under the corridor (IFC):** taken at the corners of the design triangles; ground relief within one triangle is not followed. That is why the IFC volumes differ a little from the corridor's section volumes.
 

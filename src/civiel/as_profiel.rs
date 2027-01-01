@@ -1589,7 +1589,12 @@ pub(super) fn axis_to_revise(doc: &CadDocument, name: &str, asked: Option<crate:
             ));
         }
     };
-    let mut axes: Vec<(Handle, Alignment)> = named.into_iter().filter(|(_, s, _)| *s == status).map(|(h, _, a)| (h, a)).collect();
+    let axes = named.into_iter().filter(|(_, s, _)| *s == status).map(|(h, _, a)| (h, a)).collect();
+    let others = if asked.is_none() { statuses.into_iter().filter(|s| *s != status).collect() } else { Vec::new() };
+    Ok((the_only_one(axes, name)?, status, others))
+}
+
+fn the_only_one(mut axes: Vec<(Handle, Alignment)>, name: &str) -> Result<Option<(Handle, Alignment)>, String> {
     if axes.len() > 1 {
         let n = axes.len();
         let list = axes.iter().map(|a| super::api::handle_text(a.0)).collect::<Vec<_>>().join(", ");
@@ -1599,8 +1604,29 @@ pub(super) fn axis_to_revise(doc: &CadDocument, name: &str, asked: Option<crate:
         )
         .to_string());
     }
-    let others = if asked.is_none() { statuses.into_iter().filter(|s| *s != status).collect() } else { Vec::new() };
-    Ok((axes.pop(), status, others))
+    Ok(axes.pop())
+}
+
+pub(super) struct Supplies {
+    pub axis: Option<(Handle, Alignment)>,
+    pub stands_beside_a_namesake: bool,
+}
+
+pub(super) fn axis_supplied_again(doc: &CadDocument, name: &str, id: Option<&str>, status: crate::nlcs::Status) -> Result<Supplies, String> {
+    let Some(id) = id else {
+        return Ok(Supplies { axis: axis_to_revise(doc, name, Some(status))?.0, stands_beside_a_namesake: false });
+    };
+    let _held = crate::bridge::hold_writes();
+    let lines: Vec<EntityType> = lines_on(doc, "AS", is_axis).into_iter().filter(|e| axis_status(&e.common().layer) == Some(status)).collect();
+    let source = |e: &EntityType| crate::object_data::value(e, super::uitwisseling::SOURCE_ID).map(str::to_owned);
+    let drawn = |e: &EntityType| as_drawn(e).map(|(al, h, _)| (h, al));
+    let same: Vec<&EntityType> = lines.iter().filter(|e| source(e).as_deref() == Some(id)).collect();
+    if let Some(own) = same.iter().find(|e| super::uitwisseling::owns_its_id(e, &lines)) {
+        return Ok(Supplies { axis: drawn(own), stands_beside_a_namesake: false });
+    }
+    let (other, unmarked): (Vec<&EntityType>, Vec<&EntityType>) = lines.iter().filter(|e| super::data_value(e, "as").as_deref() == Some(name)).partition(|e| source(e).is_some());
+    let axis = the_only_one(unmarked.into_iter().filter_map(drawn).collect(), name)?;
+    Ok(Supplies { stands_beside_a_namesake: axis.is_none() && !other.is_empty(), axis })
 }
 
 fn axis_status(layer: &str) -> Option<crate::nlcs::Status> {
@@ -1733,7 +1759,7 @@ pub(super) fn drawn_on(h: Handle, hex: &str, name: &str) -> Vec<String> {
         stale.push("labels (CIV_LABELS_UPDATE)".to_string());
     }
     if index.iter().any(|(k, key, hs)| k == "ontwerpprofiel" && !hs.is_empty() && (key.eq_ignore_ascii_case(hex) || key == name)) {
-        stale.push(format!("{} (CIV_DESIGN_PROFILE)", crate::lang::tr("ontwerpprofiel", "design profile")));
+        stale.push(design_out_of_date());
     }
     let mut corridors: Vec<&str> = index
         .iter()
@@ -1747,6 +1773,10 @@ pub(super) fn drawn_on(h: Handle, hex: &str, name: &str) -> Vec<String> {
         stale.push(format!("{} (CIV_CORRIDOR)", corridors.join(", ")));
     }
     stale
+}
+
+pub(super) fn design_out_of_date() -> String {
+    format!("{} (CIV_DESIGN_PROFILE)", crate::lang::tr("ontwerpprofiel", "design profile"))
 }
 
 fn heights(ground: &mut Maaiveld, pts: &[XY], f: f64) -> Vec<Option<f64>> {
@@ -1800,7 +1830,16 @@ pub fn length_profile(opt: &super::CivielOptions, handle: Option<Handle>, at: Op
     let drawing = super::drawing(&["tin", "ontwerpprofiel"], &handle.into_iter().collect::<Vec<_>>())?;
     let line = axis(&drawing.doc, handle)?;
     let terrains = Terrains::of(&drawing.doc);
-    prepare_length_profile(opt, &drawing, &terrains, line, at, progress)?.write(&terrains)
+    let (al, axis_h) = (line.0.clone(), line.1);
+    let prepared = prepare_length_profile(opt, &drawing, &terrains, line, at, progress)?;
+    let title = prepared.title.clone();
+    crate::bridge::with_import_undo(&title, || {
+        let mut said = prepared.write(&terrains)?;
+        if bring_design_into_section(opt, &al, axis_h)? {
+            said.push_str(tr(" Het ontwerpprofiel is erin getekend.", " The design profile was drawn in it."));
+        }
+        Ok(said)
+    })
 }
 
 pub(super) struct PreparedProfile {
@@ -1958,7 +1997,7 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: &super
         Some(place) if placed == wanted => levels_of_the_frame(axis_h, place, v, f)?,
         _ => None,
     };
-    let designed = kept.and_then(|_| super::corridor::profile_of(&drawing.doc, axis_h, &al.name)).unwrap_or_default();
+    let designed = super::corridor::profile_of(&drawing.doc, axis_h, &al.name).unwrap_or_default();
     let (low, high) = designed.iter().fold((low, high), |(a, b), pvi| (a.min(pvi.z), b.max(pvi.z)));
     let hstep = nice_step(((high - low) / 6.0).max(0.1));
     let base = (low / hstep).floor() * hstep - hstep;
@@ -2436,6 +2475,76 @@ pub fn fit_curves(points: &[(f64, f64)], wanted: f64) -> Vec<Pvi> {
         .collect()
 }
 
+const CURVES_MEET: f64 = 0.01;
+const AS_SUPPLIED: &str = "oi.landxml.v1.profile";
+
+pub(super) fn curves_overlap(pvis: &[Pvi]) -> Option<(&Pvi, &Pvi)> {
+    pvis.windows(2).map(|w| (&w[0], &w[1])).find(|(a, b)| (a.l + b.l) / 2.0 > b.s - a.s + CURVES_MEET)
+}
+
+fn single_length(pvis: &[Pvi]) -> Option<f64> {
+    let longest = pvis.iter().map(|p| p.l).fold(0.0, f64::max);
+    let points: Vec<(f64, f64)> = pvis.iter().map(|p| (p.s, p.z)).collect();
+    same_design(&fit_curves(&points, longest), pvis).then_some(longest)
+}
+
+pub(super) fn same_design(a: &[Pvi], b: &[Pvi]) -> bool {
+    const MILLIMETRE: f64 = 1e-3;
+    let alike = |(a, b): (&Pvi, &Pvi)| [a.s - b.s, a.z - b.z, a.l - b.l].iter().all(|off| off.abs() < MILLIMETRE);
+    a.len() == b.len() && a.iter().zip(b).all(alike)
+}
+
+fn written_out(v: f64) -> String {
+    let in_millimetres = (v * 1e3 - (v * 1e3).round()).abs() < 1e-4;
+    if in_millimetres { format!("{v:.3}") } else { format!("{v:.6}") }
+}
+
+pub(super) fn points_written(pvis: &[Pvi]) -> String {
+    pvis.iter().map(|p| format!("{}:{}", written_out(p.s), written_out(p.z))).collect::<Vec<_>>().join(";")
+}
+
+fn records_of(pvis: &[Pvi]) -> Vec<(&'static str, String)> {
+    let supplied = pvis.iter().map(|p| [p.s, p.z, p.l].map(written_out).join(":")).collect::<Vec<_>>().join(";");
+    let for_every_version = single_length(pvis).map(|l| [("pvi", points_written(pvis)), ("boog_m", written_out(l))]);
+    for_every_version.into_iter().flatten().chain([(AS_SUPPLIED, supplied)]).collect()
+}
+
+fn supplied_points(e: &EntityType) -> Option<Vec<Pvi>> {
+    let read = |point: &str| match point.split(':').map(str::parse).collect::<Result<Vec<f64>, _>>().ok()?[..] {
+        [s, z, l] => Some(Pvi { s, z, l }),
+        _ => None,
+    };
+    crate::object_data::value(e, AS_SUPPLIED)?.split(';').map(read).collect::<Option<Vec<_>>>().filter(|pvis| pvis.len() >= 2)
+}
+
+fn points_with_one_length(e: &EntityType) -> Option<Vec<Pvi>> {
+    let points: Vec<(f64, f64)> = super::data_value(e, "pvi")?
+        .split(';')
+        .filter_map(|t| {
+            let (s, z) = t.split_once(':')?;
+            Some((s.parse().ok()?, z.parse().ok()?))
+        })
+        .collect();
+    (points.len() >= 2).then(|| fit_curves(&points, data_f64(e, "boog_m").unwrap_or(0.0)))
+}
+
+pub(super) fn design_of(e: &EntityType) -> Result<Vec<Pvi>, String> {
+    match (points_with_one_length(e), supplied_points(e)) {
+        (Some(points), Some(supplied)) if single_length(&supplied).is_none() && !same_design(&points, &supplied) => Err(tr_format!(
+            "het ontwerpprofiel {} ({}) draagt twee verschillende reeksen punten, in 'pvi' en in '{AS_SUPPLIED}', en is daarom niet gebruikt; wis een van de twee gegevens",
+            "the design profile {} ({}) carries two different sets of points, in 'pvi' and in '{AS_SUPPLIED}', so it was not used; erase one of the two values",
+            super::data_value(e, "as").unwrap_or_default(),
+            super::api::handle_text(e.common().handle)
+        )),
+        (Some(pvis), _) | (None, Some(pvis)) => Ok(pvis),
+        (None, None) => Err(tr("het ontwerpprofiel mist zijn PVI's (objectgegevens 'pvi')", "the design profile lacks its PVIs (object data 'pvi')").into()),
+    }
+}
+
+pub(super) fn design_line<'a>(doc: &'a CadDocument, axis: Handle, axis_name: &str) -> Option<&'a EntityType> {
+    doc.model_space_entities().filter(|e| super::data_value(e, "ontwerpprofiel").is_some() && made_for(e, axis, axis_name)).last()
+}
+
 fn grade(a: &Pvi, b: &Pvi) -> f64 {
     (b.z - a.z) / (b.s - a.s).max(1e-9)
 }
@@ -2527,14 +2636,12 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
             (frame, false, pts.iter().map(|p| (p[0], p[1])).collect())
         }
     };
-    let get = |k: &str| data_f64(frame, k).ok_or_else(|| tr_format!("het lengteprofiel mist '{k}'", "the long section lacks '{k}'"));
-    let (x_nul, y_basis, basis, v, f, start, length) = (get("x_nul")?, get("y_basis")?, get("basis")?, get("overhoging")?, get("eenheid")?, get("beginstation")?, get("lengte_m")?);
-    let as_name = super::data_value(frame, "as").unwrap_or_default();
-    let as_handle = super::data_value(frame, "as_handle");
+    let place = Graph::of(frame)?;
+    let length = data_f64(frame, "lengte_m").ok_or_else(|| lacks("lengte_m"))?;
     let mut pts: Vec<(f64, f64)> = if pvi_mode {
-        drawn.iter().map(|(st, z)| ((st - start).clamp(0.0, length), *z)).collect()
+        drawn.iter().map(|(st, z)| ((st - place.start).clamp(0.0, length), *z)).collect()
     } else {
-        drawn.iter().map(|(x, y)| (((x - x_nul) / f).clamp(0.0, length), basis + (y - y_basis) / (v * f))).collect()
+        drawn.iter().map(|(x, y)| (((x - place.x_nul) / place.f).clamp(0.0, length), place.basis + (y - place.y_basis) / (place.v * place.f))).collect()
     };
     pts.sort_by(|a, b| a.0.total_cmp(&b.0));
     pts.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-3);
@@ -2542,30 +2649,143 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
         return Err(tr("de ontwerplijn heeft minstens twee punten op verschillende stations nodig", "the design line needs at least two points at different stations").into());
     }
     let pvis = fit_curves(&pts, opt.vertical_curve.max(0.0));
-    let k = ctx.k;
+    let of = ProfiledAxis { name: super::data_value(frame, "as").unwrap_or_default(), handle: super::data_value(frame, "as_handle") };
+    let as_name = &of.name;
+    let pvi_text = pvis.iter().map(|p| format!("{:.3}:{:.3}", p.s, p.z)).collect::<Vec<_>>().join(";");
+    let n = draw_design(&ctx, &doc, &place, &of, &pvis, vec![("pvi", pvi_text), ("boog_m", format!("{}", opt.vertical_curve))], None)?.len();
+    super::api::note("pvi", pvis.iter().map(|p| serde_json::json!({"station": place.start + p.s, "hoogte": p.z, "boog_m": p.l})).collect::<Vec<_>>());
+    super::api::note("hellingen_pct", pvis.windows(2).map(|w| grade(&w[0], &w[1]) * 100.0).collect::<Vec<_>>());
+    let grades: Vec<String> = pvis.windows(2).map(|w| format!("{:+.2} %", grade(&w[0], &w[1]) * 100.0).with_decimal_mark()).collect();
+    Ok(tr_format!("Ontwerpprofiel {as_name}: {} PVI's, hellingen {} — {n} elementen.", "Design profile {as_name}: {} PVIs, grades {} — {n} elements.", pvis.len(), grades.join(" / ")))
+}
+
+fn lacks(key: &str) -> String {
+    tr_format!("het lengteprofiel mist '{key}'", "the long section lacks '{key}'")
+}
+
+#[derive(Clone, Copy)]
+struct Graph {
+    x_nul: f64,
+    y_basis: f64,
+    basis: f64,
+    v: f64,
+    f: f64,
+    start: f64,
+}
+
+impl Graph {
+    fn of(frame: &EntityType) -> Result<Graph, String> {
+        let get = |k: &str| data_f64(frame, k).ok_or_else(|| lacks(k));
+        Ok(Graph { x_nul: get("x_nul")?, y_basis: get("y_basis")?, basis: get("basis")?, v: get("overhoging")?, f: get("eenheid")?, start: get("beginstation")? })
+    }
+
+    fn below_the_axis(ctx: &Ctx, al: &Alignment, pvis: &[Pvi]) -> Graph {
+        let (f, k, v) = (ctx.f, ctx.k, ctx.opt.exaggeration.max(1.0));
+        let (low, high) = pvis.iter().fold((f64::MAX, f64::MIN), |(low, high), p| (low.min(p.z), high.max(p.z)));
+        let (first, last) = (pvis[0].s, pvis[pvis.len() - 1].s);
+        let size = [(last - first) * f + 10.0 * k, (high - low) * v * f + 50.0 * k];
+        let spot = crate::bridge::layout_spot("onder", size, clear_area(ctx, al), 30.0 * k);
+        Graph { x_nul: spot[0] - first * f, y_basis: spot[1] + 10.0 * k, basis: low, v, f, start: al.start }
+    }
+
+    fn to(&self, s: f64, z: f64) -> XY {
+        [self.x_nul + s * self.f, self.y_basis + (z - self.basis) * self.v * self.f]
+    }
+
+    fn holds(&self, line: &EntityType, pvis: &[Pvi]) -> bool {
+        let EntityType::LwPolyline(line) = line else { return false };
+        let Some(first) = line.vertices.first() else { return false };
+        let at = self.to(pvis[0].s, pvis[0].z);
+        (first.location.x - at[0]).hypot(first.location.y - at[1]) < 1e-3 * self.f
+    }
+}
+
+struct ProfiledAxis {
+    name: String,
+    handle: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SuppliedDesign {
+    Drawn(usize),
+    Revised(usize),
+    AlreadyHere,
+    OwnKept,
+}
+
+pub(super) fn supply_design(ctx: &Ctx, doc: &CadDocument, axis: Handle, al: &Alignment, start_was: f64, pvis: &[Pvi], (file, heights): (&str, &super::heights::HeightReference)) -> Result<SuppliedDesign, String> {
+    let here = match design_line(doc, axis, &al.name).map(|line| (line, design_of(line))) {
+        Some((_, Err(_))) => return Ok(SuppliedDesign::OwnKept),
+        Some((line, Ok(there))) => Some((line, there)),
+        None => None,
+    };
+    if let Some((line, there)) = &here {
+        let came_from_a_file = supplied_points(line).is_some_and(|supplied| same_design(&supplied, there));
+        let written_alike = (start_was - al.start).abs() < 1e-3 && super::data_value(line, "as").as_deref() == Some(al.name.as_str());
+        if same_design(there, pvis) && (!came_from_a_file || written_alike) {
+            return Ok(SuppliedDesign::AlreadyHere);
+        }
+        if !came_from_a_file {
+            return Ok(SuppliedDesign::OwnKept);
+        }
+    }
+    let frame = doc.model_space_entities().filter(|e| super::data_value(e, "lengteprofiel").is_some() && made_for(e, axis, &al.name)).last();
+    let place = match (frame, &here) {
+        (Some(frame), _) => Graph { start: al.start, ..Graph::of(frame)? },
+        (None, Some((EntityType::LwPolyline(line), there))) if !line.vertices.is_empty() => {
+            let at = line.vertices[0].location;
+            Graph { x_nul: at.x - there[0].s * ctx.f, y_basis: at.y, basis: there[0].z, v: ctx.opt.exaggeration.max(1.0), f: ctx.f, start: al.start }
+        }
+        _ => Graph::below_the_axis(ctx, al, pvis),
+    };
+    let title = frame.is_none().then(|| tr_format!("Ontwerpprofiel {} uit {file}", "Design profile {} from {file}", al.name));
+    let of = ProfiledAxis { name: al.name.clone(), handle: Some(super::api::handle_text(axis)) };
+    let mut records: Vec<(&str, String)> = records_of(pvis).into_iter().chain([("bron", file.to_owned())]).collect();
+    heights.write(&mut records);
+    let n = draw_design(ctx, doc, &place, &of, pvis, records, title.as_deref())?.len();
+    Ok(if here.is_some() { SuppliedDesign::Revised(n) } else { SuppliedDesign::Drawn(n) })
+}
+
+fn bring_design_into_section(opt: &super::CivielOptions, al: &Alignment, axis: Handle) -> Result<bool, String> {
+    let doc = super::document(&["lengteprofiel", "ontwerpprofiel"], &[axis])?;
+    let Some((line, pvis)) = design_line(&doc, axis, &al.name).and_then(|line| Some((line, design_of(line).ok()?))) else { return Ok(false) };
+    let Some(frame) = doc.model_space_entities().filter(|e| super::data_value(e, "lengteprofiel").is_some() && made_for(e, axis, &al.name)).last() else { return Ok(false) };
+    let place = Graph::of(frame)?;
+    if place.holds(line, &pvis) {
+        return Ok(false);
+    }
+    let of = ProfiledAxis { name: al.name.clone(), handle: Some(super::api::handle_text(axis)) };
+    let carried = super::grading::data_pairs(line);
+    let records = carried.iter().filter(|(key, _)| !["ontwerpprofiel", "as", "as_handle"].contains(&key.as_str())).map(|(key, value)| (key.as_str(), value.clone())).collect();
+    draw_design(&Ctx::new(opt)?, &doc, &place, &of, &pvis, records, None)?;
+    Ok(true)
+}
+
+fn draw_design(ctx: &Ctx, doc: &CadDocument, place: &Graph, of: &ProfiledAxis, pvis: &[Pvi], records: Vec<(&str, String)>, title: Option<&str>) -> Result<Vec<Handle>, String> {
+    let (as_name, as_handle) = (&of.name, &of.handle);
+    let (k, v, start) = (ctx.k, place.v, place.start);
     let spec = ctx.layer("AM", "AS", Element::G)?;
     let spec_t = ctx.layer("AM", "AS", Element::T)?;
-    let to = |s: f64, z: f64| -> XY { [x_nul + s * f, y_basis + (z - basis) * v * f] };
+    let to = |s: f64, z: f64| place.to(s, z);
     let (s0, s1) = (pvis[0].s, pvis[pvis.len() - 1].s);
     let mut ss: Vec<f64> = Vec::new();
-    let step = (opt.step.max(0.1)).min((s1 - s0) / 4.0).max(0.01);
+    let step = (ctx.opt.step.max(0.1)).min((s1 - s0) / 4.0).max(0.01);
     let mut s = s0;
     while s < s1 {
         ss.push(s);
         s += step;
     }
     ss.push(s1);
-    for p in &pvis {
+    for p in pvis {
         ss.extend([p.s - p.l / 2.0, p.s + p.l / 2.0]);
     }
     ss.retain(|s| *s >= s0 && *s <= s1);
     ss.sort_by(f64::total_cmp);
     ss.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
-    let curve: Vec<XY> = ss.iter().map(|s| to(*s, design_z(&pvis, *s))).collect();
-    let pvi_text = pvis.iter().map(|p| format!("{:.3}:{:.3}", p.s, p.z)).collect::<Vec<_>>().join(";");
+    let curve: Vec<XY> = ss.iter().map(|s| to(*s, design_z(pvis, *s))).collect();
     let mut pairs = vec![("ontwerpprofiel", format!("Ontwerpprofiel {as_name}")), ("as", as_name.clone())];
     pairs.extend(as_handle.clone().map(|h| ("as_handle", h)));
-    pairs.extend([("pvi", pvi_text), ("boog_m", format!("{}", opt.vertical_curve))]);
+    pairs.extend(records);
     let data = record(&pairs);
     let tag = record(&[("rol", "profiel".into())]);
     let mut out = Out::default();
@@ -2575,7 +2795,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
         let (a, b) = (w[0].s + w[0].l / 2.0, w[1].s - w[1].l / 2.0);
         let mid = (a + b) / 2.0;
         let ang = (g * v).atan();
-        let p = to(mid, design_z(&pvis, mid));
+        let p = to(mid, design_z(pvis, mid));
         let at = [p[0] - ang.sin() * 2.5 * k, p[1] + ang.cos() * 2.5 * k];
         let label = format!("{:+.2} %", g * 100.0).with_decimal_mark();
         out.put(&spec_t, [ctx.text(at, &label, 1.8, ang, &spec_t, Some(&tag))]);
@@ -2593,6 +2813,11 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
             }
         }
         let t = ctx.text([at[0] - 1.0 * k, at[1] + 7.0 * k], &label, 1.8, FRAC_PI_2, &spec_t, Some(&tag));
+        out.put(&spec_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
+    }
+    if let Some(title) = title {
+        let [x, y] = place.to(pvis[0].s, place.basis);
+        let t = ctx.text([x, y - 6.0 * k], title, 2.5, 0.0, &spec_t, Some(&tag));
         out.put(&spec_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     }
     let key = as_handle.clone().unwrap_or_else(|| as_name.clone());
@@ -2619,14 +2844,10 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
         }
         Ok(handles)
     })?;
-    let n = handles.len();
     if let Some(h) = handles.first() {
         super::api::note("ontwerpprofiel", super::api::handle_text(*h));
     }
-    super::api::note("pvi", pvis.iter().map(|p| serde_json::json!({"station": start + p.s, "hoogte": p.z, "boog_m": p.l})).collect::<Vec<_>>());
-    super::api::note("hellingen_pct", pvis.windows(2).map(|w| grade(&w[0], &w[1]) * 100.0).collect::<Vec<_>>());
-    let grades: Vec<String> = pvis.windows(2).map(|w| format!("{:+.2} %", grade(&w[0], &w[1]) * 100.0).with_decimal_mark()).collect();
-    Ok(tr_format!("Ontwerpprofiel {as_name}: {} PVI's, hellingen {} — {n} elementen.", "Design profile {as_name}: {} PVIs, grades {} — {n} elements.", pvis.len(), grades.join(" / ")))
+    Ok(handles)
 }
 
 pub fn sections_extent(al: &Alignment, opt: &super::CivielOptions, f: f64) -> (f64, f64) {
@@ -2643,6 +2864,20 @@ mod tests {
 
     fn close(a: XY, b: XY) -> bool {
         (a[0] - b[0]).abs() < 1e-9 && (a[1] - b[1]).abs() < 1e-9
+    }
+
+    #[test]
+    fn a_design_profile_keeps_the_curve_length_of_every_point() {
+        let drawn = |lengths: [f64; 4]| {
+            let pvis: Vec<Pvi> = [(0.0, 10.0), (30.0, 12.0), (70.0, 11.0), (100.0, 14.0)].into_iter().zip(lengths).map(|((s, z), l)| Pvi { s, z, l }).collect();
+            let mut line = EntityType::LwPolyline(ocs_plugin_api::host::codec::LwPolyline::new());
+            line.common_mut().extended_data.add_record(record(&records_of(&pvis)));
+            assert_eq!(design_of(&line).unwrap(), pvis);
+            line
+        };
+        let read_with_one_length = |line: &EntityType| points_with_one_length(line).map(|pvis| pvis.iter().map(|p| p.l).collect::<Vec<_>>());
+        assert_eq!(read_with_one_length(&drawn([0.0, 30.0, 30.0, 0.0])), Some(vec![0.0, 30.0, 30.0, 0.0]));
+        assert_eq!(read_with_one_length(&drawn([0.0, 20.0, 40.0, 0.0])), None);
     }
 
     #[test]

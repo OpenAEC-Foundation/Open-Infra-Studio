@@ -37,6 +37,10 @@ pub(super) fn supplied_in(system: &str, at: XY) -> [(&'static str, String); 2] {
     [(SUPPLIED_IN, system.to_owned()), (PUT_AT, format!("{} {}", at[0], at[1]))]
 }
 
+pub(super) fn states_its_system(e: &EntityType) -> bool {
+    crate::object_data::value(e, SUPPLIED_IN).is_some()
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Supplied {
     pub system: String,
@@ -62,11 +66,22 @@ impl Supplied {
     }
 }
 
-fn system_while_unmoved(e: &EntityType, now: XY, f: f64) -> Option<&str> {
+pub(super) fn owns_its_id(e: &EntityType, axes: &[EntityType]) -> bool {
+    let id = crate::object_data::value(e, SOURCE_ID);
+    let same: Vec<Handle> = axes.iter().filter(|other| crate::object_data::value(other, SOURCE_ID) == id).map(|other| other.common().handle).collect();
+    let drawn: Vec<Handle> = crate::bridge::index_read().into_iter().filter(|(kind, _, _)| kind == "as").flat_map(|(_, _, drawn)| drawn).collect();
+    first_or_drawn(e.common().handle, &same, &drawn)
+}
+
+fn first_or_drawn(axis: Handle, same: &[Handle], drawn: &[Handle]) -> bool {
+    drawn.contains(&axis) || !same.iter().any(|other| drawn.contains(other)) && same.first() == Some(&axis)
+}
+
+fn system_while_unmoved<const N: usize>(e: &EntityType, now: [XY; N], f: f64) -> Option<&str> {
     const MILLIMETRES: f64 = 0.002;
     let system = crate::object_data::value(e, SUPPLIED_IN)?;
     let put: Vec<f64> = crate::object_data::value(e, PUT_AT)?.split(' ').filter_map(|v| v.parse().ok()).collect();
-    matches!(put.as_slice(), [x, y] if (x - now[0]).hypot(y - now[1]) <= MILLIMETRES * f).then_some(system)
+    matches!(put.as_slice(), [x, y] if now.iter().any(|now| (x - now[0]).hypot(y - now[1]) <= MILLIMETRES * f)).then_some(system)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -194,6 +209,13 @@ impl Model {
             self.supplied.len() - 1
         });
         &mut self.supplied[i]
+    }
+
+    fn warn(&mut self, warning: String) {
+        self.ground_warning = Some(match self.ground_warning.take() {
+            Some(said) => format!("{said}. {warning}"),
+            None => warning,
+        });
     }
 
     pub fn is_empty(&self) -> bool {
@@ -324,7 +346,7 @@ pub fn gather_from(
             if point.height_drawing(f).is_some() {
                 model.height_references.include(e);
             }
-            if let Some(system) = system_while_unmoved(e, point.xy, f) {
+            if let Some(system) = system_while_unmoved(e, [point.xy], f) {
                 let part = model.supplied_part(system);
                 part.points += 1;
                 part.at.push(ctx.metric_at(point.xy).metres());
@@ -381,7 +403,7 @@ pub fn gather_from(
             },
         });
         let [left, bottom, right, top] = tin.extent();
-        surface_systems.push(system_while_unmoved(first, [left, bottom], f).map(|system| (system, [[left, bottom], [right, top]])));
+        surface_systems.push(system_while_unmoved(first, [[left, bottom]], f).map(|system| (system, [[left, bottom], [right, top]])));
         surface_handles.push(handles.clone());
         let drawn_here = index.iter().any(|(_, _, drawn)| drawn.iter().any(|h| handles.contains(h)));
         surface_axes.push(data_value(first, "as_handle").filter(|_| drawn_here).and_then(|h| super::api::parse_handle(&h).ok()));
@@ -390,6 +412,14 @@ pub fn gather_from(
     let mut taken = HashSet::new();
     let mut axes_drawing: HashMap<String, Alignment> = HashMap::new();
     let mut axes_by_handle: HashMap<Handle, (Alignment, Option<String>)> = HashMap::new();
+    let drawn_axes: Vec<Handle> = index.iter().filter(|(kind, _, _)| kind == "as").flat_map(|(_, _, drawn)| drawn.iter().copied()).collect();
+    let mut with_id: HashMap<String, Vec<Handle>> = HashMap::new();
+    for e in doc.model_space_entities() {
+        if let Some(id) = data_value(e, SOURCE_ID) {
+            with_id.entry(id).or_default().push(e.common().handle);
+        }
+    }
+    let mut ids_written = HashSet::new();
     let has_b_tin = model.surfaces.iter().any(|s| s.status == 'B');
     for e in doc.model_space_entities() {
         if !matches!(e, EntityType::LwPolyline(_)) || !e.common().layer.contains("-AM-AS-") {
@@ -430,7 +460,7 @@ pub fn gather_from(
                 if let Err(why) = g.confirm() {
                     pts.clear();
                     let warning = format!("{} {name}: {why}", tr("Maaiveldprofiel weggelaten bij", "Ground profile omitted for"));
-                    model.ground_warning = Some(match model.ground_warning.take() { Some(w) => format!("{w}. {warning}"), None => warning });
+                    model.warn(warning);
                 }
                 if pts.len() >= 2 {
                     model.height_references.add(g.reference());
@@ -439,18 +469,30 @@ pub fn gather_from(
             }
         }
         let segs = || al.segs.iter().map(|s| seg_to_project(ctx, s));
-        if let Some(system) = al.segs.first().and_then(|first| system_while_unmoved(e, first.at(0.0).0, f)) {
+        let ends = [0.0, al.length()].map(|s| al.at(s).0);
+        if let Some(system) = system_while_unmoved(e, ends, f) {
             let part = model.supplied_part(system);
             part.axes.push(name.clone());
             part.at.extend(segs().flat_map(|s| [s.at(0.0).0, s.at(s.length()).0]));
         }
+        let design = super::as_profiel::design_line(doc, e.common().handle, &al.name).and_then(|line| match super::as_profiel::design_of(line) {
+            Ok(pvis) => {
+                let reference = super::heights::HeightReference::from_object(line);
+                model.height_references.add(if reference.known() { reference } else { super::heights::HeightReference::as_ground() });
+                Some(pvis)
+            }
+            Err(why) => {
+                model.warn(why);
+                None
+            }
+        });
         model.axes.push(Axis {
-            id: data_value(e, SOURCE_ID).filter(|_| name == raw),
+            id: data_value(e, SOURCE_ID).filter(|id| first_or_drawn(e.common().handle, &with_id[id], &drawn_axes) && ids_written.insert(id.clone())),
             name,
             start: al.start,
             segs: segs().collect(),
             ground: profile,
-            design: super::corridor::profile_of(doc, e.common().handle, &al.name),
+            design,
         });
     }
 
@@ -549,7 +591,7 @@ pub fn gather_from(
     for c in model.corridors.iter_mut() {
         c.surface = c.surface.and_then(|i| new_index[i]);
     }
-    if model.axes.iter().any(|a| a.design.is_some()) || model.corridors.iter().any(|c| !c.lines.is_empty()) {
+    if model.corridors.iter().any(|c| !c.lines.is_empty()) {
         model.height_references.add(super::heights::HeightReference::as_ground());
     }
 
