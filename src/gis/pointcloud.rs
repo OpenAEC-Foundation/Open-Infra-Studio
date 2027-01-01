@@ -739,10 +739,7 @@ pub fn is_copc(path: &Path) -> bool {
 pub fn file_crs(path: &Path) -> Result<Option<String>, Unresolved> {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     match ext.as_str() {
-        "las" | "laz" => {
-            let Ok(reader) = open_las(path) else { return Ok(None) };
-            stated_system(reader.header())
-        }
+        "las" | "laz" => las_projection(path).map_or(Ok(None), |stated| stated.system()),
         "e57" => e57_system(path),
         _ => Ok(None),
     }
@@ -765,7 +762,7 @@ fn e57_system(path: &Path) -> Result<Option<String>, Unresolved> {
 pub(crate) fn height_unit(path: &Path, site: Option<&super::site::Site>, crs: &str) -> super::crs::HeightUnit {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     if ext == "e57" { return super::crs::HeightUnit::e57(crs); }
-    let own = matches!(ext.as_str(), "las" | "laz").then(|| open_las(path).ok()).flatten().and_then(|r| las_height_unit(r.header()));
+    let own = matches!(ext.as_str(), "las" | "laz").then(|| las_projection(path)).flatten().and_then(|stated| stated.height_unit());
     let stated = super::units::known_first(own, || super::files::prj_height_unit(path));
     match site {
         Some(site) => site.height_unit(stated, crs),
@@ -834,37 +831,89 @@ fn part_of_file(path: &Path) -> impl FnMut(u64, u64) -> Result<Vec<u8>, String> 
     }
 }
 
-fn projection_record(header: &las::Header, id: u16) -> Option<&Vec<u8>> {
-    header.all_vlrs().find(|v| v.user_id.eq_ignore_ascii_case("LASF_Projection") && v.record_id == id).map(|v| &v.data)
+const LARGEST_DESCRIPTION: u64 = 1 << 20;
+
+#[derive(Default)]
+pub(crate) struct Projection {
+    records: Vec<(u16, Vec<u8>)>,
+    is_partly_unread: bool,
 }
 
-fn stated_wkt(header: &las::Header) -> Option<String> {
-    let wkt = String::from_utf8_lossy(projection_record(header, 2112)?).trim_matches(|c: char| c == '\0' || c.is_whitespace()).to_owned();
-    (!wkt.is_empty()).then_some(wkt)
-}
+impl Projection {
+    const WKT: u16 = 2112;
 
-fn geokeys(header: &las::Header) -> Vec<u64> {
-    projection_record(header, geotiff::GEO_KEYS).map(|d| d.chunks_exact(2).map(|b| u64::from(u16::from_le_bytes([b[0], b[1]]))).collect()).unwrap_or_default()
-}
+    fn is_projection(user_id: &str) -> bool { user_id.trim_end_matches('\0').eq_ignore_ascii_case("LASF_Projection") }
 
-pub(crate) fn stated_system(header: &las::Header) -> Result<Option<String>, Unresolved> {
-    let wkt = stated_wkt(header);
-    let known = |code: String| super::crs::known(&code).map(|_| super::crs::without_height(&code));
-    if let Some(code) = wkt.as_deref().and_then(super::files::crs_from_wkt).and_then(known) {
-        return Ok(Some(code));
+    pub(crate) fn stated_in(header: &las::Header, source: impl Read + Seek) -> Self {
+        let records = header.vlrs().iter().filter(|v| Self::is_projection(&v.user_id)).map(|v| (v.record_id, v.data.clone())).collect();
+        let mut stated = Self { records, is_partly_unread: false };
+        if stated.wkt().is_none() {
+            stated.is_partly_unread = stated.add_extended(source).is_none();
+        }
+        stated
     }
-    let texts = projection_record(header, geotiff::GEO_TEXTS).map(|data| String::from_utf8_lossy(data)).unwrap_or_default();
-    match (geotiff::stated_system(&geokeys(header), &texts), wkt.as_deref().and_then(super::files::system_said)) {
-        (Ok(None) | Err(_), Some(unknown)) => Err(unknown),
-        (by_its_keys, _) => by_its_keys,
+
+    fn add_extended(&mut self, mut source: impl Read + Seek) -> Option<()> {
+        const FIRST_VERSION_WITH_EXTENDED: [u8; 2] = [1, 4];
+        const ITS_HEADER: u64 = 375;
+        let mut header = Vec::new();
+        source.rewind().and_then(|()| source.by_ref().take(ITS_HEADER).read_to_end(&mut header)).ok()?;
+        if header.get(24..26)? < FIRST_VERSION_WITH_EXTENDED.as_slice() { return Some(()); }
+        let mut at = u64::from_le_bytes(header.get(235..243)?.try_into().ok()?);
+        let count = u32::from_le_bytes(header.get(243..247)?.try_into().ok()?);
+        for _ in 0..count {
+            let mut head = [0u8; 60];
+            source.seek(SeekFrom::Start(Some(at).filter(|at| *at >= ITS_HEADER)?)).and_then(|_| source.read_exact(&mut head)).ok()?;
+            let id = u16::from_le_bytes([head[18], head[19]]);
+            let length = u64::from_le_bytes(head[20..28].try_into().ok()?);
+            if Self::is_projection(&String::from_utf8_lossy(&head[2..18])) {
+                let mut data = vec![0; usize::try_from(length).ok().filter(|_| length <= LARGEST_DESCRIPTION)?];
+                source.read_exact(&mut data).ok()?;
+                self.records.push((id, data));
+                if self.wkt().is_some() { break; }
+            }
+            at = at.checked_add(head.len() as u64)?.checked_add(length)?;
+        }
+        Some(())
+    }
+
+    fn record(&self, id: u16) -> Option<&Vec<u8>> { self.records.iter().find(|(its, _)| *its == id).map(|(_, data)| data) }
+
+    fn wkt(&self) -> Option<String> {
+        self.records.iter().filter(|(id, _)| *id == Self::WKT)
+            .map(|(_, data)| String::from_utf8_lossy(data).trim_matches(|c: char| c == '\0' || c.is_whitespace()).to_owned())
+            .find(|wkt| !wkt.is_empty())
+    }
+
+    fn geokeys(&self) -> Vec<u64> {
+        self.record(geotiff::GEO_KEYS).map(|d| d.chunks_exact(2).map(|b| u64::from(u16::from_le_bytes([b[0], b[1]]))).collect()).unwrap_or_default()
+    }
+
+    pub(crate) fn system(&self) -> Result<Option<String>, Unresolved> {
+        let wkt = self.wkt();
+        let known = |code: String| super::crs::known(&code).map(|_| super::crs::without_height(&code));
+        if let Some(code) = wkt.as_deref().and_then(super::files::crs_from_wkt).and_then(known) {
+            return Ok(Some(code));
+        }
+        let texts = self.record(geotiff::GEO_TEXTS).map(|data| String::from_utf8_lossy(data)).unwrap_or_default();
+        match (geotiff::stated_system(&self.geokeys(), &texts), wkt.as_deref().and_then(super::files::system_said)) {
+            (Ok(None) | Err(_), Some(unknown)) => Err(unknown),
+            (Ok(None), None) if self.is_partly_unread => Err(Unresolved::partly_unread()),
+            (by_its_keys, _) => by_its_keys,
+        }
+    }
+
+    pub(crate) fn height_unit(&self) -> Option<Stated> {
+        match self.wkt() {
+            Some(wkt) => super::wkt::height_unit(&wkt),
+            None => super::rasterbestand::stated_height_unit(&self.geokeys()),
+        }
     }
 }
 
-pub(crate) fn las_height_unit(header: &las::Header) -> Option<Stated> {
-    if let Some(wkt) = stated_wkt(header) {
-        return super::wkt::height_unit(&wkt);
-    }
-    super::rasterbestand::stated_height_unit(&geokeys(header))
+fn las_projection(path: &Path) -> Option<Projection> {
+    let reader = open_las(path).ok()?;
+    Some(Projection::stated_in(reader.header(), std::io::BufReader::new(std::fs::File::open(path).ok()?)))
 }
 
 pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, crs: &str, height_unit: f64, progress: &dyn Fn(String), visit: &mut dyn FnMut(&Sample) -> bool) -> Result<Pass, String> {

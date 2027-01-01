@@ -296,6 +296,16 @@ impl Unresolved {
         }
     }
 
+    pub(crate) fn partly_unread() -> Self {
+        Self {
+            explanation: Some(tr(
+                "niet alle gegevens achter de punten zijn te lezen, en het stelsel kan daarin staan.",
+                "not all records behind the points can be read, and the system may be in one of them."
+            ).to_owned()),
+            ..Default::default()
+        }
+    }
+
     pub(crate) fn local_numbers(name: &str, unit: f64) -> Self {
         Self {
             explanation: Some(crate::lang::tr_format!(
@@ -306,6 +316,8 @@ impl Unresolved {
             ..Default::default()
         }
     }
+
+    pub(crate) fn explanation(&self) -> Option<&str> { self.explanation.as_deref() }
 
     pub(crate) fn reason(&self, file: &str) -> String {
         if let Some(reason) = &self.explanation { return format!("{file}: {reason}"); }
