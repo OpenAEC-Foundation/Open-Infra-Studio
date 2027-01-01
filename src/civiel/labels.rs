@@ -965,7 +965,8 @@ pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, 
     api::note("bijgewerkt", updated);
     api::note("verwijderd", gone);
     api::note("ongewijzigd", same);
-    Ok(crate::lang::tr_format!("Labels bijgewerkt: {updated} bron(nen) opnieuw gelabeld, {gone} verwijderd (bron weg), {same} ongewijzigd.", "Labels updated: {updated} source(s) labelled again, {gone} removed (source gone), {same} unchanged."))
+    let unusable = super::as_profiel::unusable_designs(sources.iter().filter_map(|h| doc.get_entity(*h)));
+    Ok(crate::lang::tr_format!("Labels bijgewerkt: {updated} bron(nen) opnieuw gelabeld, {gone} verwijderd (bron weg), {same} ongewijzigd.{unusable}", "Labels updated: {updated} source(s) labelled again, {gone} removed (source gone), {same} unchanged.{unusable}"))
 }
 
 #[cfg(test)]

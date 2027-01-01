@@ -1267,9 +1267,10 @@ pub fn info() -> Result<String, String> {
     };
     api::note("leveringen", deliveries);
     api::note("overlappingen", overlaps);
+    let notes = surveys + &as_profiel::unusable_designs(doc.model_space_entities());
     Ok(tr_format!(
-        "{} as(sen), {} lengteprofiel(en), {} ontwerpprofiel(en), {} corridor(s), {} meetpunten; terrein bestaand {}, ontwerp {}.{surveys}",
-        "{} alignment(s), {} long section(s), {} design profile(s), {} corridor(s), {} survey points; existing terrain {}, design {}.{surveys}",
+        "{} as(sen), {} lengteprofiel(en), {} ontwerpprofiel(en), {} corridor(s), {} meetpunten; terrein bestaand {}, ontwerp {}.{notes}",
+        "{} alignment(s), {} long section(s), {} design profile(s), {} corridor(s), {} survey points; existing terrain {}, design {}.{notes}",
         axes.len(),
         frames.len(),
         designs.len(),

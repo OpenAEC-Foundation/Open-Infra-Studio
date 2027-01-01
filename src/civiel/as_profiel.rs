@@ -2475,6 +2475,14 @@ pub(super) fn design_of(e: &EntityType) -> Result<Vec<Pvi>, String> {
     Ok(fit_curves(&points, data_f64(e, "boog_m").unwrap_or(0.0)))
 }
 
+pub(super) fn unusable_designs<'a>(lines: impl IntoIterator<Item = &'a EntityType>) -> String {
+    let why: std::collections::BTreeSet<String> = lines.into_iter().filter(|e| super::data_value(e, "ontwerpprofiel").is_some()).filter_map(|e| design_of(e).err()).collect();
+    why.into_iter().map(|why| tr_format!(
+        " Let op: {why}. Teken daarna opnieuw wat ervan gemaakt is (corridor, labels, bladen).",
+        " Note: {why}. After that, draw again what was made from it (corridor, labels, sheets)."
+    )).collect()
+}
+
 pub(super) fn design_line<'a>(doc: &'a CadDocument, axis: Handle, axis_name: &str) -> Option<&'a EntityType> {
     doc.model_space_entities().filter(|e| super::data_value(e, "ontwerpprofiel").is_some() && made_for(e, axis, axis_name)).last()
 }
