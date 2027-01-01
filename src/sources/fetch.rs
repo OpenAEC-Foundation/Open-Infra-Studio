@@ -208,6 +208,7 @@ pub enum Note {
     FiledInOneSquare { looked_metres: f64, absent: Vec<String>, too_many: bool, older: Vec<String> },
     CodePageAssumed { says: String },
     PersonalDescriptions { objects: usize },
+    Interiors { objects: usize, called: Vec<String> },
     EarlierCompanion { says: String },
     SheetOrder { says: String },
 }

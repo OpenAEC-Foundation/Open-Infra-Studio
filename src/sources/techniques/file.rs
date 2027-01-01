@@ -1120,7 +1120,7 @@ impl Row<'_> {
         match self {
             Self::Feature(feature) => feature.into_owned(),
             Self::City(object, axes) => {
-                let one = citygml::Wholes { objects: vec![object.clone()], unread: 0 };
+                let one = citygml::Wholes { objects: vec![object.clone()], ..Default::default() };
                 city::features(one, axes).remove(0)
             }
         }
@@ -2103,11 +2103,15 @@ impl Session for Download<'_> {
             let form = self.server.height_systems().into_iter().find(|form| crs::known_frame(form).zip(crs::known_frame(file)).is_some_and(|(form, file)| form != file))?;
             Some(Note::HeightsDisagree { form, file: file.clone() })
         });
+        let interiors = match &self.opening.opened.source {
+            Source::City { model, .. } if model.interiors > 0 => Some(Note::Interiors { objects: model.interiors, called: model.interior_names.clone() }),
+            _ => None,
+        };
         let dropped = self.opening.opened.other_themes;
         let other_themes = (dropped > 0).then(|| Note::FilteredHere { field: "CityObject type".into(), dropped });
         let objects = self.opening.opened.descriptions_shortened;
         let reads_the_description = || self.server.form.meaning(&self.server.layer.name).is_some_and(|meaning| meaning.fields_read().contains("description"));
         let personal = (objects > 0 && reads_the_description()).then_some(Note::PersonalDescriptions { objects });
-        std::iter::once(copy.note()).chain(other_themes).chain(personal).chain(disagree).chain(copy.earlier()).chain(assumed.map(|says| Note::CodePageAssumed { says })).chain(nowhere).collect()
+        std::iter::once(copy.note()).chain(other_themes).chain(interiors).chain(personal).chain(disagree).chain(copy.earlier()).chain(assumed.map(|says| Note::CodePageAssumed { says })).chain(nowhere).collect()
     }
 }

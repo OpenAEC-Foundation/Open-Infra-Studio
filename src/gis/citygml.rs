@@ -75,6 +75,17 @@ pub struct Whole {
 pub struct Wholes {
     pub objects: Vec<Whole>,
     pub unread: usize,
+    pub interiors: usize,
+    pub interior_names: Vec<String>,
+}
+
+impl Wholes {
+    pub(super) fn interior(&mut self, kind: &str, id: &str) {
+        self.interiors += 1;
+        if self.interior_names.len() < crate::sources::meaning::NAMED_AT_MOST {
+            self.interior_names.push(format!("{kind} {id}").trim_end().to_owned());
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -272,8 +283,18 @@ fn told_alike(parts: Vec<serde_json::Map<String, serde_json::Value>>) -> serde_j
     alike
 }
 
-fn whole(o: Node, fallback_dim: usize, latitude_first: Option<bool>) -> Result<Option<Whole>, String> {
+fn whole(o: Node, fallback_dim: usize, latitude_first: Option<bool>, model: &mut Wholes) -> Result<Option<Whole>, String> {
     let mut polys = polygons_of(o);
+    if theme_of(local(&o)) == Theme::Building {
+        let interior = |node: &Node| matches!(local(node), "Room" | "BuildingRoom" | "BuildingFurniture");
+        let before = model.interiors;
+        for item in o.descendants().filter(interior) {
+            model.interior(local(&item), item.attributes().find(|a| a.name() == "id").map_or("", |a| a.value()));
+        }
+        if model.interiors > before {
+            polys.retain(|p| !p.ancestors().take_while(|a| *a != o && !matches!(local(a), "BuildingPart" | "BuildingInstallation" | "Storey")).any(|a| interior(&a)));
+        }
+    }
     let belongs_to = |p: &Node, name: &str| p.ancestors().take_while(|a| *a != o).any(|a| local(&a) == name);
     let owner = |p: &Node| p.ancestors().find(|a| *a == o || local(a) == "BuildingPart").map(|a| a.id());
     let footprints: std::collections::HashSet<_> = polys.iter().filter(|p| belongs_to(p, "lod0FootPrint")).map(owner).collect();
@@ -434,7 +455,8 @@ fn walk(xml: &str, progress: &dyn Fn(String), each: &mut dyn FnMut(Node, usize) 
             for object in member.children().filter(Node::is_element) {
                 objects.push(object);
                 if local(&object) == "CityObjectGroup" {
-                    objects.extend(object.descendants().filter(|n| local(n) == "groupMember").filter_map(|m| m.first_element_child()));
+                    objects.extend(object.descendants().filter(|n| local(n) == "groupMember")
+                        .flat_map(|m| m.children().filter(Node::is_element)).filter(|n| local(n) != "Role"));
                 }
             }
             for o in objects {
@@ -477,17 +499,22 @@ pub fn wholes(xml: &str, latitude_first: Option<bool>) -> Result<Wholes, String>
 }
 
 pub(crate) fn file(xml: &str, latitude_first: Option<bool>, names: &mut Vec<String>) -> Result<Wholes, String> {
-    let mut objects = Vec::new();
-    let unread = walk(xml, &|_| {}, &mut |o, fallback_dim| {
-        let found = whole(o, fallback_dim, latitude_first);
+    let mut model = Wholes::default();
+    model.unread = walk(xml, &|_| {}, &mut |o, fallback_dim| {
+        let found = whole(o, fallback_dim, latitude_first, &mut model);
         if !matches!(found, Ok(Some(_))) {
             names.extend(o.attributes().find(|a| a.name() == "id").map(|a| a.value().to_owned()));
         }
         let Some(found) = found? else { return Ok(false) };
-        objects.push(found);
+        model.objects.push(found);
         Ok(true)
+    }).map_err(|why| {
+        if model.interiors == 0 { return why; }
+        let objects = crate::sources::meaning::some_of(names, names.len());
+        let inside = crate::sources::meaning::some_of(&model.interior_names, model.interiors);
+        format!("CityGML · {objects} · {} ({inside})", crate::lang::tr("geen leesbare gebouwvorm buiten de kamers en meubels", "no readable building geometry outside rooms and furniture"))
     })?.len();
-    Ok(Wholes { objects, unread })
+    Ok(model)
 }
 
 pub fn parse(xml: &str) -> Result<CityModel, String> {

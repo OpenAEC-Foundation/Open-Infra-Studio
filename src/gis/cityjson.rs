@@ -200,14 +200,14 @@ fn apply(t: &Option<Transform>, v: &mut [[f64; 3]]) {
     }
 }
 
-fn families<'a>(doc: &'a Doc<'_>) -> Vec<Vec<&'a str>> {
+fn families<'a>(doc: &'a Doc<'_>, out: &mut Wholes) -> Vec<Vec<&'a str>> {
     #[derive(Deserialize, Default)]
     #[serde(default)]
     struct Links {
         #[serde(rename = "type")]
         kind: String,
-        parents: Vec<String>,
-        children: Vec<String>,
+        parents: Option<Vec<String>>,
+        children: Option<Vec<String>>,
     }
     let mut ids: Vec<_> = doc.objects.keys().map(String::as_str).collect();
     ids.sort_unstable();
@@ -222,12 +222,12 @@ fn families<'a>(doc: &'a Doc<'_>) -> Vec<Vec<&'a str>> {
         }
     };
     for (i, links) in links.iter().enumerate() {
-        for &child in links.children.iter().filter_map(|id| index.get(id.as_str())) {
+        for &child in links.children.iter().flatten().filter_map(|id| index.get(id.as_str())) {
             connect(i, child);
         }
     }
     for (i, links) in links.iter().enumerate() {
-        for &parent in links.parents.iter().filter_map(|id| index.get(id.as_str())) {
+        for &parent in links.parents.iter().flatten().filter_map(|id| index.get(id.as_str())) {
             connect(parent, i);
         }
     }
@@ -240,16 +240,20 @@ fn families<'a>(doc: &'a Doc<'_>) -> Vec<Vec<&'a str>> {
         let mut members = Vec::new();
         while let Some(i) = pending.pop() {
             if std::mem::replace(&mut seen[i], true) { continue; }
-            members.push(ids[i]);
+            if matches!(links[i].kind.as_str(), "BuildingRoom" | "BuildingFurniture") {
+                out.interior(&links[i].kind, ids[i]);
+            } else {
+                members.push(ids[i]);
+            }
             pending.extend(children[i].iter().rev().copied());
         }
-        families.push(members);
+        if !members.is_empty() { families.push(members); }
     }
     families
 }
 
 fn read_wholes(doc: &Doc, out: &mut Wholes, unread: &mut Vec<String>) {
-    let groups = families(doc);
+    let groups = families(doc, out);
     let results = crate::parallel::map(&groups, |group| {
         let mut failed = Vec::new();
         let mut members = group.iter().filter_map(|&id| {
@@ -261,7 +265,7 @@ fn read_wholes(doc: &Doc, out: &mut Wholes, unread: &mut Vec<String>) {
         let Some((id, root)) = members.first_mut() else { return (None, failed) };
         if root["type"] == "CityObjectGroup" && shapes(root).next().is_none() { return (None, failed); }
         let theme = match root["type"].as_str() {
-            Some("BuildingInstallation" | "BuildingConstructiveElement" | "BuildingFurniture" | "BuildingRoom")
+            Some("BuildingInstallation" | "BuildingConstructiveElement")
                 if root["parents"].as_array().is_some_and(|parents| !parents.is_empty()) => Some(super::citygml::Theme::Building),
             kind => kind.map(theme_of),
         };
