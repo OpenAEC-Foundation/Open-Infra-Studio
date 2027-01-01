@@ -194,7 +194,7 @@ fn status_named(word: &str) -> Result<Status, String> {
 }
 
 fn time_text(t: &str) -> String {
-    chrono::DateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%S%z").map(|d| d.format("%Y-%m-%d %H:%M").to_string()).unwrap_or_else(|_| t.to_string())
+    super::moment::local(t).map_or_else(|| t.to_string(), |d| d.format("%Y-%m-%d %H:%M").to_string())
 }
 
 fn language() -> &'static str {
@@ -210,6 +210,11 @@ fn say(kind: Option<&Kind>, property: &str, v: &Option<Value>) -> String {
         Value::Text(t) if property == STATUS => status_named(t).map(status_word).map(str::to_string).unwrap_or_else(|_| t.replace('_', " ")),
         Value::Text(t) if property == SHAPE && t == "source" => tr("zoals de bron levert", "as the source delivers").into(),
         Value::Text(t) if property == SHAPE => tr("in de tekening veranderd", "changed in the drawing").into(),
+        Value::Text(t) if told.is_some_and(|p| p.value_type() == ValueType::Date) => {
+            let day = super::moment::day_in(t, chrono_tz::UTC);
+            let clock = super::moment::local(t).filter(|_| day.is_none()).map(|d| d.format("%Y-%m-%d %H:%M").to_string());
+            clock.unwrap_or_else(|| super::moment::for_people(day.as_deref().unwrap_or(t), language()))
+        }
         Value::Text(t) => told.map_or_else(|| t.clone(), |p| p.text_name(t, language())),
         Value::Table(rows) => format!("{} {}", rows.len(), tr("rijen", "rows")),
         Value::Unknown(reason) => format!("{} ({})", tr("onbekend", "unknown"), serde_json::to_value(reason).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()),

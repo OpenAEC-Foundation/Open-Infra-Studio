@@ -21,6 +21,7 @@ pub mod datum;
 pub mod gis;
 pub mod import;
 pub mod basisdata;
+mod discipline;
 mod beside;
 pub mod bestand;
 mod survey;
@@ -45,6 +46,7 @@ mod words;
 mod read_back;
 pub mod nlcs;
 mod object_data;
+mod pen;
 pub mod nlcs_check;
 pub mod output;
 pub mod profielkader;
@@ -1139,7 +1141,11 @@ fn base_data(host: &mut dyn HostApi, verb: &str, arg: &str) {
     bridge::tell(host, &format!("[Open Infra] {verb} …"));
     bridge::spawn_command(move || {
         let progress = |_: String| {};
-        let result = basisdata::NlcsOptions::for_drawing().and_then(|opt| match verb.as_str() {
+        let source = match verb.as_str() {
+            "GIS_Q_BRK" => "BRK",
+            _ => basisdata::BGT_GROUP,
+        };
+        let result = basisdata::NlcsOptions::for_drawing(source).and_then(|opt| match verb.as_str() {
             "GIS_Q_BGT" => {
                 let cols: Vec<&str> = gis::bgt::GROUPS.iter().filter(|g| g.default_on).flat_map(|g| g.collections.iter().copied()).collect();
                 basisdata::bgt(&site, &cols, &opt, &progress)
@@ -1151,11 +1157,8 @@ fn base_data(host: &mut dyn HostApi, verb: &str, arg: &str) {
                 basisdata::klic(&site, std::path::Path::new(&arg), &klic)
             }
             _ => {
-                let mut info = tekenblad::SheetInfo::default();
-                if !arg.is_empty() {
-                    info.subject = arg.clone();
-                }
-                tekenblad::draw(&site, &opt, &info, tekenblad::legend_source().as_ref())
+                let info = tekenblad::SheetInfo { subject: arg.clone(), ..Default::default() };
+                tekenblad::draw(&site, &opt, info, tekenblad::source_of_a_small_drawing().as_ref(), None)
             }
         });
         match result {
@@ -1827,7 +1830,7 @@ impl OpenInfra {
                 bridge::tell(host, &format!("[Open Infra] GWSW {} …", lang::tr("riolering ophalen", "sewers")));
                 bridge::spawn_command(move || {
                     let cols: Vec<&str> = gis::gwsw::COLLECTIONS.iter().map(|(c, _)| *c).collect();
-                    match riolering::import(&site, &cols, &basisdata::NlcsOptions::default(), &|_| {}) {
+                    match riolering::import(&site, &cols, &|_| {}) {
                         Ok(m) => bridge::info(&m),
                         Err(e) => bridge::error(&format!("GWSW: {e}")),
                     }

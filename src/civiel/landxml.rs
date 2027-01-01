@@ -1023,7 +1023,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         for (key, value) in al.segs.first().into_iter().flat_map(|first| supplied(first.at(0.0).0)) {
             pairs.push((key, value));
         }
-        let d = record(&pairs);
+        let d = super::whole_record(&pairs)?;
         let mut e = EntityType::LwPolyline(poly);
         let c = e.common_mut();
         c.layer = axis_on.name.clone();
@@ -1607,7 +1607,7 @@ mod tests {
             let target = crate::bridge::Target { sender: drawing.clone(), tab_id: 143_303, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             let options = super::super::CivielOptions { point_labels: false, ..Default::default() };
             crate::bridge::with_command_context(target, None, None, || import(&path, &options, &super::super::levering::Choice::Default, &[], &|_| {}).unwrap());
-            let group = "LandXML B-XX-AM-AS-G B-XX-OG-GRENS-G B-XX-OG-HOOGTEPUNT-S B-XX-OG-TRIANGULATIE-G";
+            let group = "LandXML B-WE-AM-AS-G B-WE-OG-GRENS-G B-WE-OG-HOOGTEPUNT-S B-WE-OG-TRIANGULATIE-G";
             assert_eq!(*drawing.log.lock().unwrap(), ["begin", "record", "record", "record", &format!("LAYERGROUP ADD {group}"), &format!("LAYERGROUP NEW {group}"), "draw order", "end"]);
         });
     }

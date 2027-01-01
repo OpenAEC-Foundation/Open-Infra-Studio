@@ -410,7 +410,7 @@ fn shark_teeth(a: XY, b: XY, toward: XY, base: f64, height: f64, gap: f64) -> Ve
 fn road_of(doc: &CadDocument, h: Handle, asm: Option<&str>, meeting: Option<XY>, f: f64) -> Result<Road, String> {
     let (al, _, _) = as_profiel::axis(doc, Some(h))?;
     let (asm, found) = corridor::section_of_the_road(doc, h, &al.name, asm, meeting.map(|p| al.station_offset(p).0 / f))?;
-    let pvis = corridor::profile_of(doc, h, &al.name);
+    let pvis = corridor::profile_of(doc, h, &al.name)?;
     Ok(Road { al, asm, found, pvis })
 }
 

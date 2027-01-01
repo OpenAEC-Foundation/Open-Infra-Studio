@@ -247,7 +247,7 @@ def main():
         return r["ok"] and n >= 6, f"{n} corridors, terrein ontwerp {r['data'].get('terrein_ontwerp')}"
 
     def move_ground(dx):
-        hs = ocs.handles("B-XX-OG-TRIANGULATIE-G")
+        hs = ocs.handles("B-WE-OG-TRIANGULATIE-G")
         if hs:
             ocs.call("/entities/transform", {"handles": hs, "action": "move", "vector": [dx, 0.0, 0.0], "document_id": ocs.doc()})
             time.sleep(1)

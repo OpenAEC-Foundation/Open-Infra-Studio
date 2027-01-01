@@ -11,6 +11,7 @@ use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 use ocs_plugin_api::shm::{DocumentViewDataV4, SharedDocumentReader};
 use ocs_plugin_api::host::codec::tables::normalize_name;
 
+use crate::object_data::pieces;
 use crate::beside::Way;
 use crate::civiel::api::Reply;
 use crate::gis::crs::Position;
@@ -22,7 +23,7 @@ mod operations;
 mod refresh;
 pub(crate) use refresh::{are_around_each_other, corners, corners_read, cut, extent, object_ids, object_key, outline, same_pen, Found, LeftOut, ObjectKey, Unrecorded, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING, union};
 pub(crate) use asking::a_command_of_ours_waits_in;
-pub(crate) use operations::hidden_layers;
+pub(crate) use operations::{all_layer_names, hidden_layers};
 use asking::{Asking, HostStep, OpenCommand};
 use refresh::{Look, Origin};
 
@@ -126,24 +127,66 @@ impl PluginRequestSender for DrawingSender {
                 "the drawing was closed before the work was done",
             ).into()));
         }
+        let req = with_texts_split(req)?;
         if leaves_drawing_alone(&req) {
-            return self.asking.ask(&*self.sender, req);
+            return self.asking.ask(&*self.sender, req).map(with_texts_joined);
         }
         forget_reads(self.tab);
         let answer = self.asking.ask(&*self.sender, req);
         forget_reads(self.tab);
-        answer
+        answer.map(with_texts_joined)
     }
 
     fn post(&self, req: PluginRequest) -> Result<(), PluginRequestError> {
         if self.closed.load(Ordering::Acquire) || !self.asking.arrives_unanswered(&*self.sender)? {
             return self.request(req).map(|_| ());
         }
+        let req = with_texts_split(req)?;
         if !leaves_drawing_alone(&req) {
             forget_reads(self.tab);
         }
         self.asking.post(&*self.sender, req)
     }
+}
+
+fn with_texts_split(mut req: PluginRequest) -> Result<PluginRequest, PluginRequestError> {
+    use PluginRequest as Q;
+    let prepare = |e: &mut EntityType| {
+        pieces::fits(e)?;
+        pieces::split_texts(e);
+        Ok(())
+    };
+    match &mut req {
+        Q::AddEntity(e) | Q::UpdateEntity(e) => prepare(e),
+        Q::AddEntities(entities) | Q::UpdateEntities(entities) | Q::UpdateEntitiesTransaction { entities, .. } => entities.iter_mut().try_for_each(prepare),
+        Q::WriteRecord { record, .. } => match pieces::stored_bytes(record) {
+            bytes if bytes > pieces::RECORD_BYTES => Err(pieces::too_much(bytes, pieces::RECORD_BYTES)),
+            _ => {
+                *record = pieces::split_texts_of(std::mem::replace(record, ExtendedDataRecord::new("")));
+                Ok(())
+            }
+        },
+        _ => Ok(()),
+    }
+    .map_err(PluginRequestError)?;
+    Ok(req)
+}
+
+fn with_texts_joined(mut answer: PluginResponse) -> PluginResponse {
+    use PluginResponse as A;
+    match &mut answer {
+        A::Record(record) => *record = record.take().map(pieces::join_texts_of),
+        A::GetEntitiesBatchResult(Ok(entities)) => entities.iter_mut().flatten().for_each(pieces::join_texts),
+        A::EntityPage(Ok(page)) => page.entities.iter_mut().for_each(pieces::join_texts),
+        _ => {}
+    }
+    answer
+}
+
+pub(crate) fn entity_in(data: &[u8]) -> Option<EntityType> {
+    let mut e: EntityType = bincode::deserialize(data).ok()?;
+    pieces::join_texts(&mut e);
+    Some(e)
 }
 
 #[derive(Default)]
@@ -1111,8 +1154,9 @@ fn write_site(site: &Site) -> Result<(), String> {
         )));
     }
     if another_area {
-        let sheets = sheets();
-        if !sheets.is_empty() && no_sheet_holds(&sheets, site.drawing_rect(target().map_or(t.unit_factor, |t| t.unit_factor))) {
+        let (in_the_model, on_paper) = (sheets(), crate::tekenblad::standing::in_the_drawing());
+        let area = site.drawing_rect(target().map_or(t.unit_factor, |t| t.unit_factor));
+        if !(in_the_model.is_empty() && on_paper.is_empty()) && no_sheet_holds(&in_the_model, area) && !on_paper.iter().any(|sheet| sheet.holds(area)) {
             push_info(crate::lang::tr(
                 "Het tekenblad blijft staan waar het stond en omvat dit gebied niet. GIS_SHEET maakt een blad om dit gebied.",
                 "The drawing sheet stays where it was and does not hold this area. GIS_SHEET makes one around this area.",
@@ -1404,7 +1448,7 @@ pub(crate) fn layer_to_add(spec: &crate::nlcs::LayerSpec) -> (Option<TableOperat
         color: Some(nlcs_color(spec)),
         linetype: linetype.is_some().then(|| spec.linetype.clone()),
         lineweight: spec.lineweight.map(LineWeight::from_value),
-        description: (spec.object_id != 0).then(|| format!("NLCS object {}", spec.object_id)),
+        description: (spec.object_id != 0).then(|| format!("{}{}", crate::nlcs::DESCRIBES_AN_OBJECT, spec.object_id)),
         ..Default::default()
     };
     (linetype, config)
@@ -1417,7 +1461,7 @@ pub fn ensure_styled_layer(spec: &crate::nlcs::LayerSpec) {
         name: spec.name.clone(),
         color: Some(nlcs_color(spec)),
         lineweight: spec.lineweight.map(LineWeight::from_value),
-        description: (spec.object_id != 0).then(|| format!("NLCS object {}", spec.object_id)),
+        description: (spec.object_id != 0).then(|| format!("{}{}", crate::nlcs::DESCRIBES_AN_OBJECT, spec.object_id)),
         ..Default::default()
     };
     if let Some(operation) = create {
@@ -1532,8 +1576,13 @@ fn view_entities(decode: impl FnOnce(usize) -> bool) -> Option<(Vec<EntityType>,
         return Some((Vec::new(), Vec::new(), size));
     }
     let layers = p.layers.iter().map(|l| l.name.as_str().to_string()).collect();
-    let entities = crate::parallel::map(&p.entities, |e| bincode::deserialize(e.data.as_slice()).ok()).into_iter().flatten().collect();
+    let entities = crate::parallel::map(&p.entities, |e| entity_in(e.data.as_slice())).into_iter().flatten().collect();
     Some((entities, layers, size))
+}
+
+pub(crate) fn may_name(word: &str) -> bool {
+    let names_it = |bytes: &[u8]| bytes.windows(word.len()).any(|window| window == word.as_bytes());
+    document_reader().as_ref().and_then(|reader| reader.payload()).is_none_or(|payload| payload.entities.iter().any(|entity| names_it(&entity.data)))
 }
 
 pub(crate) fn elements_of_klic(ours: impl Fn(&EntityType) -> bool) -> Result<Vec<EntityType>, String> {
@@ -1541,13 +1590,20 @@ pub(crate) fn elements_of_klic(ours: impl Fn(&EntityType) -> bool) -> Result<Vec
 }
 
 pub(crate) fn elements_from(source: &str, ours: impl Fn(&EntityType) -> bool) -> Result<Vec<EntityType>, String> {
+    elements_marked(&format!("bron={source}"), ours)
+}
+
+pub(crate) fn own_elements() -> Result<Vec<EntityType>, String> {
+    elements_marked(XDATA_APP, |entity| entity.common().extended_data.get_record(XDATA_APP).is_some())
+}
+
+fn elements_marked(mark: &str, ours: impl Fn(&EntityType) -> bool) -> Result<Vec<EntityType>, String> {
     let in_model = serde_json::json!({ "xdata_app": XDATA_APP, "layout": "Model" });
     let mut found: Vec<EntityType> = match document_reader().as_ref().and_then(|reader| reader.payload()) {
         Some(payload) => {
-            let mark = format!("bron={source}");
             let written: Vec<&[u8]> = payload.entities.iter().map(|entity| entity.data.as_slice()).collect();
-            let from_source = |bytes: &[u8]| bytes.windows(mark.len()).any(|window| window == mark.as_bytes());
-            printed_where(&written, from_source).into_iter().map(|(entity, _)| entity).filter(&ours).collect()
+            let marked = |bytes: &[u8]| bytes.windows(mark.len()).any(|window| window == mark.as_bytes());
+            printed_where(&written, marked).into_iter().map(|(entity, _)| entity).filter(&ours).collect()
         }
         None => query(in_model)?.into_iter().filter(&ours).collect(),
     };
@@ -1582,11 +1638,16 @@ pub(crate) fn print(bytes: &[u8]) -> u64 {
 }
 
 pub(crate) fn print_of(e: &EntityType) -> u64 {
+    if pieces::has_long_text(e) {
+        let mut as_stored = e.clone();
+        pieces::split_texts(&mut as_stored);
+        return print(&bincode::serialize(&as_stored).unwrap_or_default());
+    }
     print(&bincode::serialize(e).unwrap_or_default())
 }
 
 fn printed_where(all: &[&[u8]], wanted: impl Fn(&[u8]) -> bool + Sync) -> Vec<(EntityType, u64)> {
-    crate::parallel::map(all, |bytes| wanted(bytes).then(|| Some((bincode::deserialize::<EntityType>(bytes).ok()?, print(bytes)))).flatten()).into_iter().flatten().collect()
+    crate::parallel::map(all, |bytes| wanted(bytes).then(|| Some((entity_in(bytes)?, print(bytes)))).flatten()).into_iter().flatten().collect()
 }
 
 pub(crate) fn document_of(entities: Vec<EntityType>, layers: &[String]) -> ocs_plugin_api::host::codec::CadDocument {
@@ -1617,7 +1678,7 @@ pub(crate) fn view_of(handles: &[Handle]) -> Option<Vec<Option<EntityType>>> {
     let reader = document_reader()?;
     let p = reader.payload()?;
     let wanted: HashSet<u64> = handles.iter().map(|h| h.value()).collect();
-    let found: HashMap<u64, EntityType> = p.entities.iter().filter(|e| wanted.contains(&e.handle)).filter_map(|e| Some((e.handle, bincode::deserialize::<EntityType>(e.data.as_slice()).ok()?))).collect();
+    let found: HashMap<u64, EntityType> = p.entities.iter().filter(|e| wanted.contains(&e.handle)).filter_map(|e| Some((e.handle, entity_in(e.data.as_slice())?))).collect();
     Some(handles.iter().map(|h| found.get(&h.value()).cloned()).collect())
 }
 
@@ -1680,9 +1741,18 @@ fn full_snapshot_within(wait: std::time::Duration) -> Result<Box<ocs_plugin_api:
     }
 }
 
+pub(crate) fn look_of_the_model() -> ocs_plugin_api::host::codec::entities::ViewportRenderMode {
+    let active = |drawing: ocs_plugin_api::host::codec::CadDocument| drawing.vports.iter().find(|view| view.name.eq_ignore_ascii_case("*Active")).map(|view| view.render_mode);
+    small_drawing().and_then(active).unwrap_or_default()
+}
+
+pub(crate) fn handles_brought_in() -> HashSet<Handle> {
+    ImportRecord::all().iter().flat_map(ImportRecord::handles).collect()
+}
+
 pub fn small_drawing() -> Option<ocs_plugin_api::host::codec::CadDocument> {
     view_entities(|_| false).filter(|(_, _, size)| *size < SNAPSHOT_SAFE)?;
-    Some((*full_snapshot().ok()?).into())
+    Some(drawing_in(*full_snapshot().ok()?))
 }
 
 #[allow(clippy::type_complexity)]
@@ -1694,7 +1764,13 @@ pub fn style_tables() -> Option<(
 }
 
 pub fn snapshot() -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
-    full_snapshot().map(|doc| (*doc).into())
+    full_snapshot().map(|doc| drawing_in(*doc))
+}
+
+fn drawing_in(snapshot: ocs_plugin_api::host::Document) -> ocs_plugin_api::host::codec::CadDocument {
+    let mut doc: ocs_plugin_api::host::codec::CadDocument = snapshot.into();
+    doc.entities_mut().for_each(pieces::join_texts);
+    doc
 }
 
 pub fn partial_document(handles: &[Handle], per_request: usize) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
@@ -1734,8 +1810,16 @@ pub(crate) fn visit_query_pages(mut query: serde_json::Value, page: u64, mut vis
     }
 }
 
+fn of_the_model_when_it_asks_for_an_area(query: &serde_json::Value) -> serde_json::Value {
+    let mut query = query.clone();
+    if query.get("bounds").is_some() && query.get("layout").is_none() {
+        query["layout"] = "Model".into();
+    }
+    query
+}
+
 pub(crate) fn query_page(query: &serde_json::Value) -> Result<ocs_plugin_api::host::EntityPage, String> {
-    match request(PluginRequest::QueryEntities { query: query.to_string() })? {
+    match request(PluginRequest::QueryEntities { query: of_the_model_when_it_asks_for_an_area(query).to_string() })? {
         PluginResponse::EntityPage(page) => page,
         other => Err(crate::lang::tr_format!("onverwacht antwoord op de opvraag: {other:?}", "unexpected answer to the request: {other:?}")),
     }
@@ -1775,6 +1859,7 @@ pub fn layers_touching<T: Ord + std::hash::Hash + Clone>(area: [f64; 4], layers_
         });
         tries *= 16;
     }
+    found.sort();
     Ok(found)
 }
 
@@ -2564,10 +2649,9 @@ fn record_credits_without_a_step() {
     }
 }
 
-pub fn sources_in_sight(layers: Option<&ocs_plugin_api::host::codec::tables::Table<ocs_plugin_api::host::codec::tables::Layer>>) -> Vec<String> {
+pub fn sources_in_sight(hidden: &dyn Fn(&str) -> bool) -> Vec<String> {
     let mut credits = Vec::new();
-    let hidden = |name: &String| layers.and_then(|layers| layers.get(name)).is_some_and(|layer| !layer.is_visible());
-    let in_sight = |import: &ImportRecord| import.layers.is_empty() || !import.layers.keys().all(hidden);
+    let in_sight = |import: &ImportRecord| import.layers.is_empty() || !import.layers.keys().all(|layer| hidden(layer));
     add_credits(&mut credits, ImportRecord::all().into_iter().filter(in_sight).flat_map(ImportRecord::sources));
     add_credits(&mut credits, OtherCredits::read().still_due());
     STEP_IMPORTS.with(|step| {
@@ -2586,33 +2670,75 @@ pub fn object_data<'a>(pairs: impl IntoIterator<Item = (&'a str, String)>) -> Ex
     object_data_of(XDATA_APP, pairs)
 }
 
+pub(crate) fn whole_object_data<'a>(pairs: impl IntoIterator<Item = (&'a str, String)>) -> Result<ExtendedDataRecord, String> {
+    let (record, unstorable) = every_text(XDATA_APP, pairs);
+    let bytes = object_data_bytes(&record) + unstorable.iter().map(|text| 2 * text.encode_utf16().count()).sum::<usize>();
+    if unstorable.is_empty() && bytes <= ROOM_FOR_TEXTS { Ok(record) } else { Err(pieces::too_much(bytes, ROOM_FOR_TEXTS)) }
+}
+
 pub(crate) fn object_data_of<'a>(app: &str, pairs: impl IntoIterator<Item = (&'a str, String)>) -> ExtendedDataRecord {
+    let (mut record, unstorable) = every_text(app, pairs);
+    texts_left_out().extend(unstorable.iter().map(|text| key_of(text)));
+    leave_out_what_does_not_fit(&mut record);
+    record
+}
+
+fn key_of(text: &str) -> String {
+    text.split_once('=').map_or(text, |(key, _)| key).to_owned()
+}
+
+fn every_text<'a>(app: &str, pairs: impl IntoIterator<Item = (&'a str, String)>) -> (ExtendedDataRecord, Vec<String>) {
     let mut r = ExtendedDataRecord::new(app);
+    let mut unstorable = Vec::new();
     for (k, v) in pairs {
         let v = v.replace(['\n', '\r'], " ");
         if v.trim().is_empty() {
             continue;
         }
-        let mut s = format!("{k}={}", v.trim());
-        if s.len() > 255 {
-            let mut cut = 255;
-            while !s.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            s.truncate(cut);
+        let text = format!("{k}={}", v.trim());
+        if pieces::can_be_stored(&text) {
+            r.add_value(XDataValue::String(text));
+        } else {
+            unstorable.push(text);
         }
-        r.add_value(XDataValue::String(s));
     }
-    r
+    (r, unstorable)
 }
 
-pub(crate) const OBJECT_DATA_MAX_BYTES: usize = i16::MAX as usize;
+const ROOM_FOR_WHAT_IS_ADDED_LATER: usize = 2_000;
+const ROOM_FOR_TEXTS: usize = OBJECT_DATA_MAX_BYTES - ROOM_FOR_WHAT_IS_ADDED_LATER;
+
+fn leave_out_what_does_not_fit(r: &mut ExtendedDataRecord) {
+    while object_data_bytes(r) > ROOM_FOR_TEXTS {
+        let length = |value: &XDataValue| if let XDataValue::String(text) = value { text.len() } else { 0 };
+        let Some(longest) = (0..r.values.len()).max_by_key(|i| length(&r.values[*i])) else { return };
+        if let XDataValue::String(text) = r.values.remove(longest) {
+            texts_left_out().push(key_of(&text));
+        }
+    }
+}
+
+fn texts_left_out() -> std::sync::MutexGuard<'static, Vec<String>> {
+    static LEFT_OUT: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    LEFT_OUT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(crate) fn told_of_texts_left_out() -> Option<String> {
+    let mut left_out: Vec<String> = std::mem::take(&mut *texts_left_out());
+    let times = left_out.len();
+    left_out.sort();
+    left_out.dedup();
+    (times > 0).then(|| crate::lang::tr_format!(
+        "{times} tekst(en) passen niet in de gegevens van hun object en zijn niet in de tekening gezet: {}.",
+        "{times} text(s) do not fit in the data of their object and were not put in the drawing: {}.",
+        left_out.join(", ")
+    ))
+}
+
+pub(crate) const OBJECT_DATA_MAX_BYTES: usize = pieces::RECORD_BYTES;
 
 pub(crate) fn object_data_bytes(record: &ExtendedDataRecord) -> usize {
-    record.values.iter().map(|v| match v {
-        XDataValue::String(s) => 4 + 2 * s.encode_utf16().count(),
-        _ => 25,
-    }).sum()
+    pieces::stored_bytes(record)
 }
 
 pub fn register_object_data(handle: Handle, record: ExtendedDataRecord) {
@@ -2960,6 +3086,14 @@ pub(crate) fn locked_by_hand(label: &str, layers: &[String]) -> Result<Vec<Strin
 
 pub(crate) fn remove_drawn(label: &str, entities: &[(Handle, String)]) -> Result<Vec<Handle>, String> {
     remove_drawn_as(label, entities, true, Locks::Imported)
+}
+
+pub(crate) fn remove_imported(label: &str, entities: &[(Handle, String)]) -> Result<HashSet<Handle>, String> {
+    let removed: HashSet<Handle> = remove_drawn(label, entities)?.into_iter().collect();
+    if !removed.is_empty() {
+        IMPORTED.set(true);
+    }
+    Ok(removed)
 }
 
 pub(crate) fn take_back_drawn(label: &str, handles: &[Handle]) -> Result<(), String> {
@@ -4354,7 +4488,7 @@ fn as_placed(entity: &EntityType) -> std::borrow::Cow<'_, EntityType> {
     use std::borrow::Cow;
 
     if let EntityType::Insert(i) = entity {
-        if !i.attributes.is_empty() && i.attributes.iter().all(|a| a.value.is_empty()) && crate::nlcs::is_bgt_block(&i.block_name) {
+        if !i.attributes.is_empty() && i.attributes.iter().all(|a| a.value.is_empty()) && crate::nlcs::is_official_symbol(&i.block_name) {
             let mut symbol = i.clone();
             symbol.attributes.clear();
             return Cow::Owned(EntityType::Insert(symbol));
@@ -4547,11 +4681,7 @@ pub(crate) fn sheets_were_made_again() {
 }
 
 pub(crate) fn sheet_around(area: [f64; 4]) -> Vec<EntityType> {
-    let all = sheets();
-    let boxed = |part: &EntityType| {
-        let around = part.as_entity().bounding_box();
-        [around.min.x, around.min.y, around.max.x, around.max.y]
-    };
+    let all = sheets_that(|sheet| sheet.service.as_deref().and_then(corners_read).is_none_or(|of| are_around_each_other(of, area)));
     let within = |inner: [f64; 4], outer: [f64; 4]| inner[0] >= outer[0] && inner[1] >= outer[1] && inner[2] <= outer[2] && inner[3] <= outer[3];
     let frames = |layer: &str| all.iter().filter(|part| part.common().layer.contains(layer)).map(boxed).collect::<Vec<_>>();
     let maps: Vec<_> = frames("TEKENBLAD_DEELKADER").into_iter().filter(|map| are_around_each_other(*map, area)).collect();
@@ -4559,8 +4689,39 @@ pub(crate) fn sheet_around(area: [f64; 4]) -> Vec<EntityType> {
     all.iter().filter(|part| sheets.iter().any(|sheet| within(boxed(part), *sheet))).cloned().collect()
 }
 
+fn boxed(part: &EntityType) -> [f64; 4] {
+    let around = part.as_entity().bounding_box();
+    [around.min.x, around.min.y, around.max.x, around.max.y]
+}
+
+pub(crate) fn layers_of_the_sheets_beside(area: [f64; 4]) -> Result<HashSet<String>, String> {
+    let sheets = sheets();
+    let is_a_map_beside = |part: &EntityType| {
+        let map = boxed(part);
+        part.common().layer.contains("TEKENBLAD_DEELKADER") && map[0] < map[2] && map[1] < map[3] && !are_around_each_other(map, area)
+    };
+    if !sheets.iter().any(is_a_map_beside) {
+        return Ok(HashSet::new());
+    }
+    let parts: HashSet<Handle> = sheets.iter().map(|part| part.common().handle).collect();
+    let mut layers: HashSet<String> = sheets.into_iter().map(|part| part.common().layer.to_uppercase()).collect();
+    for layer in layers.clone().iter().filter(|layer| !layer.contains("TEKENBLAD_")) {
+        visit_query(serde_json::json!({"layer": layer, "layout": "Model"}), |e| {
+            if !parts.contains(&e.common().handle) {
+                layers.remove(layer);
+            }
+            Ok(())
+        })?;
+    }
+    Ok(layers)
+}
+
 fn sheets() -> Vec<EntityType> {
-    let handles = ImportRecord::all().iter().filter(|import| import.source == SHEET_GROUP).flat_map(ImportRecord::handles).collect::<Vec<_>>();
+    sheets_that(|_| true)
+}
+
+fn sheets_that(is_one: impl Fn(&ImportRecord) -> bool) -> Vec<EntityType> {
+    let handles = ImportRecord::all().iter().filter(|import| import.source == SHEET_GROUP && is_one(import)).flat_map(ImportRecord::handles).collect::<Vec<_>>();
     let elements: Vec<(Handle, usize)> = handles.into_iter().map(|handle| (handle, UNKNOWN_SIZE)).collect();
     entities_bounded(&elements).unwrap_or_default().into_iter().flatten().collect()
 }
@@ -4574,7 +4735,7 @@ fn tell_once_that_the_sheets_stay() {
     if shared().lock().unwrap().told_that_the_sheet_stays.contains(&this_drawing()) {
         return;
     }
-    let standing = [("GIS_SHEET", !sheets().is_empty()), ("CIV_SHEETS", crate::civiel::bladen::any())];
+    let standing = [("GIS_SHEET", !sheets().is_empty() || !crate::tekenblad::standing::in_the_drawing().is_empty()), ("CIV_SHEETS", crate::civiel::bladen::any())];
     let commands: Vec<&str> = standing.into_iter().filter(|(_, stands)| *stands).map(|(command, _)| command).collect();
     if commands.is_empty() {
         return;
@@ -5586,6 +5747,15 @@ pub(crate) fn show(sight: &Sight) {
         Some([w, s, e, n]) => drop(zoom_window([w, s], [e, n])),
         None => zoom_extents(),
     }
+}
+
+pub(crate) fn show_paper([wide, high]: [f64; 2]) {
+    let beside = wide.max(high) / 50.0;
+    let _ = zoom_keeping_selection(&format!("ZOOM W {},{} {},{}", -beside, -beside, wide + beside, high + beside));
+}
+
+pub(crate) fn show_whole_sheet() {
+    let _ = zoom_keeping_selection("ZOOMEXTENTS");
 }
 
 pub(crate) fn show_project_area() {
@@ -7165,10 +7335,11 @@ mod layer_group_tests {
             imported(None, "Bestand-survey.csv", "GIS-SURVEY");
             append_entities("NLCS-tekenblad", Some(SHEET_GROUP), vec![on("B-XX-AL-TEKENBLAD_KADER-G")], &[]).unwrap();
             let mut layers = drawing.doc.lock().unwrap().layers.clone();
-            assert_eq!(sources_in_sight(Some(&layers)), ["© Map makers", "survey.csv"]);
+            let in_sight = |layers: &ocs_plugin_api::host::codec::tables::Table<ocs_plugin_api::host::codec::tables::Layer>| sources_in_sight(&|layer| layers.get(layer).is_some_and(|layer| !layer.is_visible()));
+            assert_eq!(in_sight(&layers), ["© Map makers", "survey.csv"]);
             credited("again", ["© Map makers".to_owned()], || Ok(())).unwrap();
             layers.get_mut("GIS-MAP").unwrap().turn_off();
-            assert_eq!(sources_in_sight(Some(&layers)), ["survey.csv"]);
+            assert_eq!(in_sight(&layers), ["survey.csv"]);
             let told = || drawing.info.lock().unwrap().iter().filter(|line| line.contains("GIS_SHEET")).count();
             assert_eq!(told(), 0);
             imported(None, "Bestand-kerbs.csv", "GIS-KERBS");

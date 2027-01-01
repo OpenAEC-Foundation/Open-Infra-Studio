@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType};
 
-use crate::basisdata::{self, BgtKey, NlcsOptions, StreetNames, STREET_NAMES};
+use crate::basisdata::{self, Before, BgtKey, NlcsOptions, StreetNames, STREET_NAMES};
 use crate::bridge::{self, Imported};
 use crate::emit;
 use crate::gis::bgt;
@@ -70,6 +70,10 @@ impl Drawn {
         self.pieces.iter().all(is_retired)
     }
 
+    fn status(&self) -> Option<crate::nlcs::Status> {
+        self.pieces.iter().find_map(|e| crate::nlcs::parse_layer(&e.common().layer).ok()).map(|layer| layer.status)
+    }
+
     fn reaches(&self, area: Rect) -> bool {
         self.pieces.iter().any(|e| bridge::reaches(e, area))
     }
@@ -128,7 +132,8 @@ fn update_drawing(
     drawn.values_mut().for_each(|d| d.judge(&imported));
     let existing = drawn.values().filter(|d| !d.by_hand && !d.retired()).flat_map(|d| &d.pieces);
     let scale = basisdata::bgt_scale(existing, f).unwrap_or(opt.scale);
-    let opt = &NlcsOptions { scale, ..opt.clone() };
+    let discipline = crate::discipline::Disciplines::of(doc.entities()).of_source(basisdata::BGT_GROUP).to_owned();
+    let opt = &NlcsOptions { scale, discipline, ..opt.clone() };
     let collections: HashSet<String> = drawn.keys().map(|(collection, _)| collection.clone()).filter(|c| !c.is_empty()).collect();
     let cols: Vec<&str> = collections.iter().map(String::as_str).collect();
     let fresh = fetch(&cols)?;
@@ -138,7 +143,7 @@ fn update_drawing(
     let mut seen: HashSet<BgtKey> = HashSet::new();
     let mut left_the_area = 0;
     let mut redraw: Vec<(String, Vec<Feature>)> = Vec::new();
-    let mut within: HashMap<BgtKey, Rect> = HashMap::new();
+    let mut before: HashMap<BgtKey, Before> = HashMap::new();
     let mut replacements: BTreeMap<BgtKey, &Drawn> = BTreeMap::new();
     let mut old_circles = false;
     let (mut added, mut same, mut yours, mut outdated) = (0, 0, 0, 0);
@@ -169,12 +174,17 @@ fn update_drawing(
                 todo.push(feat.clone());
                 continue;
             };
-            within.insert(key.clone(), around);
+            before.insert(key.clone(), Before { area: around, status: d.status().unwrap_or(opt.status) });
             let symbol = |props: &serde_json::Map<_, _>| {
                 let id = crate::nlcs::bgt_lookup(collection, props).and_then(|(_, symbol)| symbol);
                 basisdata::bgt_symbol(id, opt, f)
             };
+            let object = crate::nlcs::bgt_lookup(collection, &feat.props).map(|(object, _)| object).or_else(|| crate::nlcs::bgt_default(collection));
+            let another_object = |e: &EntityType| crate::object_data::value(e, "nlcs").zip(object).is_some_and(|(saved, now)| saved != now.to_string());
             let unchanged = || {
+                if d.pieces.iter().any(another_object) {
+                    return false;
+                }
                 let different_symbol = |e: &EntityType| match e {
                     EntityType::Insert(i) => i.block_name != symbol(&feat.props).0,
                     EntityType::Circle(_) => {
@@ -199,8 +209,8 @@ fn update_drawing(
                         .chain(emit::markers(points, "", opt.paper(basisdata::LEGACY_MARKER_MM, f), None))
                         .chain(points.iter().map(|&p| emit::symbol(p, block, scale, "", None))))
                     .map(|e| bridge::geometry_print(&e)).collect();
-                let before: HashSet<u64> = d.pieces.iter().filter_map(|e| imported.as_drawn(e.common().handle)).map(|was| was.print).collect();
-                outdated += usize::from(!before.is_subset(&as_drawn));
+                let was: HashSet<u64> = d.pieces.iter().filter_map(|e| imported.as_drawn(e.common().handle)).map(|was| was.print).collect();
+                outdated += usize::from(!was.is_subset(&as_drawn));
             } else if bgt::is_label(collection) && !d.retired() {
                 if label_erased() {
                     added += 1;
@@ -234,7 +244,7 @@ fn update_drawing(
         todo.retain(|feat| {
             let Some((name, _)) = bgt::label(collection, feat) else { return true };
             let key = feat.props.get("lokaal_id").and_then(|v| v.as_str()).map(|id| (collection.clone(), id.to_owned()));
-            let around = key.as_ref().and_then(|key| within.get(key).copied()).unwrap_or(area);
+            let around = key.as_ref().and_then(|key| before.get(key)).map_or(area, |before| before.area);
             let (_, places) = vector::feature_within(site, feat, &*to_site, f, opt.clip.then_some(around));
             let room = places.into_iter().any(|at| names.finds_room(&name, at));
             if !room && key.and_then(|key| replacements.remove(&key)).is_none() {
@@ -249,7 +259,7 @@ fn update_drawing(
         let placed = if redraw.is_empty() {
             String::new()
         } else {
-            basisdata::bgt_place_with(site, &redraw, opt, &within, |layers, confirmed| {
+            basisdata::bgt_place_with(site, &redraw, opt, &before, |layers, confirmed| {
                 let originals: Vec<_> = replacements.iter()
                     .filter(|(key, _)| confirmed.contains(*key))
                     .flat_map(|(_, d)| {
@@ -369,6 +379,31 @@ mod tests {
             assert_eq!(doc.get_entity(originals[0]).is_some(), reject_batch);
             assert_eq!(result.is_err(), reject_batch, "{result:?}");
         }
+    }
+
+    #[test]
+    fn an_update_keeps_the_status_an_object_was_drawn_with() {
+        crate::settings::with_test_file(|| {
+            let site = Site::default();
+            let design = NlcsOptions { status: nlcs::Status::N, clip: false, ..NlcsOptions::default() };
+            let street = |width: f64| {
+                let mut road = Feature::default();
+                road.props.insert("lokaal_id".into(), "road".into());
+                road.push_area([vec![[site.origin_e, site.origin_n], [site.origin_e + width, site.origin_n], [site.origin_e + width, site.origin_n + 5.0]]].into_iter());
+                vec![("wegdeel".to_string(), vec![road])]
+            };
+            let drawing = Arc::new(Drawing::new(CadDocument::new(), false));
+            let target = bridge::Target { sender: drawing.clone(), tab_id: 143_204, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+            let layers = || drawing.doc.lock().unwrap().model_space_entities().map(|e| e.common().layer.clone()).collect::<Vec<_>>();
+            bridge::with_command_context(target, None, None, || {
+                basisdata::bgt_place(&site, &street(10.0), &design).unwrap();
+                let before = layers();
+                let doc = drawing.doc.lock().unwrap().clone();
+                update_drawing(&site, &NlcsOptions { clip: false, ..NlcsOptions::default() }, 1.0, &doc, |_| Ok(street(20.0)), &|_| {}).unwrap();
+                assert!(before[0].starts_with("N-"), "{before:?}");
+                assert_eq!(layers(), before);
+            });
+        });
     }
 
     #[test]

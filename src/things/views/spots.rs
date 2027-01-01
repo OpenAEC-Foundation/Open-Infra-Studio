@@ -325,7 +325,7 @@ mod tests {
     const PAPER_MM: f64 = 0.5;
 
     fn looks() -> Looks {
-        Looks { standard: super::super::Standard::Neutral, scale: 500.0, unit_factor: 1.0, language: "en", dotted: false }
+        Looks { standard: super::super::Standard::Neutral, scale: 500.0, unit_factor: 1.0, language: "en", dotted: false, discipline: crate::discipline::USUAL }
     }
 
     fn label(of: XY) -> EntityType {

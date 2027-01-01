@@ -39,7 +39,7 @@ Alle coördinaten zijn **projectcoördinaten in de eenheid van het projectstelse
 | `GIS_INFRA_INSPECT [INSTANCE=...]` | Objecten, opgeslagen parameters, poorten, vlakrandpunten en waarschuwingen lezen |
 | `GIS_INFRA_UPDATE INSTANCE=... LENGTH=...` | Een of meer bestaande parameters wijzigen; aangesloten kinderen volgen |
 
-Optioneel bij plaatsing: `STATUS=B|N|T|V`, `DISCIPLINE=XX`, `SCALE=500`, `ROTATION=0`. Parameters staan in de catalogus en gebruiken hun sleutel als argument: bijvoorbeeld `LENGTH`, `WIDTH`, `HEIGHT`, `DIAMETER`, `SLOPE`, `ANGLE`, `OUT_DIAMETER`. Onbekende sleutels, niet-eindige getallen en waarden buiten de grenzen leveren een fout op.
+Optioneel bij plaatsing: `STATUS=B|N|T|V`, `DISCIPLINE=WE`, `SCALE=500`, `ROTATION=0`. Parameters staan in de catalogus en gebruiken hun sleutel als argument: bijvoorbeeld `LENGTH`, `WIDTH`, `HEIGHT`, `DIAMETER`, `SLOPE`, `ANGLE`, `OUT_DIAMETER`. Onbekende sleutels, niet-eindige getallen en waarden buiten de grenzen leveren een fout op.
 
 Voor automatisering voeg je `ID=verzoeknaam` toe; het bestaande resultaatprotocol retourneert `data.infra` voor plaatsing, inspectie en bijwerken, en `data.items` voor de catalogus. Gebruik de teruggegeven instantie-ID's en poortnamen. Tekenstatus en documentstatus zijn verschillende gegevens; een verplaatst bestaand object is geen extra NLCS-status.
 

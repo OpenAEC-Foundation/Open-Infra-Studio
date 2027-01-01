@@ -149,6 +149,8 @@ fn an_area_started_in_a_keeps_its_site_after_callbacks_resume_with_b_active() {
                     A::EntityPage(Ok(ocs_plugin_api::host::EntityPage { entities: Vec::new(), count: 0, next_offset: None }))
                 }
                 Q::ReadXRecords { reads } => A::ReadXRecordsResult(Ok(reads.iter().map(|_| Err("absent".into())).collect())),
+                Q::OpenDocumentViewV4 { .. } | Q::DocumentSnapshot => A::Error("no drawing in the test host".into()),
+                Q::CloseDocumentViewV4 { .. } => A::Ok,
                 Q::PushInfo(_) => { self.done.send(()).unwrap(); A::Ok }
                 Q::BeginUndoGroup { .. } | Q::EndUndoGroup => A::Ok,
                 Q::RunCommand { .. } => A::CommandResult(Ok(ocs_plugin_api::host::CommandOutcome { status: "completed".into(), ..Default::default() })),

@@ -54,7 +54,8 @@ const MAP_H: f32 = 360.0;
 const MOST_OF_THE_WINDOW_FOR_AN_ANSWER: f32 = 0.35;
 
 fn plot_scales() -> &'static [f64] {
-    if crate::settings::things() { tekenblad::PLOT_SCALES } else { &tekenblad::PLOT_SCALES[..6] }
+    const SCALES: &[f64] = &[100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0, 25_000.0, 50_000.0, 100_000.0];
+    if crate::settings::things() { SCALES } else { &SCALES[..6] }
 }
 
 fn fonts_with_arrows() -> egui::FontDefinitions {
@@ -901,7 +902,7 @@ enum KlicPart {
 
 struct NlcsPage {
     status: Status,
-    discipline: String,
+    discipline: Option<String>,
     scale: f64,
     object_data: bool,
     labels: bool,
@@ -929,7 +930,7 @@ impl Default for NlcsPage {
         let o = NlcsOptions::for_map();
         Self {
             status: o.status,
-            discipline: o.discipline,
+            discipline: None,
             scale: o.scale,
             object_data: o.object_data,
             labels: o.labels,
@@ -956,7 +957,8 @@ impl Default for NlcsPage {
 
 impl NlcsPage {
     fn options(&self) -> NlcsOptions {
-        NlcsOptions { status: self.status, discipline: self.discipline.clone(), scale: self.scale, object_data: self.object_data, labels: self.labels, clip: self.clip }
+        let discipline = self.discipline.clone().unwrap_or_else(|| NlcsOptions::default().discipline);
+        NlcsOptions { status: self.status, discipline, scale: self.scale, object_data: self.object_data, labels: self.labels, clip: self.clip }
     }
     fn klic_options(&self) -> KlicOptions {
         let mut nlcs = self.options();
@@ -2909,18 +2911,22 @@ impl App {
                 });
                 ui.end_row();
                 let disciplines = nlcs::disciplines();
-                let combo = |ui: &mut egui::Ui, id: &str, value: &mut String| {
-                    let current = disciplines.iter().find(|d| d.0 == value.as_str()).map(|d| format!("{} — {}", d.0, d.1)).unwrap_or(value.clone());
-                    egui::ComboBox::from_id_salt(id).width(260.0).selected_text(current).show_ui(ui, |ui| {
-                        for (c, d) in disciplines {
-                            ui.selectable_value(value, c.to_string(), format!("{c} — {d}"));
-                        }
-                    });
-                };
+                let of_code = |code: &str| disciplines.iter().find(|d| d.0 == code).map(|d| format!("{} — {}", d.0, d.1)).unwrap_or(code.to_owned());
                 ui.label(tr("Discipline BGT/BRK", "BGT/BRK discipline"));
-                combo(ui, "nlcs_disc", &mut self.nlcs.discipline);
+                let as_drawn = tr("Zoals in de tekening, anders WE", "As in the drawing, otherwise WE");
+                let shown = self.nlcs.discipline.as_ref().map_or_else(|| as_drawn.to_owned(), |chosen| of_code(chosen));
+                egui::ComboBox::from_id_salt("nlcs_disc").width(260.0).selected_text(shown).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.nlcs.discipline, None, as_drawn);
+                    for (c, d) in disciplines {
+                        ui.selectable_value(&mut self.nlcs.discipline, Some(c.to_string()), format!("{c} — {d}"));
+                    }
+                });
                 ui.label(tr("Discipline KLIC", "KLIC discipline"));
-                combo(ui, "nlcs_disc_klic", &mut self.nlcs.klic_discipline);
+                egui::ComboBox::from_id_salt("nlcs_disc_klic").width(260.0).selected_text(of_code(&self.nlcs.klic_discipline)).show_ui(ui, |ui| {
+                    for (c, d) in disciplines {
+                        ui.selectable_value(&mut self.nlcs.klic_discipline, c.to_string(), format!("{c} — {d}"));
+                    }
+                });
                 ui.end_row();
             });
             ui.horizontal(|ui| {
@@ -2928,7 +2934,7 @@ impl App {
                 ui.checkbox(&mut self.nlcs.labels, tr("Teksten: straatnamen, huisnummers, perceelnummers, leidinglabels", "Labels: street names, house numbers, parcel numbers, utility lines"));
                 ui.checkbox(&mut self.nlcs.clip, tr("Bijsnijden op het importgebied", "Clip to the import area"));
             });
-            ui.label(RichText::new(tr("Laagnaam: STATUS-DISCIPLINE-HOOFDGROEP-OBJECT-ELEMENT, bijv. B-XX-VH-GESLOTENVERHARDING_ASFALT-G. Lijntypen in papier-mm met de lijntypeschaal van de tekenschaal; teksten krijgen de stijl van hun objectlaag, de teksten van het tekenblad volgen de NLCS-tekstklassen.", "Layer name: STATUS-DISCIPLINE-MAIN GROUP-OBJECT-ELEMENT, e.g. B-XX-VH-GESLOTENVERHARDING_ASFALT-G. Linetypes use paper millimetres and scale with the drawing. Labels use their object layer's text style. Sheet text follows NLCS text classes.")).small().weak());
+            ui.label(RichText::new(tr("Laagnaam: STATUS-DISCIPLINE-HOOFDGROEP-OBJECT-ELEMENT, bijv. B-WE-VH-GESLOTENVERHARDING_ASFALT-G. Lijntypen in papier-mm met de lijntypeschaal van de tekenschaal; teksten krijgen de stijl van hun objectlaag, de teksten van het tekenblad volgen de NLCS-tekstklassen.", "Layer name: STATUS-DISCIPLINE-MAIN GROUP-OBJECT-ELEMENT, e.g. B-WE-VH-GESLOTENVERHARDING_ASFALT-G. Linetypes use paper millimetres and scale with the drawing. Labels use their object layer's text style. Sheet text follows NLCS text classes.")).small().weak());
         });
 
         ui.columns(2, |cols| {
@@ -2942,8 +2948,8 @@ impl App {
             });
             group(&mut cols[1], tr("Tekenblad", "Drawing sheet"), |ui| {
                 ui.checkbox(&mut self.nlcs.sheet, tr("Kader, titelblok, legenda, noordpijl, schaalbalk en RD-kruisen", "Border, title block, legend, north arrow, scale bar and RD grid crosses"));
-                let (paper, _, _) = tekenblad::paper_for(&site, self.nlcs.scale);
-                ui.label(RichText::new(tr_format!("Formaat bij 1:{}: {paper} liggend", "Paper at 1:{}: {paper} landscape", self.nlcs.scale)).small().weak());
+                let paper = tekenblad::Page::at_scale(&site, self.nlcs.scale).named();
+                ui.label(RichText::new(tr_format!("Formaat bij 1:{}: {paper}", "Paper at 1:{}: {paper}", self.nlcs.scale)).small().weak());
                 egui::Grid::new("sheet").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
                     ui.label("Project");
                     ui.add(egui::TextEdit::singleline(&mut self.nlcs.info.project).hint_text(site.label.as_str()).desired_width(240.0));
@@ -3070,7 +3076,7 @@ impl App {
         button_bar(ui, |ui| {
             if ui.add_enabled(anything && !busy, primary_button(tr("BGT en kadaster importeren", "Import BGT and cadastre"))).clicked() {
                 let cached = self.nlcs.fetched.take().filter(|f| f.0 == collections && f.1 == brk);
-                let (opt, sheet, info) = (self.nlcs.options(), self.nlcs.sheet, self.nlcs.info.clone());
+                let (opt, chosen, sheet, info) = (self.nlcs.options(), self.nlcs.discipline.is_some(), self.nlcs.sheet, self.nlcs.info.clone());
                 let (s, cols) = (site.clone(), collections.clone());
                 self.nlcs.run = Some(Job::drawing(tr("Basisdata…", "Reference data…"), move |p| {
                     let (bgt_data, cad) = match cached {
@@ -3081,7 +3087,10 @@ impl App {
                             (b, c)
                         }
                     };
-                    let source = if sheet { tekenblad::legend_source() } else { None };
+                    let source = if sheet { tekenblad::source_of_a_small_drawing() } else { None };
+                    let in_drawing = if chosen { None } else { Some(crate::discipline::Disciplines::in_the_drawing()?) };
+                    let of = |source: &str| in_drawing.as_ref().map_or_else(|| opt.clone(), |disciplines| opt.clone().as_in(disciplines, source));
+                    let (opt, cadastre) = (of(basisdata::BGT_GROUP), of("BRK"));
                     let done = bridge::with_import_undo(tr("Basisdata importeren", "Import reference data"), || {
                         let mut done = Vec::new();
                         if !bgt_data.is_empty() {
@@ -3090,11 +3099,11 @@ impl App {
                         }
                         if let Some(c) = cad {
                             p(tr("Kadaster tekenen…", "Drawing cadastral features…").into());
-                            done.push(basisdata::cadastre_place(&s, &c, &opt)?);
+                            done.push(basisdata::cadastre_place(&s, &c, &cadastre)?);
                         }
                         if sheet {
                             p(tr("Tekenblad…", "Drawing sheet…").into());
-                            done.push(tekenblad::draw(&s, &opt, &info, source.as_ref())?);
+                            done.push(tekenblad::draw(&s, &opt, info, source.as_ref(), Some(opt.scale))?);
                         }
                         Ok(done)
                     })?;
@@ -3668,9 +3677,9 @@ impl App {
             return;
         };
         let q = if self.hoev.annotation && !self.hoev.per_object { q } else { q.without_annotation() };
-        let rows = if self.hoev.per_object { hoeveelheden::per_object(&q) } else { q.rows.clone() };
         let looks = q.looks();
-        let rows: Vec<_> = rows.into_iter().filter(|r| r.is_found_by(&self.hoev.filter)).collect();
+        let words = &self.hoev.filter;
+        let rows = if self.hoev.per_object { hoeveelheden::per_object_found_by(&q, words) } else { q.rows.iter().filter(|r| r.is_found_by(words)).cloned().collect() };
         group(ui, &tr_format!("Resultaat — {} elementen in {} regels{}", "Result — {} entities in {} rows{}", rows.iter().map(|r| r.count).sum::<usize>(), rows.len(), if q.from_selection { tr(" (selectie)", " (selection)") } else { "" }), |ui| {
             list_frame(ui, 520.0, "quantities", |ui| {
                 egui::Grid::new("q").num_columns(8).striped(true).spacing([14.0, 5.0]).show(ui, |ui| {
@@ -3751,7 +3760,7 @@ impl App {
             }
         }
         page_header(ui, "axis", tr("Civiel — instellingen", "Civil design — settings"), tr("Civiele ontwerptools op het tabblad Civiel: meetpunten, terrein (TIN), assen, profielen en grondverzet. De instellingen gelden ook voor de knoppen in het lint.", "Civil design tools on the Civil design tab: survey points, terrain (TIN), alignments, profiles and earthworks. These settings also apply to the ribbon tools."));
-        let before = civiel::settings();
+        let before = civiel::as_chosen();
         let mut o = before.clone();
         let offsets = offsets.get_or_insert_with(|| offsets_text(&o.offsets));
         let num = |ui: &mut egui::Ui, v: &mut f64, lo: f64, hi: f64, speed: f64, suffix: &str| {

@@ -157,7 +157,7 @@ enum Form {
 fn marker(entity: &EntityType) -> Option<[f64; 2]> {
     match entity {
         EntityType::Circle(c) => Some([c.center.x, c.center.y]),
-        EntityType::Insert(i) if crate::basisdata::is_bgt_symbol(&i.block_name) => Some([i.insert_point.x, i.insert_point.y]),
+        EntityType::Insert(i) if crate::basisdata::is_imported_symbol(&i.block_name) => Some([i.insert_point.x, i.insert_point.y]),
         _ => None,
     }
 }
@@ -1425,8 +1425,12 @@ impl<'a> Judged<'a> {
                 asked_again(now, &before, &delivery.asked) == Some(true) && delivery.area.is_none_or(|area| reach(now, area) == Reach::Inside)
             }).map(|(handle, ..)| handle).collect()
         };
-        let given_up = self.imports.iter().zip(&self.relations.of_record)
-            .map(|(import, relation)| if *relation == Relation::Same { no_longer(import) } else { HashSet::new() }).collect();
+        let the_object_goes = delivery.one_object_around.is_some() && entities.is_empty();
+        let given_up = self.imports.iter().zip(&self.relations.of_record).map(|(import, relation)| match relation {
+            Relation::Same if the_object_goes => import.shared_handles().collect(),
+            Relation::Same => no_longer(import),
+            _ => HashSet::new(),
+        }).collect();
         let (own, of_another): (Vec<_>, Vec<_>) = standing.into_iter().partition(|(_, (own, _))| *own);
         let noted = |elements: Vec<(Handle, (bool, Vec<String>))>| elements.into_iter().map(|(handle, (_, own_values))| (handle, asked.clone(), own_values)).collect();
         Shares { own: noted(own), of_another: noted(of_another), given_up }
