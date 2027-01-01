@@ -204,25 +204,31 @@ fn families<'a>(doc: &'a Doc<'_>) -> Vec<Vec<&'a str>> {
     #[derive(Deserialize, Default)]
     #[serde(default)]
     struct Links {
+        #[serde(rename = "type")]
+        kind: String,
         parents: Vec<String>,
         children: Vec<String>,
     }
     let mut ids: Vec<_> = doc.objects.keys().map(String::as_str).collect();
     ids.sort_unstable();
     let links = crate::parallel::map(&ids, |id| serde_json::from_str::<Links>(doc.objects[*id].get()).unwrap_or_default());
-    let index: HashMap<_, _> = ids.iter().copied().enumerate().map(|(i, id)| (id, i)).collect();
     let mut children = vec![Vec::new(); ids.len()];
     let mut has_parent = vec![false; ids.len()];
+    let index: HashMap<_, _> = ids.iter().copied().enumerate().map(|(i, id)| (id, i)).collect();
+    let mut connect = |parent: usize, child: usize| {
+        if links[parent].kind != "CityObjectGroup" && links[child].kind != "CityObjectGroup" {
+            children[parent].push(child);
+            has_parent[child] = true;
+        }
+    };
     for (i, links) in links.iter().enumerate() {
         for &child in links.children.iter().filter_map(|id| index.get(id.as_str())) {
-            children[i].push(child);
-            has_parent[child] = true;
+            connect(i, child);
         }
     }
     for (i, links) in links.iter().enumerate() {
         for &parent in links.parents.iter().filter_map(|id| index.get(id.as_str())) {
-            children[parent].push(i);
-            has_parent[i] = true;
+            connect(parent, i);
         }
     }
     let roots = (0..ids.len()).filter(|&i| !has_parent[i]);
@@ -253,6 +259,7 @@ fn read_wholes(doc: &Doc, out: &mut Wholes, unread: &mut Vec<String>) {
             }
         }).collect::<Vec<_>>();
         let Some((id, root)) = members.first_mut() else { return (None, failed) };
+        if root["type"] == "CityObjectGroup" && shapes(root).next().is_none() { return (None, failed); }
         let theme = match root["type"].as_str() {
             Some("BuildingInstallation" | "BuildingConstructiveElement" | "BuildingFurniture" | "BuildingRoom")
                 if root["parents"].as_array().is_some_and(|parents| !parents.is_empty()) => Some(super::citygml::Theme::Building),
@@ -429,16 +436,19 @@ mod tests {
         use uuid::Uuid;
 
         let text = r#"{"type":"CityJSON","CityObjects":{
+            "district":{"type":"CityObjectGroup","children":["house","annex"]},
+            "annex":{"type":"Building","geometry":[{"type":"MultiSurface","lod":"2","boundaries":[[[8,9,10]]]}]},
             "house":{"type":"Building","children":["wing"]},
             "wing":{"type":"BuildingPart","parents":["house"],"children":["stack"],
                 "geometry":[{"type":"MultiSurface","lod":"2","boundaries":[[[0,1,2,3]]]}]},
             "stack":{"type":"BuildingInstallation","parents":["wing"],
                 "geometry":[{"type":"MultiSurface","lod":"2","boundaries":[[[4,5,6,7]]]}]}
-        },"vertices":[[0,0,7],[10,0,7],[10,8,7],[0,8,7],[2,2,10],[4,2,10],[4,4,10],[2,4,10]]}"#;
+        },"vertices":[[0,0,7],[10,0,7],[10,8,7],[0,8,7],[2,2,10],[4,2,10],[4,4,10],[2,4,10],[20,0,4],[25,0,4],[20,5,4]]}"#;
         let features = city::features(wholes(text).unwrap(), city::Axes { crs: Some("EPSG:28992"), north_first: false });
-        assert_eq!(features.len(), 1);
-        assert_eq!(features[0]["id"], "house");
-        let body = body::Body::read(&features[0][city::BODY], 1.0, None).unwrap();
+        assert_eq!(features.len(), 2);
+        assert_eq!(features[0]["id"], "annex");
+        assert_eq!(features[1]["id"], "house");
+        let body = body::Body::read(&features[1][city::BODY], 1.0, None).unwrap();
         let outline = Placed::Areas(vec![vec![vec![[0., 0.], [10., 0.], [10., 8.], [0., 8.]]]]);
         let kinds = Kinds::shipped().unwrap();
         let looks = Looks::new(crate::localisation::Region::Netherlands, 500., 1.);

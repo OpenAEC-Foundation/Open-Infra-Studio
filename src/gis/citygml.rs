@@ -238,7 +238,10 @@ fn surfaces_at(o: Node, polys: &[Node], lod: u8, fallback_dim: usize, latitude_f
 }
 
 fn polygons_of<'a, 'i>(o: Node<'a, 'i>) -> Vec<Node<'a, 'i>> {
-    o.descendants().filter(|d| matches!(local(d), "Polygon" | "PolygonPatch" | "Triangle")).collect()
+    let group = local(&o) == "CityObjectGroup";
+    o.descendants().filter(|d| matches!(local(d), "Polygon" | "PolygonPatch" | "Triangle"))
+        .filter(|d| !group || !d.ancestors().take_while(|a| *a != o).any(|a| local(&a) == "groupMember"))
+        .collect()
 }
 
 fn told(o: Node) -> serde_json::Map<String, serde_json::Value> {
@@ -427,7 +430,15 @@ fn walk(xml: &str, progress: &dyn Fn(String), each: &mut dyn FnMut(Node, usize) 
             Err(error) => { warnings.push(crate::lang::tr_format!("CityGML: member {} overgeslagen: onleesbare XML: {error}", "CityGML: member {} skipped: unreadable XML: {error}", k + 1)); continue; }
         };
         for member in doc.root_element().children().filter(|c| c.is_element()) {
-            for o in member.children().filter(|c| c.is_element()) {
+            let mut objects = Vec::new();
+            for object in member.children().filter(Node::is_element) {
+                objects.push(object);
+                if local(&object) == "CityObjectGroup" {
+                    objects.extend(object.descendants().filter(|n| local(n) == "groupMember").filter_map(|m| m.first_element_child()));
+                }
+            }
+            for o in objects {
+                if local(&o) == "CityObjectGroup" && polygons_of(o).is_empty() { continue; }
                 match each(o, fallback_dim) {
                     Ok(true) => seen += 1,
                     result => {
