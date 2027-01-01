@@ -17,6 +17,8 @@ pub struct Present {
     pub form: String,
     pub name: String,
     pub attribution: String,
+    pub added: &'static str,
+    pub updated: String,
     pub reads_from: Vec<String>,
     pub count: usize,
     pub when: Option<String>,
@@ -124,6 +126,7 @@ pub fn named(mut found: BTreeMap<String, Present>, kinds: &Kinds) -> Result<Vec<
         }
         if present.when.as_ref().is_none_or(|w| *w < header.time) {
             present.attribution = header.credit();
+            present.updated = header.updated;
             present.when = Some(header.time);
         }
     }
@@ -132,6 +135,16 @@ pub fn named(mut found: BTreeMap<String, Present>, kinds: &Kinds) -> Result<Vec<
         present.count = present.things.len();
         let form = copies::form_here(&present.form, kinds)?;
         present.name = form.as_ref().map_or_else(|| present.form.clone(), |f| f.called(language()).to_owned());
+        if let Some(personal) = form.as_ref().filter(|f| f.personal) {
+            present.added = if near::routes(personal).reader.is_some_and(|r| r.made_here) {
+                tr("Door jou toegevoegd, niet door ons gecontroleerd.", "Added by you, not checked by us.")
+            } else {
+                tr("Meegekomen met deze tekening, niet door ons gecontroleerd.", "Added with this drawing, not checked by us.")
+            };
+            if personal.attribution.trim().is_empty() {
+                present.attribution.clear();
+            }
+        }
         present.reads_from = form.filter(near::is_from_somebody_else).map(|form| near::hosts(&form).into_iter().collect()).unwrap_or_default();
     }
     out.sort_by(|a, b| b.when.cmp(&a.when).then_with(|| a.name.cmp(&b.name)));
