@@ -24,9 +24,28 @@ struct Doc<'a> {
     reference: Value,
     #[serde(default)]
     epsg: Value,
+    #[serde(skip)]
+    unread_reference: bool,
     #[serde(rename = "CityObjects", borrow)]
     objects: HashMap<String, &'a RawValue>,
     vertices: Vec<[f64; 3]>,
+}
+
+fn document(text: &str) -> serde_json::Result<Doc<'_>> {
+    #[derive(Deserialize)]
+    struct WithoutReference<'a> {
+        #[serde(rename = "type")]
+        kind: Option<String>,
+        transform: Option<Transform>,
+        metadata: Option<Value>,
+        #[serde(rename = "CityObjects", borrow)]
+        objects: HashMap<String, &'a RawValue>,
+        vertices: Vec<[f64; 3]>,
+    }
+    serde_json::from_str(text).or_else(|error| {
+        let WithoutReference { kind, transform, metadata, objects, vertices } = serde_json::from_str(text).map_err(|_| error)?;
+        Ok(Doc { kind, transform, metadata, objects, vertices, reference: Value::Null, epsg: Value::Null, unread_reference: true })
+    })
 }
 
 pub(crate) fn crs_of(text: &str) -> Result<super::files::Reference, super::files::Unresolved> {
@@ -231,7 +250,7 @@ pub fn wholes_of_a_page(page: &Value, header: &Value) -> Result<Wholes, String> 
     let transform: Option<Transform> = placed.map(|t| serde_json::from_value(t.clone())).transpose().map_err(|e| format!("CityJSON: {e}"))?;
     for feature in page["features"].as_array().into_iter().flatten() {
         let text = feature.to_string();
-        match serde_json::from_str::<Doc>(&text) {
+        match document(&text) {
             Ok(mut doc) => {
                 apply(&transform, &mut doc.vertices);
                 read_wholes(&doc, &mut out);
@@ -257,13 +276,13 @@ pub(crate) fn file(text: &str) -> Result<(Wholes, Reference), String> {
         let model = wholes_of_a_page(&serde_json::json!({"features": features}), &header)?;
         return Ok((model, crs_of(text)));
     }
-    let mut doc: Doc = serde_json::from_str(text).map_err(|e| format!("CityJSON: {e}"))?;
+    let mut doc = document(text).map_err(|e| format!("CityJSON: {e}"))?;
     let transform = doc.transform.take();
     apply(&transform, &mut doc.vertices);
     let mut out = Wholes::default();
     read_wholes(&doc, &mut out);
     let reference = match &doc.reference {
-        Value::String(_) | Value::Null => system(doc.metadata.as_ref().unwrap_or(&Value::Null), doc.reference.as_str(), &doc.epsg),
+        Value::String(_) | Value::Null if !doc.unread_reference => system(doc.metadata.as_ref().unwrap_or(&Value::Null), doc.reference.as_str(), &doc.epsg),
         _ => Err(super::files::Unresolved::named(None, None)),
     };
     Ok((out, reference))
@@ -307,7 +326,7 @@ pub(super) fn parse_in(text: &str, reference: super::files::Reference, keep: &dy
             if n % 5000 == 0 && n > 0 {
                 progress(crate::lang::tr_format!("CityJSON: {n} objecten gelezen…", "CityJSON: {n} objects read…"));
             }
-            let mut f: Doc = match serde_json::from_str(line) {
+            let mut f = match document(line) {
                 Ok(doc) => doc,
                 Err(error) => { model.warnings.push(crate::lang::tr_format!("CityJSON: regel {line_number} overgeslagen: {error}", "CityJSON: line {line_number} skipped: {error}")); continue; }
             };
@@ -321,7 +340,7 @@ pub(super) fn parse_in(text: &str, reference: super::files::Reference, keep: &dy
     } else {
         progress(crate::lang::tr("CityJSON ontleden…", "Reading the CityJSON…").into());
         let t0 = std::time::Instant::now();
-        let mut doc: Doc = serde_json::from_str(text).map_err(|e| format!("CityJSON: {e}"))?;
+        let mut doc = document(text).map_err(|e| format!("CityJSON: {e}"))?;
         if std::env::var_os("CITY_TIMING").is_some() {
             eprintln!("doc {:.2} s", t0.elapsed().as_secs_f64());
         }

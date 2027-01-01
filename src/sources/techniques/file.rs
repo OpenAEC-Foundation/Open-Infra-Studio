@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
@@ -1110,6 +1110,11 @@ impl Row<'_> {
         }
     }
 
+    fn properties(self, server: &Server) -> Map<String, Json> {
+        let mut feature = self.feature();
+        server.flat(feature["properties"].as_object_mut().map(std::mem::take).unwrap_or_default())
+    }
+
     fn feature(self) -> Json {
         match self {
             Self::Feature(feature) => feature.into_owned(),
@@ -1345,11 +1350,18 @@ impl Opening<'_> {
     }
 }
 
+#[derive(Default)]
+struct CountedCityRow {
+    extent: OnceCell<Option<[f64; 4]>>,
+    properties: OnceCell<Map<String, Json>>,
+}
+
 struct Download<'a> {
     server: &'a Server<'a>,
     opening: Opening<'a>,
     crs: String,
     nowhere: Nowhere,
+    counted: OnceCell<Vec<CountedCityRow>>,
 }
 
 impl Technique for Reader {
@@ -1680,7 +1692,7 @@ fn delivered<'a>(server: &'a Server<'a>, url: &str, others: u64) -> Result<Vec<D
     }
     openings(server, url)?.into_iter().map(|opening| {
         let crs = opening.crs()?;
-        Ok(Delivered::Whole(Download { server, opening, crs, nowhere: Nowhere::default() }))
+        Ok(Delivered::Whole(Download { server, opening, crs, nowhere: Nowhere::default(), counted: OnceCell::new() }))
     }).collect()
 }
 
@@ -1992,8 +2004,7 @@ impl Download<'_> {
 
     fn each_passing(&self, bbox: Option<[f64; 4]>, filters: &[&Filter], each: &mut dyn FnMut(Map<String, Json>)) -> Result<(), Fault> {
         read(&self.opening.opened.source, bbox, &|| self.server.cancelled(), &mut |_| {}, &mut |row| {
-            let mut feature = row.feature();
-            let properties = self.server.flat(feature["properties"].as_object_mut().map(std::mem::take).unwrap_or_default());
+            let properties = row.properties(self.server);
             if filters.iter().all(|f| fetch::passes(f, properties.get(&f.field).unwrap_or(&Json::Null))) {
                 each(properties);
             }
@@ -2046,7 +2057,28 @@ impl Session for Download<'_> {
     fn count_where(&self, bbox: [f64; 4], filters: &[&Filter]) -> Option<u64> {
         let bbox = if self.opening.opened.north_first { [bbox[1], bbox[0], bbox[3], bbox[2]] } else { bbox };
         let mut counted = 0;
-        self.each_passing(Some(bbox), filters, &mut |_| counted += 1).ok()?;
+        if let Source::City { model, crs, north_first } = &self.opening.opened.source {
+            let axes = city::Axes { crs: crs.as_deref(), north_first: *north_first };
+            let rows = self.counted.get_or_init(|| model.objects.iter().map(|_| CountedCityRow::default()).collect());
+            for (object, values) in model.objects.iter().zip(rows) {
+                if self.server.cancelled() { return None; }
+                let row = Row::City(object, axes);
+                let extent = values.extent.get_or_init(|| bounds(&row.geometry()));
+                if !meets(*extent, bbox) { continue; }
+                if !filters.is_empty() {
+                    let properties = values.properties.get_or_init(|| row.properties(self.server));
+                    if !filters.iter().all(|f| fetch::passes(f, properties.get(&f.field).unwrap_or(&Json::Null))) { continue; }
+                }
+                counted += 1;
+            }
+        } else if filters.is_empty() {
+            read(&self.opening.opened.source, Some(bbox), &|| self.server.cancelled(), &mut |_| {}, &mut |_| {
+                counted += 1;
+                true
+            }).ok()?;
+        } else {
+            self.each_passing(Some(bbox), filters, &mut |_| counted += 1).ok()?;
+        }
         Some(counted)
     }
 
