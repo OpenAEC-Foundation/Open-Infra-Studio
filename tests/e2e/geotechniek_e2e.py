@@ -207,7 +207,9 @@ def main():
             c = d["critical_circle"]
             sl = d["slices"]
             layers = ocs.layers()
-            ok = 0.3 < d["factor_of_safety"] < 10 and len(sl) == 50 and c["entry_x"] < c["exit_x"]
+            ok = 0.3 < d["factor_of_safety"] < 10 and len(sl) >= 50 and c["entry_x"] < c["exit_x"]
+            edges = [c["entry_x"]] + [x["x"] + x["b"] / 2 for x in sl]
+            ok &= all(abs(x["x"] - x["b"] / 2 - left) < 1e-6 for x, left in zip(sl, edges)) and abs(edges[-1] - c["exit_x"]) < 1e-6
             ok &= all(x["w"] > 0 for x in sl) and any("MO-BODEM-G" in l for l in layers) and any("MO-GRONDWATER-G" in l for l in layers)
             other = d["other_method"]
             ok &= other["on_critical_circle"] is not None and other["on_critical_circle"] <= d["factor_of_safety"] + 1e-6

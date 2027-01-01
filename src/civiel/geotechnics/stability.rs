@@ -69,21 +69,37 @@ fn interp(line: &[[f64; 2]], x: f64) -> Option<f64> {
 }
 
 fn layer_boundaries(columns: &[(f64, Vec<SBand>)]) -> Vec<Vec<[f64; 2]>> {
-    let mut lines: BTreeMap<(usize, usize), Vec<[f64; 2]>> = BTreeMap::new();
+    let mut ended = Vec::new();
+    let mut open: BTreeMap<(usize, usize), Vec<[f64; 2]>> = BTreeMap::new();
     for (x, bands) in columns {
         let mut seen = BTreeMap::new();
+        let mut reached = BTreeMap::new();
         for band in bands.iter().rev() {
-            let nth = seen.entry(band.unit).and_modify(|n| *n += 1).or_insert(0);
-            lines.entry((band.unit, *nth)).or_default().push([*x, band.bottom]);
+            let nth = *seen.entry(band.unit).and_modify(|n| *n += 1).or_insert(0);
+            let mut line = open.remove(&(band.unit, nth)).unwrap_or_default();
+            line.push([*x, band.bottom]);
+            reached.insert((band.unit, nth), line);
         }
+        ended.extend(std::mem::replace(&mut open, reached).into_values());
     }
-    lines.into_values().collect()
+    ended.extend(open.into_values());
+    let across: Vec<Vec<[f64; 2]>> = ended.iter().filter(|line| line.len() < columns.len()).map(|line| level_to_the_ends(line, columns)).collect();
+    ended.extend(across);
+    ended
+}
+
+fn level_to_the_ends(line: &[[f64; 2]], columns: &[(f64, Vec<SBand>)]) -> Vec<[f64; 2]> {
+    let (start, end) = (columns[0].0, columns[columns.len() - 1].0);
+    let (left, right) = (line[0], line[line.len() - 1]);
+    let mut across = vec![[start, left[1]]];
+    across.extend(line);
+    across.push([end, right[1]]);
+    across.dedup();
+    across
 }
 
 fn distance(line: &[[f64; 2]], [x, z]: [f64; 2]) -> f64 {
     let to = |[a, b]: [f64; 2]| (x - a).hypot(z - b);
-    let (first, last) = (line[0], line[line.len() - 1]);
-    let ends = to([x.min(first[0]), first[1]]).min(to([x.max(last[0]), last[1]]));
     line.windows(2)
         .map(|pair| {
             let (dx, dz) = (pair[1][0] - pair[0][0], pair[1][1] - pair[0][1]);
@@ -91,7 +107,7 @@ fn distance(line: &[[f64; 2]], [x, z]: [f64; 2]) -> f64 {
             let t = along.clamp(0.0, 1.0);
             to([pair[0][0] + t * dx, pair[0][1] + t * dz])
         })
-        .fold(ends, f64::min)
+        .fold(to(line[0]), f64::min)
 }
 
 impl Section {
@@ -488,14 +504,18 @@ pub fn slices(sec: &Section, c: &Circle, n: usize) -> Option<Cut> {
     Some(Cut { slices: out, entry: xa, exit: xb, depth, water, radius: c.r, submerged })
 }
 
+const BALANCED: f64 = 2e-4;
+
 pub fn factor(cut: &Cut, method: Method) -> Option<(f64, f64)> {
     let slices = &cut.slices;
     let weight = |s: &Slice| if cut.submerged { s.w - GAMMA_W * (s.z_top - s.z_base) * s.b } else { s.w };
-    let mut drive: f64 = slices.iter().map(|s| weight(s) * s.alpha.to_radians().sin()).sum();
+    let along = |s: &Slice| weight(s) * s.alpha.to_radians().sin();
+    let mut drive: f64 = slices.iter().map(along).sum();
+    let gross: f64 = slices.iter().map(|s| along(s).abs()).sum();
     if !cut.submerged {
         drive += cut.water.clockwise_moment / cut.radius;
     }
-    if drive.abs() < 1e-9 {
+    if drive.abs() <= BALANCED * gross {
         return None;
     }
     let dir = drive.signum();
