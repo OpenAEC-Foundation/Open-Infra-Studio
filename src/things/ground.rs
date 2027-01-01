@@ -71,6 +71,39 @@ pub fn print<'a>(entities: impl IntoIterator<Item = &'a EntityType>) -> u64 {
     })
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GroundLine {
+    pub measured: Vec<Vec<XY>>,
+    pub guessed: Vec<Vec<XY>>,
+}
+
+impl GroundLine {
+    pub fn through(stations: impl IntoIterator<Item = (f64, Option<f64>)>) -> Self {
+        let mut line = Self::default();
+        let mut last: Option<XY> = None;
+        let mut open = false;
+        for (at, height) in stations {
+            let Some(z) = height else {
+                open = false;
+                continue;
+            };
+            if open {
+                line.measured.last_mut().unwrap().push([at, z]);
+            } else {
+                line.guessed.extend(last.map(|before| vec![before, [at, z]]));
+                line.measured.push(vec![[at, z]]);
+            }
+            (last, open) = (Some([at, z]), true);
+        }
+        line.measured.retain(|run| run.len() > 1);
+        line
+    }
+
+    pub fn dashed_says() -> &'static str {
+        tr("gestreept: geen grond gemeten", "dashed: no ground measured")
+    }
+}
+
 pub struct Ground {
     surface: Rc<RefCell<levering::Ground>>,
     unit: f64,

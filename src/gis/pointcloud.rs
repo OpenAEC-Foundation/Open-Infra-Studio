@@ -416,6 +416,13 @@ pub struct Pass {
     pub beyond: TileAnswers,
     pub bytes: u64,
     pub stopped: bool,
+    pub withheld: bool,
+}
+
+impl Pass {
+    pub fn what_was_left_out(&self) -> &'static str {
+        if self.withheld { tr("De punten die als vervallen (withheld) zijn gemarkeerd, zijn weggelaten.", "The points marked as withheld were left out.") } else { "" }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -471,10 +478,11 @@ fn stream_tile(tile: &OpenTile, at: (usize, usize), bbox: [f64; 4], spacing: f64
         fetched.fetch_add(part.len() as u64, std::sync::atomic::Ordering::Relaxed);
         Ok(part)
     };
-    let mut read = pass.read;
+    let (mut read, mut withheld) = (pass.read, pass.withheld);
     let whole = read_nodes(&tile.index, &nodes, Some(&area), 1.0, downloads::CONNECTIONS, fetch, |s| {
         read += 1;
-        if !visit(tile.edition, &s) {
+        withheld |= s.withheld;
+        if !s.withheld && !visit(tile.edition, &s) {
             return false;
         }
         if read.is_multiple_of(250_000) {
@@ -489,7 +497,7 @@ fn stream_tile(tile: &OpenTile, at: (usize, usize), bbox: [f64; 4], spacing: f64
         }
         true
     });
-    pass.read = read;
+    (pass.read, pass.withheld) = (read, withheld);
     pass.stopped = !whole.map_err(|e| format!("{}: {}: {e}", tile.edition.short(), crate::lang::tr("de puntenwolk kon niet worden gelezen", "the point cloud could not be read")))?;
     Ok(())
 }
@@ -862,7 +870,8 @@ pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, crs: &str,
         let index = copc_index(path).ok();
         let mut each = |s: Sample| {
             pass.read += 1;
-            pass.stopped = !visit(&s);
+            pass.withheld |= s.withheld;
+            pass.stopped = !s.withheld && !visit(&s);
             if !pass.stopped && pass.read.is_multiple_of(1_000_000) {
                 progress(match index {
                     Some(_) => format!("{name}: {}…", pass.read),
@@ -1426,6 +1435,19 @@ mod tests {
             let i = pts.iter().position(|q| (q[0] - p[0]).abs() < 0.001 && (q[1] - p[1]).abs() < 0.001 && (q[2] - p[2]).abs() < 0.001).expect("point back");
             assert_eq!(*c, cols[i]);
         }
+    }
+
+    #[test]
+    fn a_return_marked_withheld_gives_no_height() {
+        let file = std::env::temp_dir().join(format!("open-infra-withheld-{}.las", std::process::id()));
+        let mut cloud = las::Writer::from_path(&file, las::Builder::from((1, 4)).into_header().unwrap()).unwrap();
+        for (z, is_withheld) in [(1.0, false), (9.0, true)] {
+            cloud.write_point(las::Point { z, is_withheld, ..Default::default() }).unwrap();
+        }
+        cloud.close().unwrap();
+        let heights: Vec<f64> = collect(&file).iter().map(|s| s.xyz[2]).collect();
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(heights, [1.0]);
     }
 
     fn collect(path: &Path) -> Vec<Sample> {

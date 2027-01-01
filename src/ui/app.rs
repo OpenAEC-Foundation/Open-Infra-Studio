@@ -3215,7 +3215,13 @@ impl App {
                     ui.label(tr("Stations om de", "Stations every"));
                     ui.add(egui::DragValue::new(&mut o.step).range(0.25..=50.0).speed(0.25).suffix(" m"));
                     ui.label(tr("overhoging", "vertical exaggeration"));
-                    ui.add(egui::DragValue::new(&mut o.exaggeration).range(1.0..=50.0).speed(0.5).suffix("×"));
+                    let mut fits = o.exaggeration.is_none();
+                    if ui.checkbox(&mut fits, tr("vanzelf", "automatic")).changed() {
+                        o.exaggeration = (!fits).then_some(10.0);
+                    }
+                    if let Some(times) = &mut o.exaggeration {
+                        ui.add(egui::DragValue::new(times).range(1.0..=50.0).speed(0.5).suffix("×"));
+                    }
                 });
                 ui.checkbox(&mut o.surface, tr("Ook het oppervlak (DSM: gebouwen, bomen)", "Also include the surface (DSM: buildings, trees)"));
                 ui.label(RichText::new(tr("Kies in Open CAD Studio Profiel in het lint (of GIS_PROFILE): selecteer eerst een polyline of wijs de punten aan, Enter, en wijs dan de linkeronderhoek van het profiel aan.", "Choose Profile on the Open CAD Studio ribbon or run GIS_PROFILE. Select a polyline or pick points, press Enter, then pick the lower-left corner of the profile.")).small().weak());

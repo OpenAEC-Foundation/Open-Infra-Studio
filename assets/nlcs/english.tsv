@@ -1,0 +1,496 @@
+object	english
+AANSLUITLEIDING	connection pipe
+AANSLUITNET	service network
+AANSLUITPUT	connection chamber
+AANVOER	supply
+AARDING	earthing
+ABRI	bus shelter
+AFSLUITER	valve
+AFSLUITPAAL	bollard
+AFVAL APART PLAATS	waste collection point
+AFVALBAK	litter bin
+AFWERKHOOGTE	finished level
+AKKERBOUW	field crops
+ALGEMEEN	general
+ANTIVERBLINDINGSSCHERM	anti-glare screen
+AQUADUCT	aqueduct
+AS	centreline
+ASBESTCEMENT	asbestos cement
+ASFALT	asphalt
+AS_SPOOR	track centreline
+AS_WEG	road centreline
+BAAN	runway
+BAK	bin
+BALUSTRADE	railing
+BANK	bench
+BASIS	ground floor
+BASSIN	basin
+BEBOUWING	building
+BEBOUWING_HUISNUMMER	house number
+BEBOUWING_STRAATNAAM	street name
+BEEK	stream
+BEGROEID	vegetation
+BEPLANTING	planting
+BERM	verge
+BESCHOEIING	revetment
+BESTEMMINGSPLAN	zoning plan
+BETAALAUTOMAAT	pay machine
+BETON	concrete
+BETONELEMENT	concrete elements
+BETONNING	buoyage
+BETONSTRAATSTEEN	concrete blocks
+BETONSTRAATSTENEN	concrete blocks
+BEZINKBAK	settling tank
+BEZINKTANK	settling tank
+BIJGEBOUW	outbuilding
+BLINDEPUT	blind manhole
+BLOEMBAK	planter
+BODEM	bed
+BODEMBEDEKKER	ground cover
+BODEMBEDEKKERS	ground cover
+BODEMVAL	bed drop
+BOLDER	bollard
+BOLLENTEELT	bulb field
+BOOM	tree
+BOOMGAARD	orchard
+BOOMKRANS	tree grate
+BOOMSCHORS	bark
+BOOMSPIEGEL	tree pit
+BOOMTEELT	tree nursery
+BOOM_KROON	tree crown
+BOORPROFIEL	borehole log
+BORD	sign
+BORDES	landing
+BORING	borehole
+BOS	woodland
+BOSPLANTSOEN	woodland planting
+BOUWLAND	arable land
+BOVENGRONDS	overhead
+BOVENLEIDINGMAST	catenary mast
+BRAAKLIGGEND	fallow
+BRANDHYDRANT	fire hydrant
+BRANDLEIDING	fire main
+BREUKLIJN	break line
+BRIEVENBUS	letter box
+BRON	well
+BRUG	bridge
+BSS	concrete paver
+BUNKER	bunker
+BUURT	neighbourhood
+CALAMITEITENDOORSTEEK	emergency crossing
+CAMERA	camera
+CEMENTBETON	concrete
+CHEMIE	chemicals
+CONSTRUCTIELIJN	construction line
+CONTAINER	container
+CONTOUR	outline
+COORDINAATPUNT	coordinate point
+COUPURE	flood gate
+CULTUUR	cultivated
+CUNET	road excavation
+CUNETZAND	roadbed sand
+CV	heating
+DAMWAND	sheet piling
+DATA	data
+DEBIETMETER	flow meter
+DEK	deck
+DEKLAAG	wearing course
+DETECTIELUS	detection loop
+DIJK	dike
+DIJKPAAL	dike marker
+DIVERSEN	miscellaneous
+DOORSNEDE	section
+DRAADRASTER	wire fence
+DRAIN	drain
+DRAINAGE	drainage
+DRAINAGEPUT	drainage manhole
+DRAINEERZAND	drainage sand
+DRIEHOEK	triangle
+DRINKBAK	trough
+DRUKKNOPPAAL	push-button post
+DUIKER	culvert
+DUIN	dune
+DWARS	across
+ECODUCT	wildlife bridge
+EI	egg-shaped
+ELEKTRAKAST	electricity cabinet
+ELEMENT	unit
+ERF	yard
+FAUNAPASSAGE	wildlife crossing
+FAUNARASTER	wildlife fence
+FAUNAVOORZIENING	wildlife measure
+FIETSENKLUIS	bicycle locker
+FIETSENREK	bicycle rack
+FIETSPAD	cycle path
+FLITSER	speed camera
+FLYOVER	flyover
+FONTEIN	fountain
+FRUITTEELT	orchard
+FRUITTEELT_BOOMGAARD	orchard
+FUNDERING	foundation
+GAS	gas
+GASKAST	gas cabinet
+GASPUT	gas chamber
+GAS_HD_HOOFDLEIDING	gas main, high pressure
+GAS_LD_HOOFDLEIDING	gas main, low pressure
+GAZONBAND	lawn edging
+GEBOUWINSTALLATIE	building fixture
+GELEIDEBARRIER	barrier wall
+GELEIDECONSTRUCTIE	safety barrier
+GELEIDERAIL	guide rail
+GELEIDEWERK	fender
+GELEIDING	conductor
+GELUIDSSCHERM	noise barrier
+GELUIDSWERING	noise barrier
+GEMAAL	pumping station
+GEMEENTE	municipality
+GEMENGD	mixed
+GESLOTEN VEGETATIE	closed vegetation
+GESLOTENVERHARDING	sealed paving
+GIETIJZER	cast iron
+GLASVEZEL	optical fibre
+GOOT	channel
+GRACHT	canal
+GRANULAAT	crushed aggregate
+GRAS	grass
+GRASBETONSTEEN	grass pavers
+GRASKLINKERS	grass pavers
+GRAVEL	crushed brick
+GRENS	boundary
+GRENSMARKERING	boundary mark
+GRENS_PERCEEL	parcel boundary
+GRENS_PROJECT	project boundary
+GRENS_WERK	work boundary
+GREPPEL	field drain
+GRES	vitrified clay
+GRIND	gravel
+GROENVOORZIENING	green area
+GROND	ground
+GRONDWATER	groundwater
+GVK	GRP
+HAAG	hedge
+HALFVERHARDING	semi-paved surface
+HALTEPAAL	stop post
+HAVEN	harbour
+HD	high pressure
+HECTOMETERPAAL	distance post
+HEESTERS	shrubs
+HEIDE	heath
+HEK	fence
+HEKWERK	fence
+HERDENKINGSMONUMENT	memorial
+HOOFDGEBOUW	main building
+HOOFDLEIDING	main
+HOOGSPANNINGSMAST	high-voltage mast
+HOOGSTAM	standard trees
+HOOGTE	height
+HOOGTEDECTECTIEAPPARAAT	height detector
+HOOGTELIJN	contour line
+HOOGTEMERK	bench mark
+HOOGTEPUNT	spot height
+HOOGTE_AFWERKHOOGTE	finished level
+HOUT	timber
+HOUTOPSTAND	wooded area
+HOUTWAL	wooded bank
+HUISAANSLUITING	house connection
+HUISNUMMER	house number
+HULP	auxiliary
+HULPLIJN	guide line
+HULPSTUK	fitting
+INFILTRATIERESERVOIR	infiltration basin
+INFORMATIEBORD	information board
+INRIT	driveway
+INRITBAND	dropped kerb
+INSPECTIE	inspection
+INSPECTIEPUT	inspection manhole
+INSTALLATIE	installation
+INSTEEK	top of bank
+KABEL	cable
+KADEMUUR	quay wall
+KANAAL	canal
+KANTOPSLUITING	kerb
+KANTOPSLUITING_TROTTOIRBAND	kerb
+KAST	cabinet
+KEERMUUR	retaining wall
+KEERWAND	retaining wall
+KILOMETRERING	chainage
+KLEIN FRUIT	soft fruit
+KOLK	gully
+KOLKAANSLUITLEIDING	gully connection
+KOPER	copper
+KORT	short
+KRAAN	crane
+KROON	crown
+KRUIDENRIJK	herb-rich
+KRUIN	crest
+KRUISING	crossing
+KUNSTMATIG	artificial
+KUNSTOBJECT	work of art
+KUNSTSTOF	synthetic
+KUNSTWERK	structure
+KUNSTWERKDEEL	part of a structure
+KWELDER	salt marsh
+LAAGSPANNINGSMAST	low-voltage mast
+LAAGSTAM	bush trees
+LAGE TRAFO	low transformer
+LAND	land
+LANDHOOFD	abutment
+LANG	long
+LANGS	along
+LEIDING	pipe
+LICHTCEL	light sensor
+LICHTMAST	street light
+LICHTPUNT	light
+LIJNAFWATERING	line drainage
+LIJNGOOT	channel drain
+LOCATIE	location
+LOODS	shed
+LOOF	broadleaf
+LOOFBOS	broadleaved woodland
+LOZELEIDING	disused pipe
+LOZEPUT	disused manhole
+LUIFEL	canopy
+MAAIVELD	ground level
+MANTELBUIS	duct
+MARKERING	marking
+MAST	mast
+MATERIAAL	material
+MATERIAALGRENS	edge of paving
+MEER	lake
+MEERPAAL	mooring post
+MENG	mixed
+METRO	metro
+METSELWERK	masonry
+MEUBILAIR	furniture
+MOERAS	marsh
+MOLGOOT	gutter
+MUUR	wall
+NAALD	conifer
+NAALDBOS	coniferous woodland
+NATUUR	nature area
+NATUURLIJKE OEVER	natural bank
+NATUURSTEEN	natural stone
+NUMMER	number
+OEVER	bank
+OLIE	oil
+ONBEGROEID	bare ground
+ONDERBOUW	substructure
+ONDERGRONDS	underground
+ONDERLAAG	base course
+ONDERZOEK	survey
+ONTGRAVINGSVAK	excavation area
+ONVERHARD	unpaved
+OPEN VEGETATIE	open vegetation
+OPENBAARTOILET	public toilet
+OPENVERHARDING	block paving
+OPHOGING	fill
+OPSLAGTANK	storage tank
+OPSLUITBAND	edging kerb
+ORIENTATIE	orientation
+OVERBOUWING	overhead part
+OVERBRUGGINGSDEEL	part of a bridge
+OVERIG	other
+OVERKAPPING	canopy
+OVERKLUIZING	covered watercourse
+OVERSTORTLEIDING	overflow pipe
+OVERSTORTPUT	overflow chamber
+OVERWEG	level crossing
+PAAL	post
+PAND	building
+PARKEERBEUGEL	parking barrier
+PARKEERMAATREGEL	parking measure
+PARKEERVLAK	parking bay
+PE	PE
+PEIL	level
+PEILBUIS	monitoring well
+PERCEEL	parcel
+PERCEELAANSLUITLEIDING	parcel connection
+PERK	flower bed
+PERRON	platform
+PERSLEIDING	pressure main
+PICKNICKTAFEL	picnic table
+PIJLER	pier
+PLAATSNAAMBORD	place-name sign
+PLANTEN	plants
+PLANTVAK	planting bed
+POLLER	retractable bollard
+POMP	pump
+POMPPUT	pump chamber
+PONTON	pontoon
+PORTAAL	gantry
+PP	PP
+PRAATPAAL	emergency phone
+PROFIELBALK	profile band
+PROVINCIE	province
+PUIN	rubble
+PUT	chamber
+PUTNUMMER	manhole number
+PVC	PVC
+PYLOON	pylon
+RADARMAST	radar mast
+RASTER	wire fence
+RECLAMEBORD	advertising board
+RECLAMEZUIL	advertising column
+REMMINGSWERK	fender
+RESERVOIR	reservoir
+RETOUR	return
+RIET	reeds
+RIETLAND	reed bed
+RIJWIELPADBAND	cycle path kerb
+RIOOLKAST	sewer cabinet
+RIOOLLEIDING	sewer pipe
+RIOOLPUT	manhole
+RIVIER	river
+ROOD	red
+ROOS	roses
+ROOSTER	grating
+ROTONDEBLOK	roundabout kerb
+RUITERPAD	bridleway
+SCHEEPVAARTBORD	waterway sign
+SCHEIDING	divider
+SCHELP	shells
+SCHELPEN	shells
+SCHERM	screen
+SCHUUR	shed
+SENSOR	sensor
+SIERBESTRATING	decorative paving
+SILO	silo
+SIRENE	siren
+SLAGBOOM	barrier
+SLIK	mud flat
+SLOOF	ground beam
+SLOOT	ditch
+SLUIS	lock
+SNELTRAM	light rail
+SONDERING	cone penetration test
+SOORTAANDUIDING	species
+SPEELTOESTEL	play equipment
+SPEELVOORZIENING	playground
+SPOOR	rail track
+SPOORBAAN	railway
+STAAL	steel
+STEIGER	jetty
+STRAALZENDER	radio link
+STRAATBAKSTEEN	clay pavers
+STRAATKOLK	road gully
+STRAATMEUBILAIR	street furniture
+STRAATNAAM	street name
+STRAATNAAMBORD	street sign
+STRAND	beach
+STREEP	line
+STREKDAM	longitudinal dam
+STROMINGSRICHTING	flow direction
+STROOIRESERVOIR	grit bin
+STROOK	strip
+STRUIK	shrub
+STRUIKEN	shrubs
+STRUIKROZEN	shrub roses
+STUW	weir
+TALUD	slope
+TALUDARCERING	slope hatching
+TANGENTPUNT	tangent point
+TEELAARDE	topsoil
+TEEN	toe of slope
+TEGEL	tiles
+TEGELS	tiles
+TELECOM	telecom
+TELEFOONCEL	telephone box
+TELKAST	counter cabinet
+TELPAAL	counter post
+TERREIN	ground
+TERREINAFSCHEIDING	fence or wall
+TERREIN_ERF	yard
+TERREIN_ONBEGROEID	bare ground
+TOEGANGSTRAP	access stairs
+TRACE	route
+TRAM	tram
+TRANSFORMATORSTATION	transformer station
+TRANSPORTLEIDING	main
+TRAP	stairs
+TREIN	train
+TRIANGULATIE	terrain surface
+TROTTOIRBAND	kerb
+TUNNEL	tunnel
+TUNNELDEEL	part of a tunnel
+TUSSENLAAG	binder course
+UITLAATCONSTRUCTIE	outfall
+VACUUMLEIDING	vacuum sewer
+VALPUT	drop manhole
+VASTE PLANTENVAK	perennials
+VEGETATIEOBJECT	vegetation
+VERBINDING	connection
+VERBINDINGSWEG	connecting road
+VERBLINDINGSWERING	glare screen
+VERDIEPING	upper floor
+VERKANTING	superelevation
+VERKEERSBORD	traffic sign
+VERKEERSBORDPAAL	sign post
+VERKEERSDREMPEL	speed hump
+VERKEERSEILAND	traffic island
+VERKEERSREGELINSTALLATIEKAST	traffic-signal cabinet
+VERKEERSREGELINSTALLATIEPAAL	traffic-signal post
+VERKEERSTEKEN	traffic sign
+VERKLARING	explanation
+VERLOOPBAND	transition kerb
+VERWIJZING	reference
+VIADUCT	viaduct
+VIJVER	pond
+VISPASSAGE	fish pass
+VISTRAP	fish ladder
+VLAGGENMAST	flagpole
+VOEDERSILO	silo
+VOEDINGSKABEL	supply cable
+VOEDINGSPUNT	supply point
+VOETGANGERSGEBIED	pedestrian area
+VOETPAD	footway
+VOLGESCHUIMD	filled with foam
+VOLGEZAND	filled with sand
+VOLLEGRONDTEELT	open-field crops
+VOORDE	ford
+VUILVANG	trash screen
+WAARSCHUWINGSHEK	warning fence
+WADI	swale
+WALBESCHERMING	bank protection
+WARMTENET	district heating
+WATER	water
+WATERDEEL	water
+WATERGANG	watercourse
+WATERINRICHTINGSELEMENT	waterway fixture
+WATERLEIDINGPUT	water chamber
+WATERLIJN	water line
+WATERLOOP	watercourse
+WATERPLANT	aquatic plants
+WATERSCHAP	water authority
+WATERSTANDMETER	water gauge
+WATERVLAKTE	water body
+WATERWEGMEUBILAIR	waterway furniture
+WATER_TRANSPORTLEIDING	water main
+WEERSTATION	weather station
+WEESLEIDING	orphan pipe
+WEG	road
+WEGDEEL	road
+WEGINRICHTINGSELEMENT	road fixture
+WEGMARKERING	road marking
+WEGMEUBILAIR	road furniture
+WEGWIJZER	signpost
+WERK	works
+WIJK	district
+WIJN	vines
+WIJNGAARDEN	vineyard
+WILDRASTER	wildlife fence
+WILDROOSTER	cattle grid
+WILDWISSEL	wildlife crossing
+WINDMETER	anemometer
+WINDTURBINE	wind turbine
+WOONERF	home zone
+ZAND	sand
+ZANDCEMENTSTABILISATIE	cement-stabilised sand
+ZANDVERSTUIVING	drifting sand
+ZEE	sea
+ZENDMAST	radio mast
+ZETTING	settlement
+ZHS	extra high voltage
+ZICHTRUIMTE	sight clearance
+ZITBANK	bench
+ZOAB	porous asphalt
+ZONNEPANEEL	solar panel
