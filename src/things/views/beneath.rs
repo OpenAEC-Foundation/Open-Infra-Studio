@@ -8,7 +8,7 @@ use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use ocs_plugin_api::host::DrawOrderPlacement;
 
 use super::View;
-use crate::basisdata::is_bgt_symbol;
+use crate::basisdata::is_imported_symbol;
 use crate::lang::{tr, tr_format};
 use crate::{bridge, identity};
 
@@ -118,7 +118,7 @@ impl<'a> Blocks<'a> {
 
     fn covered(&mut self, e: &EntityType) -> Option<Rect> {
         match e {
-            EntityType::Insert(insert) if self.drawing.is_some() || !is_bgt_symbol(&insert.block_name) => match self.contents(&insert.block_name).covers {
+            EntityType::Insert(insert) if self.drawing.is_some() || !is_imported_symbol(&insert.block_name) => match self.contents(&insert.block_name).covers {
                 Some(drawn) => Some(placed(insert, drawn, self.base(&insert.block_name))),
                 None => covered(e),
             },
@@ -234,7 +234,7 @@ fn beneath_the_work(new: &HashSet<Handle>, drawn: &CadDocument) -> Option<Beneat
     let filled: Vec<Rect> = fills.iter().filter_map(|e| covered(e)).collect();
     let area = filled.iter().copied().reduce(around)?;
     let others: Vec<&EntityType> = drawn.entities().filter(|e| !new.contains(&e.common().handle) && e.common().owner_handle == space).collect();
-    let needs_the_whole_drawing = |e: &&EntityType| matches!(e, EntityType::RasterImage(_)) || matches!(e, EntityType::Insert(insert) if !is_bgt_symbol(&insert.block_name));
+    let needs_the_whole_drawing = |e: &&EntityType| matches!(e, EntityType::RasterImage(_)) || matches!(e, EntityType::Insert(insert) if !is_imported_symbol(&insert.block_name));
     let whole = if others.iter().any(needs_the_whole_drawing) { bridge::small_drawing() } else { None };
     let mut blocks = Blocks::of(whole.as_ref());
     let standing: Vec<(&EntityType, Rect)> = others.into_iter().filter_map(|e| Some((e, blocks.covered(e)?))).filter(|(_, there)| touch(*there, area)).collect();

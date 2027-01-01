@@ -1970,6 +1970,7 @@ pub(super) fn yes(e: &EntityType, key: &str) -> bool {
 fn centre(e: &EntityType) -> Option<XY> {
     match e {
         EntityType::Circle(c) => Some([c.center.x, c.center.y]),
+        EntityType::Insert(i) => Some([i.insert_point.x, i.insert_point.y]),
         EntityType::LwPolyline(p) if !p.vertices.is_empty() => {
             let n = p.vertices.len() as f64;
             Some([p.vertices.iter().map(|v| v.location.x).sum::<f64>() / n, p.vertices.iter().map(|v| v.location.y).sum::<f64>() / n])
@@ -5879,6 +5880,11 @@ pub(super) fn gwsw_entity(e: &EntityType) -> bool {
     data_value(e, "riool").is_none() && data_value(e, "naam").is_some() && e.common().layer.contains("-RI-")
 }
 
+fn is_manhole(e: &EntityType) -> bool {
+    let kind = data_value(e, "type").unwrap_or_default().to_ascii_lowercase();
+    ["RIOOLPUT", "DRAINAGE_PUT"].iter().any(|object| e.common().layer.contains(object)) || kind.contains("put") && !kind.contains("aansluit")
+}
+
 pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: Option<f64>, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let _turn = Turn::wait(tr("GWSW overnemen", "Take over GWSW"));
@@ -5926,7 +5932,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
         let (kind, stelseltype) = (data_value(e, "type").unwrap_or_default(), data_value(e, "stelseltype").unwrap_or_default());
         Some(Stelsel::from_gwsw(&kind, &stelseltype)).filter(|s| s.is_given())
     };
-    let put_ents: Vec<&EntityType> = doc.model_space_entities().filter(|e| gwsw_entity(e) && matches!(e, EntityType::Circle(_)) && ["RIOOLPUT", "DRAINAGE_PUT"].iter().any(|object| e.common().layer.contains(object))).collect();
+    let put_ents: Vec<&EntityType> = doc.model_space_entities().filter(|e| gwsw_entity(e) && matches!(e, EntityType::Circle(_) | EntityType::Insert(_)) && is_manhole(e)).collect();
     struct Raw {
         naam: String,
         xy: Metric,

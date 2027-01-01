@@ -618,8 +618,8 @@ fn report(message: String, warnings: &[String]) -> String {
 }
 
 fn make_symbol(name: &str) -> Result<(), String> {
-    if crate::nlcs::is_bgt_block(name) {
-        return crate::basisdata::ensure_bgt_symbol(name);
+    if crate::nlcs::is_official_symbol(name) {
+        return crate::basisdata::ensure_official_symbol(name);
     }
     let shape = survey_block_shape(name).ok_or_else(|| name.to_string())?;
     let made = crate::civiel::landmeten::ensure_symbol(&shape)?;

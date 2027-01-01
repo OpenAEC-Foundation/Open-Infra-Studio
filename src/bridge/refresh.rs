@@ -157,7 +157,7 @@ enum Form {
 fn marker(entity: &EntityType) -> Option<[f64; 2]> {
     match entity {
         EntityType::Circle(c) => Some([c.center.x, c.center.y]),
-        EntityType::Insert(i) if crate::basisdata::is_bgt_symbol(&i.block_name) => Some([i.insert_point.x, i.insert_point.y]),
+        EntityType::Insert(i) if crate::basisdata::is_imported_symbol(&i.block_name) => Some([i.insert_point.x, i.insert_point.y]),
         _ => None,
     }
 }

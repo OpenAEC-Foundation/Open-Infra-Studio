@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 const OBJECTS: &str = include_str!("../assets/nlcs/objects.tsv");
 const COLORS: &str = include_str!("../assets/nlcs/colors.tsv");
 const BGT: &str = include_str!("../assets/nlcs/bgt.tsv");
+const GWSW: &str = include_str!("../assets/nlcs/gwsw.tsv");
 const LINETYPES: &str = include_str!("../assets/nlcs/linetypes.tsv");
 const DISCIPLINES: &str = include_str!("../assets/nlcs/disciplines.tsv");
 const GROUPS: &str = include_str!("../assets/nlcs/groups.tsv");
@@ -482,14 +483,64 @@ pub(crate) fn bgt_block(symbol: u32) -> Option<&'static str> {
     bgt_rules().iter().find(|r| r.symbol == Some(symbol))?.block
 }
 
+struct SewerRule {
+    network: &'static str,
+    kind: String,
+    object: u32,
+    block: &'static str,
+}
+
+fn letters(kind: &str) -> String {
+    kind.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_uppercase()).collect()
+}
+
+fn sewer_rules() -> &'static [SewerRule] {
+    static R: OnceLock<Vec<SewerRule>> = OnceLock::new();
+    R.get_or_init(|| {
+        GWSW.lines()
+            .skip(1)
+            .filter_map(|line| {
+                let mut c = line.split('\t');
+                let (network, kind, object) = (c.next()?, letters(c.next()?), c.next()?.parse().ok()?);
+                Some(SewerRule { network, kind, object, block: c.nth(2)? })
+            })
+            .collect()
+    })
+}
+
+pub(crate) struct SewerPoint {
+    pub(crate) object: &'static Object,
+    pub(crate) block: &'static str,
+}
+
+pub(crate) fn sewer_point(system: Option<&str>, kind: &str) -> Option<SewerPoint> {
+    const NO_SEWER_SYSTEM: &str = "DUIKERSTELSEL";
+    let network = match system {
+        Some("DRAINAGE") => "DRAINAGESTELSEL",
+        Some("PERSLEIDING" | "VACUUMLEIDING") => "PERSLEIDINGSYSTEEM",
+        Some("ITR") => "INFILTRATIESTELSEL",
+        Some("HWA") => "HEMELWATERSTELSEL",
+        Some("DWA") => "VUILWATERSTELSEL",
+        Some("GWA") => "GEMENGDSTELSEL",
+        _ => NO_SEWER_SYSTEM,
+    };
+    let kind = letters(kind);
+    let rule = sewer_rules().iter().find(|r| r.network == network && r.kind == kind)?;
+    Some(SewerPoint { object: object(rule.object)?, block: rule.block })
+}
+
+pub(crate) fn sewer_symbol_of(object: &Object) -> Option<&'static str> {
+    sewer_rules().iter().find(|r| r.object == object.id).map(|r| r.block)
+}
+
 pub(crate) fn bgt_symbol_label(block: &str) -> Option<String> {
     let rule = bgt_rules().iter().find(|r| r.block == Some(block))?;
     Some(humanize(rule.criteria.last().unwrap_or(&rule.object)))
 }
 
-pub(crate) fn is_bgt_block(name: &str) -> bool {
+pub(crate) fn is_official_symbol(name: &str) -> bool {
     static BLOCKS: OnceLock<std::collections::HashSet<&str>> = OnceLock::new();
-    BLOCKS.get_or_init(|| bgt_rules().iter().filter_map(|r| r.block).collect()).contains(name)
+    BLOCKS.get_or_init(|| bgt_rules().iter().filter_map(|r| r.block).chain(sewer_rules().iter().map(|r| r.block)).collect()).contains(name)
 }
 
 fn norm(v: &str) -> String {

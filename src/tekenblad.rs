@@ -301,7 +301,7 @@ struct Symbol {
 impl Symbol {
     fn new(block: String, source: Option<&LegendSource>) -> Self {
         let saved = source.and_then(|s| s.blocks.defs.get(&block));
-        let original = if saved.is_none() { crate::basisdata::bgt_geometry(&block).ok() } else { None };
+        let original = if saved.is_none() { crate::basisdata::symbol_geometry(&block).ok() } else { None };
         let bounds = saved.or(original.as_ref()).into_iter().flatten()
             .filter(|e| !matches!(e, EntityType::AttributeDefinition(_)))
             .map(|e| e.as_entity().bounding_box())
@@ -378,7 +378,7 @@ fn legend_layers_of(e: &EntityType, windows: &[Window], blocks: Option<&Blocks>)
         return Vec::new();
     }
     let symbol = match e {
-        EntityType::Insert(i) if nlcs::is_bgt_block(&i.block_name) => Some(i.block_name.clone()),
+        EntityType::Insert(i) if nlcs::is_official_symbol(&i.block_name) => Some(i.block_name.clone()),
         _ => None,
     };
     let mut layers = Vec::new();
@@ -1189,9 +1189,12 @@ fn abbreviate(words: &[char], letters: usize) -> Vec<char> {
 fn legend(s: &mut Sheet, drawn: &[Layer], symbols: &[(Layer, Symbol)], x0: f64, x1: f64, y0: f64, y1: f64) -> (usize, usize) {
     let mut rows: Vec<_> = drawn.iter().map(|l| (l, None, legend_key(&l.name))).collect();
     rows.extend(symbols.iter().map(|(layer, symbol)| {
-        let name = nlcs::bgt_symbol_label(&symbol.block).unwrap_or_else(|| symbol.block.clone());
         let (group, object, parts) = legend_key(&layer.name);
-        let key = if group == OTHER_LAYERS { (group, format!("{object} – {name}"), parts) } else { ("BGT".into(), name, parts) };
+        let key = match nlcs::bgt_symbol_label(&symbol.block) {
+            Some(name) if group == OTHER_LAYERS => (group, format!("{object} – {name}"), parts),
+            Some(name) => ("BGT".into(), name, parts),
+            None => (group, object, parts),
+        };
         (layer, Some(symbol), key)
     }));
     rows.sort_by(|(la, _, ka), (lb, _, kb)| (&ka.0, &ka.1, &la.name).cmp(&(&kb.0, &kb.1, &lb.name)));

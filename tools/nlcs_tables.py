@@ -65,17 +65,26 @@ def main(src, dst):
             vals.append(str(v).strip())
         data.append(vals)
     write(os.path.join(dst, "bgt.tsv"), keep, data)
+    sh = xlrd.open_workbook(os.path.join(src, "NLCS-GWSW-5.0.xls")).sheet_by_index(0)
+    hdr = [str(sh.cell_value(0, c)).strip() for c in range(sh.ncols)]
+    keep = ["StelselType", "Type", "NLCS ObjectID", "NLCS SymbolID", "layer(info)", "symbol(info)"]
+    data = []
+    for r in range(1, sh.nrows):
+        row = {hdr[c]: sh.cell_value(r, c) for c in range(sh.ncols)}
+        if row["NLCS SymbolID"] > 0:
+            data.append([int(v) if isinstance(v, float) else v for v in (row[k] for k in keep)])
+    write(os.path.join(dst, "gwsw.tsv"), keep, data)
 
 
 def symbols(src, dst):
     import pathlib
     import zipfile
     src, dst = pathlib.Path(src), pathlib.Path(dst)
-    table = (dst / "bgt.tsv").read_text(encoding="utf-8").splitlines()[1:]
-    with zipfile.ZipFile(dst / "bgt-symbols.zip", "w") as archive:
+    table = [line for name in ("bgt.tsv", "gwsw.tsv") for line in (dst / name).read_text(encoding="utf-8").splitlines()[1:]]
+    with zipfile.ZipFile(dst / "symbols.zip", "w") as archive:
         for line in table:
             _, number, _, name = line.split("\t")[-4:]
-            if int(number) <= 0:
+            if int(number) <= 0 or name + ".dxf" in archive.namelist():
                 continue
             path = src / (number + ".dxf")
             data = path.read_text(encoding="utf-8").splitlines()

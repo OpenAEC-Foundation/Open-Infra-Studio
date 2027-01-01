@@ -48,7 +48,9 @@ impl NlcsOptions {
     pub(crate) fn for_drawing(source: &str) -> Result<Self, String> {
         let unit = target()?.unit_factor;
         let mut options = Self::for_map();
-        if let Some(scale) = bgt_scale(bridge::elements_from(BGT_GROUP, active_bgt)?.iter(), unit) {
+        let of_the_bgt = bgt_scale(bridge::elements_from(BGT_GROUP, active_bgt)?.iter(), unit);
+        let own = || Ok::<_, String>(if source == discipline::GWSW { bgt_scale(bridge::sewer_symbols()?.iter(), unit) } else { None });
+        if let Some(scale) = of_the_bgt.map_or_else(own, |scale| Ok(Some(scale)))? {
             options.scale = scale;
         }
         options.following(source)
@@ -60,6 +62,10 @@ impl NlcsOptions {
 
     pub(crate) fn paper(&self, mm: f64, unit_factor: f64) -> f64 {
         mm * self.scale / 1000.0 * unit_factor
+    }
+
+    pub(crate) fn text_style(&self, mm: f64) -> String {
+        format!("NLCS-ISO-M{}-T{:.0}", self.scale, mm * 10.0)
     }
 }
 
@@ -92,7 +98,7 @@ impl Batch {
         }
         ensure_label_styles(&self.entities)?;
         for symbol in &self.symbols {
-            ensure_bgt_symbol(symbol)?;
+            ensure_official_symbol(symbol)?;
         }
         Ok(())
     }
@@ -277,7 +283,11 @@ fn ensure_text_style(name: &str, height: f64) -> Result<(), String> {
 const POINT_WITHOUT_SYMBOL: &str = "OI_SYMBOOL_KRUIS";
 
 pub(crate) fn bgt_symbol(id: Option<u32>, opt: &NlcsOptions, f: f64) -> (&'static str, f64) {
-    let name = id.and_then(nlcs::bgt_block).unwrap_or(POINT_WITHOUT_SYMBOL);
+    placed_symbol(id.and_then(nlcs::bgt_block), opt, f)
+}
+
+pub(crate) fn placed_symbol(block: Option<&'static str>, opt: &NlcsOptions, f: f64) -> (&'static str, f64) {
+    let name = block.unwrap_or(POINT_WITHOUT_SYMBOL);
     let scale = if paper_symbol(name) { opt.paper(1.0, f) } else { f };
     (name, scale)
 }
@@ -294,7 +304,7 @@ fn bgt_scale_index(e: &EntityType, f: f64) -> Option<usize> {
     let scale = match e {
         EntityType::Text(t) => {
             let style = t.style.strip_prefix("NLCS-ISO-M").and_then(|s| s.split_once("-T")).and_then(|(scale, _)| scale.parse::<f64>().ok());
-            let mm = if crate::object_data::value(e, "objecttype") == Some(STREET_NAMES) { STREET_NAME_MM } else { HOUSE_NUMBER_MM };
+            let mm = if crate::object_data::value(e, "objecttype") == Some(STREET_NAMES) { NEW_TEXT_MM } else { EXISTING_TEXT_MM };
             style.unwrap_or(t.height * 1000.0 / (mm * f))
         }
         EntityType::Insert(i) if paper_symbol(&i.block_name) => i.x_scale() * 1000.0 / f,
@@ -313,26 +323,26 @@ pub(crate) fn bgt_scale<'a>(entities: impl Iterator<Item = &'a EntityType>, f: f
     MAP_SCALES.into_iter().zip(counts).filter(|(_, n)| *n > 0).max_by_key(|(_, n)| *n).map(|(scale, _)| scale)
 }
 
-pub(crate) fn is_bgt_symbol(name: &str) -> bool {
-    name == POINT_WITHOUT_SYMBOL || nlcs::is_bgt_block(name)
+pub(crate) fn is_imported_symbol(name: &str) -> bool {
+    name == POINT_WITHOUT_SYMBOL || nlcs::is_official_symbol(name)
 }
 
 pub(crate) fn known_symbol(name: &str) -> bool {
-    nlcs::is_bgt_block(name) || crate::civiel::landmeten::survey_block_shape(name).is_some()
+    nlcs::is_official_symbol(name) || crate::civiel::landmeten::survey_block_shape(name).is_some()
 }
 
-pub(crate) fn bgt_geometry(name: &str) -> Result<Vec<EntityType>, String> {
+pub(crate) fn symbol_geometry(name: &str) -> Result<Vec<EntityType>, String> {
     use ocs_plugin_api::host::codec::DxfReader;
     use std::io::{Cursor, Read};
 
-    let mut archive = zip::ZipArchive::new(Cursor::new(include_bytes!("../assets/nlcs/bgt-symbols.zip"))).map_err(|e| e.to_string())?;
+    let mut archive = zip::ZipArchive::new(Cursor::new(include_bytes!("../assets/nlcs/symbols.zip"))).map_err(|e| e.to_string())?;
     let mut data = Vec::new();
     archive.by_name(&format!("{name}.dxf")).map_err(|e| format!("{name}: {e}"))?.read_to_end(&mut data).map_err(|e| e.to_string())?;
     let doc = DxfReader::from_reader(Cursor::new(data)).and_then(DxfReader::read).map_err(|e| format!("{name}: {e}"))?;
     Ok(doc.model_space_entities().cloned().collect())
 }
 
-pub(crate) fn ensure_bgt_symbol(name: &str) -> Result<(), String> {
+pub(crate) fn ensure_official_symbol(name: &str) -> Result<(), String> {
     use ocs_plugin_api::host::codec::{Color, LineWeight};
 
     if name == POINT_WITHOUT_SYMBOL {
@@ -341,7 +351,7 @@ pub(crate) fn ensure_bgt_symbol(name: &str) -> Result<(), String> {
     if bridge::block_exists(name) {
         return Ok(());
     }
-    let mut geometry = bgt_geometry(name)?;
+    let mut geometry = symbol_geometry(name)?;
     if geometry.iter().any(|e| matches!(e, EntityType::Text(_) | EntityType::AttributeDefinition(_))) {
         ensure_text_style("NLCS-ISO", 0.0)?;
     }
@@ -360,9 +370,13 @@ pub(crate) fn ensure_bgt_symbol(name: &str) -> Result<(), String> {
 
 pub(crate) const STREET_NAMES: &str = "openbareruimtelabel";
 pub(crate) const LEGACY_MARKER_MM: f64 = 0.5;
-const HOUSE_NUMBER_MM: f64 = 1.8;
-const STREET_NAME_MM: f64 = 2.5;
+const EXISTING_TEXT_MM: f64 = 1.8;
+const NEW_TEXT_MM: f64 = 2.5;
 const WIDTH_OF_A_LETTER: f64 = 0.6;
+
+pub(crate) fn text_mm(status: Status) -> f64 {
+    if status == Status::N { NEW_TEXT_MM } else { EXISTING_TEXT_MM }
+}
 
 pub(crate) struct StreetNames {
     width_of_a_letter: f64,
@@ -371,7 +385,7 @@ pub(crate) struct StreetNames {
 
 impl StreetNames {
     pub(crate) fn none_yet(opt: &NlcsOptions, unit_factor: f64) -> Self {
-        Self { width_of_a_letter: opt.paper(STREET_NAME_MM, unit_factor) * WIDTH_OF_A_LETTER, standing: HashMap::new() }
+        Self { width_of_a_letter: opt.paper(NEW_TEXT_MM, unit_factor) * WIDTH_OF_A_LETTER, standing: HashMap::new() }
     }
 
     pub(crate) fn stands(&mut self, name: &str, at: [f64; 2]) {
@@ -418,10 +432,9 @@ fn bgt_draw(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions, wit
                 }
                 let (Some(obj), Some((text, angle))) = (nlcs::bgt_label_object(collection), bgt::label(collection, feat)) else { continue };
                 let street = collection == STREET_NAMES;
-                let mm = if street || opt.status == Status::N { STREET_NAME_MM } else { HOUSE_NUMBER_MM };
-                let code = format!("{:.0}", mm * 10.0);
+                let mm = if street { NEW_TEXT_MM } else { text_mm(opt.status) };
                 let spec = nlcs::text_layer(obj, opt.status, &opt.discipline, mm);
-                let style = format!("NLCS-ISO-M{}-T{code}", opt.scale);
+                let style = opt.text_style(mm);
                 let height = opt.paper(mm, f);
                 let (_, pts) = vector::feature_within(site, feat, &*to_site, f, area);
                 pairs.push(("nlcs", obj.id.to_string()));

@@ -1542,6 +1542,10 @@ pub(crate) fn own_elements() -> Result<Vec<EntityType>, String> {
     elements_marked(XDATA_APP, |entity| entity.common().extended_data.get_record(XDATA_APP).is_some())
 }
 
+pub(crate) fn sewer_symbols() -> Result<Vec<EntityType>, String> {
+    elements_marked("gwsw", |entity| matches!(entity, EntityType::Insert(_)) && crate::discipline::source_of(entity) == Some(crate::discipline::GWSW))
+}
+
 fn elements_marked(mark: &str, ours: impl Fn(&EntityType) -> bool) -> Result<Vec<EntityType>, String> {
     let in_model = serde_json::json!({ "xdata_app": XDATA_APP, "layout": "Model" });
     let mut found: Vec<EntityType> = match document_reader().as_ref().and_then(|reader| reader.payload()) {
@@ -4355,7 +4359,7 @@ fn as_placed(entity: &EntityType) -> std::borrow::Cow<'_, EntityType> {
     use std::borrow::Cow;
 
     if let EntityType::Insert(i) = entity {
-        if !i.attributes.is_empty() && i.attributes.iter().all(|a| a.value.is_empty()) && crate::nlcs::is_bgt_block(&i.block_name) {
+        if !i.attributes.is_empty() && i.attributes.iter().all(|a| a.value.is_empty()) && crate::nlcs::is_official_symbol(&i.block_name) {
             let mut symbol = i.clone();
             symbol.attributes.clear();
             return Cow::Owned(EntityType::Insert(symbol));
