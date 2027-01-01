@@ -321,16 +321,24 @@ impl Clouds {
     }
 
     fn why(withheld: &[Withheld]) -> String {
-        let refused = withheld.iter().find_map(|withheld| withheld.refusal.as_deref());
-        let editions: BTreeSet<&str> = withheld.iter().filter_map(|withheld| withheld.edition.as_deref()).collect();
-        let what = if editions.is_empty() { tr("het bestand", "the file").to_owned() } else { editions.into_iter().rev().collect::<Vec<_>>().join(tr(" en ", " and ")) };
-        match refused {
-            Some(refusal) => {
-                let refusal = refusal.split(['·', '—']).next().unwrap_or(refusal).trim();
-                tr_format!("de leverancier weigerde {what} ({refusal}). Zo antwoordt hij ook als een bestand er niet is.", "the supplier refused {what} ({refusal}). It may answer the same when a file is not there.")
-            }
-            None => tr_format!("de leverancier heeft {what} hier niet.", "the supplier does not have {what} here."),
-        }
+        let (refused, absent): (Vec<&Withheld>, Vec<&Withheld>) = withheld.iter().partition(|one| withheld.iter().any(|other| other.edition == one.edition && other.refusal.is_some()));
+        let named = |withheld: &[&Withheld]| {
+            let editions: BTreeSet<&str> = withheld.iter().filter_map(|withheld| withheld.edition.as_deref()).collect();
+            if editions.is_empty() { tr("het bestand", "the file").to_owned() } else { editions.into_iter().rev().collect::<Vec<_>>().join(tr(" en ", " and ")) }
+        };
+        let Some(refusal) = refused.iter().find_map(|withheld| withheld.refusal.as_deref()) else {
+            let what = named(&absent);
+            return tr_format!("de leverancier heeft {what} hier niet.", "the supplier does not have {what} here.");
+        };
+        let refusal = refusal.split(['·', '—']).next().unwrap_or(refusal).trim();
+        let what = named(&refused);
+        let refused = if absent.is_empty() {
+            tr_format!("de leverancier weigerde {what} ({refusal}).", "the supplier refused {what} ({refusal}).")
+        } else {
+            let absent = named(&absent);
+            tr_format!("de leverancier heeft {absent} hier niet en weigerde {what} ({refusal}).", "the supplier does not have {absent} here and refused {what} ({refusal}).")
+        };
+        format!("{refused} {}", tr("Zo antwoordt hij ook als een bestand er niet is.", "It may answer the same when a file is not there."))
     }
 
     pub fn nothing_here(&self) -> Option<String> {

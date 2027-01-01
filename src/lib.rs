@@ -401,7 +401,8 @@ impl InteractiveCommand for PointCmd {
             let _ = unit;
             if let Some(spot) = gis::crs::transform(&site, "EPSG:4326", p).ok().and_then(|ll| gis::terrain::heights_at(ll[0], ll[1])) {
                 let show = |z: Option<f64>| z.map(|z| format!("{} m {}", if spot.nap { hoogte::nap(z, 2) } else { format!("{z:+.2}") }, spot.datum)).unwrap_or_else(|| "—".into());
-                lines.push(format!("{} {} {} · {} {}", spot.source, lang::tr("maaiveld", "ground"), show(spot.ground), lang::tr("oppervlak", "surface"), show(spot.surface)));
+                lines.push(format!("{} {} {} · {} {}", spot.source, lang::tr("maaiveld", "ground"), show(spot.ground), spot.surface_said, show(spot.surface)));
+                lines.extend(spot.no_answer);
             }
             bridge::info(&lines.join("  |  "));
             ui::send(ui::UiMsg::Picked { point: p, source_crs: site });
@@ -1656,6 +1657,11 @@ impl OpenInfra {
         let cmd = cmd_owned.as_str();
         bridge::expect_reply(reply);
         if let Err(e) = bridge::require_work_folder() {
+            bridge::warn(host, &format!("[Open Infra] {e}"));
+            bridge::reply(false, &e);
+            return true;
+        }
+        if let Err(e) = agent::table::refuse_an_unlisted_option(&verb, cmd) {
             bridge::warn(host, &format!("[Open Infra] {e}"));
             bridge::reply(false, &e);
             return true;

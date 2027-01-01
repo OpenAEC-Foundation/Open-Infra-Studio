@@ -13,7 +13,7 @@ use crate::gis::crs::{self, XY};
 use crate::gis::ground_claim::GroundClaim;
 use crate::gis::pointcloud;
 use crate::gis::site::Site;
-use crate::gis::terrain::{self, Model, Source, Station};
+use crate::gis::terrain::{self, Model, Source, Station, Surface};
 use crate::gis::vector;
 use crate::lang::{self, tr, tr_format, DecimalMark};
 use crate::nlcs::{self, Element, LayerSpec};
@@ -365,7 +365,9 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
     let f = target_factor()?;
     let src = Source::for_site(site, Model::Ground)?;
     let pts: Vec<XY> = route.iter().map(|p| drawing_to_grid(site, &src.crs, f, *p)).collect::<Result<_, _>>()?;
-    let top_source = if opt.surface { Source::surface_for(site, &src) } else { None };
+    let surface_heights = if opt.surface { Source::surface_for(site, &src) } else { Surface::default() };
+    let surface_said = surface_heights.said(tr("het profiel heeft geen oppervlaklijn.", "the profile has no surface line."));
+    let top_source = surface_heights.source;
     let with_surface = top_source.is_some();
     let stations = src.profile(&pts, opt.step, top_source.as_ref(), progress)?;
     progress(tr("Profiel tekenen…", "Drawing the profile…").into());
@@ -556,7 +558,7 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
     if missing > 0 {
         msg.push_str(&format!(" {missing} {}", tr("stations zonder maaiveldhoogte (gebouwen, water).", "stations without a ground height (buildings, water).")));
     }
-    Ok(with_notes(msg))
+    Ok(with_notes(crate::import::followed_by(msg, &surface_said.unwrap_or_default())))
 }
 
 fn nice_step(v: f64) -> f64 {

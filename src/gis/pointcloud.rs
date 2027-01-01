@@ -149,22 +149,42 @@ impl TileAnswers {
         })
     }
 
+    fn given_by_no_edition(&self) -> Vec<Withheld> {
+        Edition::ALL.into_iter().map(|edition| self.withheld(edition, |answer| answer.given.is_none())).filter(|withheld| !withheld.tiles.is_empty()).collect()
+    }
+
     pub fn nothing_given(&self) -> Option<String> {
-        if self.0.is_empty() || self.given() > 0 {
+        if self.given() > 0 {
             return None;
         }
-        let asked: BTreeSet<Edition> = self.0.values().flat_map(|answer| &answer.withheld).map(|(edition, _)| *edition).collect();
-        let withheld = Withheld { edition: asked.iter().rev().map(|edition| edition.short()).collect::<Vec<_>>().join(tr(" en ", " and ")), ..self.withheld(*asked.first()?, |_| true) };
-        let why = withheld.why();
+        let withheld = self.given_by_no_edition();
+        let why = if answered_alike(&withheld) {
+            let editions = withheld.iter().map(|withheld| withheld.edition.as_str()).collect::<Vec<_>>().join(tr(" en ", " and "));
+            Withheld { edition: editions, tiles: withheld.into_iter().next()?.tiles }.why()
+        } else {
+            let answers = answers_of(&withheld);
+            tr_format!("{answers}. De server antwoordt 403 als hij weigert, maar ook als een tegel er niet is.", "{answers}. The server answers 403 when it refuses, but also when a tile is not there.")
+        };
         Some(tr_format!("Geen AHN-punten: {why} Er is niets getekend.", "No AHN points: {why} Nothing was drawn."))
     }
 
     pub fn left_empty(&self) -> Option<String> {
-        let withheld = self.withheld(Edition::Ahn4, |answer| answer.given.is_none());
-        (!withheld.tiles.is_empty() && self.given() > 0).then(|| {
-            let answers = withheld.answers();
+        let withheld = self.given_by_no_edition();
+        (!withheld.is_empty() && self.given() > 0).then(|| {
+            let answers = answers_of(&withheld);
             tr_format!("Een deel van het gebied is leeg: geen enkele AHN-editie gaf daar punten ({answers}).", "Part of the area is empty: no AHN edition gave points there ({answers}).")
         })
+    }
+}
+
+fn answered_alike(editions: &[Withheld]) -> bool {
+    editions.windows(2).all(|pair| pair[0].tiles == pair[1].tiles)
+}
+
+fn answers_of(editions: &[Withheld]) -> String {
+    match editions {
+        [first, ..] if answered_alike(editions) => first.answers(),
+        _ => editions.iter().map(|withheld| format!("{}: {}", withheld.edition, withheld.answers())).collect::<Vec<_>>().join("; "),
     }
 }
 
