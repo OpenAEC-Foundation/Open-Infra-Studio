@@ -9,7 +9,7 @@ mod boundary;
 pub mod dunnen;
 pub mod grondfilter;
 
-use std::cell::{OnceCell, Ref, RefCell};
+use std::cell::{Cell, OnceCell, Ref, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -184,6 +184,7 @@ pub struct Bron {
     copc: bool,
     answers: RefCell<TileAnswers>,
     beyond: RefCell<TileAnswers>,
+    left_out: Cell<&'static str>,
     read: RefCell<Editions>,
     used: RefCell<Editions>,
 }
@@ -197,7 +198,7 @@ impl Bron {
                     return Err(tr("de AHN-puntenwolk is alleen beschikbaar in Nederland; geef BESTAND=<las/laz/e57/ply/pts/xyz>", "the AHN point cloud covers the Netherlands only; give BESTAND=<las/laz/e57/ply/pts/xyz>").into());
                 }
                 let to = transformer("EPSG:28992", &site.crs)?;
-                Ok(Bron { invoer: invoer.clone(), crs: "EPSG:28992".into(), crs_from: "AHN", site: Some(site), f: ctx.f, to_site: to, from_site: OnceCell::new(), height_unit: crs::HeightUnit::METRE, copc: true, answers: RefCell::default(), beyond: RefCell::default(), read: RefCell::default(), used: RefCell::default() })
+                Ok(Bron { invoer: invoer.clone(), crs: "EPSG:28992".into(), crs_from: "AHN", site: Some(site), f: ctx.f, to_site: to, from_site: OnceCell::new(), height_unit: crs::HeightUnit::METRE, copc: true, answers: RefCell::default(), beyond: RefCell::default(), left_out: Cell::default(), read: RefCell::default(), used: RefCell::default() })
             }
             Invoer::Bestand(path) => {
                 let copc = pointcloud::is_copc(path);
@@ -207,9 +208,9 @@ impl Bron {
                         let (crs, from) = crate::gis::rasterbestand::point_file_crs(site, path, given, ctx.opt.typed.as_deref())?;
                         let to = transformer(&crs, &site.crs)?;
                         let height_unit = pointcloud::height_unit(path, site, &crs);
-                        Ok(Bron { invoer: invoer.clone(), crs, crs_from: from, site: Some(site.clone()), f: ctx.f, to_site: to, from_site: OnceCell::new(), height_unit, copc, answers: RefCell::default(), beyond: RefCell::default(), read: RefCell::default(), used: RefCell::default() })
+                        Ok(Bron { invoer: invoer.clone(), crs, crs_from: from, site: Some(site.clone()), f: ctx.f, to_site: to, from_site: OnceCell::new(), height_unit, copc, answers: RefCell::default(), beyond: RefCell::default(), left_out: Cell::default(), read: RefCell::default(), used: RefCell::default() })
                     }
-                    None => Ok(Bron { invoer: invoer.clone(), crs: String::new(), crs_from: "", site: None, f: ctx.f, to_site: None, from_site: OnceCell::new(), height_unit: crs::HeightUnit::METRE, copc, answers: RefCell::default(), beyond: RefCell::default(), read: RefCell::default(), used: RefCell::default() }),
+                    None => Ok(Bron { invoer: invoer.clone(), crs: String::new(), crs_from: "", site: None, f: ctx.f, to_site: None, from_site: OnceCell::new(), height_unit: crs::HeightUnit::METRE, copc, answers: RefCell::default(), beyond: RefCell::default(), left_out: Cell::default(), read: RefCell::default(), used: RefCell::default() }),
                 }
             }
         }
@@ -293,6 +294,10 @@ impl Bron {
         if read_any {
             api::note_height_unit(&self.height_unit);
         }
+        if pass.withheld {
+            self.left_out.set(pass.what_was_left_out());
+            api::note(api::WITHHELD, self.left_out.get());
+        }
         self.answers.borrow_mut().extend(std::mem::take(&mut pass.answers));
         self.beyond.borrow_mut().extend(std::mem::take(&mut pass.beyond));
         Ok(pass)
@@ -339,6 +344,7 @@ impl Bron {
     }
 
     pub fn too_few(&self, said: String, command: &str) -> String {
+        let said = crate::import::followed_by(said, self.left_out.get());
         self.nothing_given().unwrap_or_else(|| crate::import::followed_by(self.way_out_after(said, command), &self.older_edition().unwrap_or_default()))
     }
 
@@ -881,7 +887,7 @@ impl Strook {
                 reason.push_str(&self.classes.report(&self.g.klassen));
                 reason.push_str(tr(" Kies andere klassen of KLASSEN=AUTO.", " Choose other classes or KLASSEN=AUTO."));
             }
-            reason
+            crate::import::followed_by(reason, self.bron.left_out.get())
         }))
     }
 }

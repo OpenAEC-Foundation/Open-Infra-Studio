@@ -353,9 +353,10 @@ const HEIGHT_UNIT: &str = "hoogte_eenheid_melding";
 pub const POINT_CLASSES: &str = "punten_per_klasse";
 pub const OLDER_EDITION: &str = "ahn_editie_melding";
 pub const LEFT_EMPTY: &str = "ahn_leeg_melding";
+pub const WITHHELD: &str = "vervallen_punten_melding";
 
 fn with_notes_from(mut message: String, data: &Map<String, Value>) -> String {
-    for note in ["hoogtereferentie_melding", HEIGHT_UNIT, LEFT_EMPTY, POINT_CLASSES].iter().filter_map(|k| data.get(*k)?.as_str()) {
+    for note in ["hoogtereferentie_melding", HEIGHT_UNIT, LEFT_EMPTY, POINT_CLASSES, WITHHELD].iter().filter_map(|k| data.get(*k)?.as_str()) {
         if !message.contains(note) {
             message.push(' ');
             message.push_str(note);

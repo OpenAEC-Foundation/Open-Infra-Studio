@@ -60,7 +60,7 @@ The six corners above make an L. The terrain follows the inward corner even when
 ### How it works
 
 1. **Streaming.** AHN is read as COPC over HTTP range requests, tile by tile (1 km tiles), and only the octree nodes inside the area's box and its support margin are downloaded, at a level of detail of half the cell. A local COPC file is read the same way. Other files are read in one pass. No step holds the whole cloud: points go straight into the cell grid.
-2. **Classes.** Noise (ASPRS 7 and 18) is never used. Points of the wanted classes compete for their cell.
+2. **Classes.** Noise (ASPRS 7 and 18) is never used, and neither are points that the file marks as withheld. Points of the wanted classes compete for their cell.
 3. **Thinning per cell.** Each cell keeps the measured point nearest its centre. It also keeps the lowest point of any class when the ground filter may run. When the grid would hold more than 2 million cells, its cell doubles (four cells become one). The area also sets the start cell, so a city fits in memory: for 25 km² the cell becomes about 3.5 m.
 4. **Ground filter when needed.** SMRF runs on the lowest points when you give `KLASSEN=AUTO` or when you omit `KLASSEN` and class 2 is absent.
 5. **Thinning by error.** Greedy insertion after Garland & Heckbert (1995): start from the convex hull and an 8 × 8 sample, triangulate (Delaunay), and insert in every triangle the point that lies farthest from it vertically. This repeats until every point lies within `TOL`, or `MAX` is reached (the largest remaining error is then reported). Flat ground keeps few points; curbs, ditches and embankments keep many.
