@@ -16,11 +16,16 @@ pub struct CellGrid<T> {
     cells: HashMap<(i64, i64), Cell<T>, QuickHash>,
     max_cells: usize,
     track_low: bool,
+    priority: fn(T) -> bool,
 }
 
 impl<T: Copy> CellGrid<T> {
     pub fn new(cell: f64, max_cells: usize, track_low: bool) -> CellGrid<T> {
-        CellGrid { cell: cell.max(1e-9), cells: HashMap::default(), max_cells: max_cells.max(16), track_low }
+        CellGrid { cell: cell.max(1e-9), cells: HashMap::default(), max_cells: max_cells.max(16), track_low, priority: |_| false }
+    }
+
+    pub(super) fn prefer(&mut self, preferred: fn(T) -> bool) {
+        self.priority = preferred;
     }
 
     pub fn cell(&self) -> f64 {
@@ -39,9 +44,10 @@ impl<T: Copy> CellGrid<T> {
         ((p[0] / self.cell).floor() as i64, (p[1] / self.cell).floor() as i64)
     }
 
-    fn dist(&self, k: (i64, i64), p: P3) -> f64 {
+    fn score(&self, k: (i64, i64), p: P3, source: T) -> f64 {
         let c = [(k.0 as f64 + 0.5) * self.cell, (k.1 as f64 + 0.5) * self.cell];
-        (p[0] - c[0]).powi(2) + (p[1] - c[1]).powi(2)
+        let d = (p[0] - c[0]).powi(2) + (p[1] - c[1]).powi(2);
+        if (self.priority)(source) { d - self.cell * self.cell } else { d }
     }
 
     pub fn add(&mut self, p: P3, from: T, wanted: bool) {
@@ -49,7 +55,7 @@ impl<T: Copy> CellGrid<T> {
             return;
         }
         let k = self.key(p);
-        let d = self.dist(k, p);
+        let d = self.score(k, p, from);
         let track_low = self.track_low;
         let e = self.cells.entry(k).or_insert(Cell { keep: (p, from), keep_d: f64::INFINITY, low: ([p[0], p[1], f64::INFINITY], from) });
         if wanted && d < e.keep_d {
@@ -69,7 +75,7 @@ impl<T: Copy> CellGrid<T> {
         let old = std::mem::take(&mut self.cells);
         for ((i, j), c) in old {
             let k = (i.div_euclid(2), j.div_euclid(2));
-            let d = if c.keep_d.is_finite() { self.dist(k, c.keep.0) } else { f64::INFINITY };
+            let d = if c.keep_d.is_finite() { self.score(k, c.keep.0, c.keep.1) } else { f64::INFINITY };
             match self.cells.get_mut(&k) {
                 Some(e) => {
                     if d < e.keep_d {
@@ -105,6 +111,7 @@ pub struct Greedy {
     pub points: Vec<P3>,
     pub triangles: Vec<[usize; 3]>,
     pub max_error: f64,
+    pub gap_area: f64,
     pub worst_at: Option<P3>,
     pub usual_error: f64,
     pub capped: bool,
@@ -300,6 +307,10 @@ fn triangulate(pts: &[P3], chosen: &[usize], centre: [f64; 2]) -> Vec<[usize; 3]
 }
 
 pub fn greedy_tin(pts: &[P3], tol: f64, max_triangles: usize, gap: f64) -> Result<Greedy, String> {
+    greedy_tin_until_cancelled(pts, tol, max_triangles, gap, &[], &|| false)
+}
+
+pub(super) fn greedy_tin_until_cancelled(pts: &[P3], tol: f64, max_triangles: usize, gap: f64, bank: &[usize], cancelled: &dyn Fn() -> bool) -> Result<Greedy, String> {
     if pts.len() < 3 {
         return Err(trf!("een terrein heeft minstens drie punten nodig ({} gevonden)", "a terrain needs at least three points ({} found)", pts.len()));
     }
@@ -317,6 +328,16 @@ pub fn greedy_tin(pts: &[P3], tol: f64, max_triangles: usize, gap: f64) -> Resul
     let mut in_set = vec![false; pts.len()];
     for &i in &chosen {
         in_set[i] = true;
+    }
+    let mut skipped_bank = false;
+    for &i in bank {
+        if in_set[i] { continue; }
+        if chosen.len() >= max_points {
+            skipped_bank = true;
+            break;
+        }
+        in_set[i] = true;
+        chosen.push(i);
     }
     let block = ((bbox[2] - bbox[0]).max(bbox[3] - bbox[1]) / 8.0).max(1e-9);
     let mut sample: HashMap<(i64, i64), (f64, usize)> = HashMap::new();
@@ -344,6 +365,7 @@ pub fn greedy_tin(pts: &[P3], tol: f64, max_triangles: usize, gap: f64) -> Resul
     let mut holes: Vec<bool> = Vec::new();
     let mut places: Vec<Option<Place>> = vec![None; pts.len()];
     loop {
+        if cancelled() { return Err(tr("Geannuleerd", "Cancelled").into()); }
         passes += 1;
         let tris = triangulate(pts, &chosen, centre);
         if tris.is_empty() {
@@ -411,7 +433,11 @@ pub fn greedy_tin(pts: &[P3], tol: f64, max_triangles: usize, gap: f64) -> Resul
             errors.resize(errors.len() + chosen.len(), 0.0);
             let usual = errors.len() * 95 / 100;
             let (_, usual_error, _) = errors.select_nth_unstable_by(usual, f64::total_cmp);
-            return Ok(Greedy { points: pts.to_vec(), triangles, max_error, worst_at, usual_error: *usual_error, capped, passes });
+            let gap_area = tris.iter().zip(&holes).filter(|(_, hole)| **hole).map(|(t, _)| {
+                let [a, b, c] = t.map(|i| pts[i]);
+                area2(a, b, c).abs() * 0.5
+            }).sum();
+            return Ok(Greedy { points: pts.to_vec(), triangles, max_error, gap_area, worst_at, usual_error: *usual_error, capped: capped || skipped_bank, passes });
         }
         if add.len() > room / 2 {
             add.sort_by(|a, b| b.0.total_cmp(&a.0));
