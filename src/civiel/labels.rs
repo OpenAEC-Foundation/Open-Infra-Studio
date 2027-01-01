@@ -346,6 +346,12 @@ pub fn entity_fingerprint(e: &EntityType) -> String {
     fingerprint(&shape(e), &texts)
 }
 
+fn source_fingerprint(doc: &CadDocument, kind: Kind, e: &EntityType) -> String {
+    let of_the_line = entity_fingerprint(e);
+    let equations = if kind == Kind::Pvi { profile_map(doc, e).map(|map| map.stations.listed()).unwrap_or_default() } else { Vec::new() };
+    if equations.is_empty() { of_the_line } else { fingerprint(&[], &[of_the_line, serde_json::Value::from(equations).to_string()]) }
+}
+
 fn surface_of(doc: &CadDocument, status: char, spots: &[XY]) -> Result<Option<super::terrein::Tin>, String> {
     if status == 'N' {
         return super::terrein::Tin::design(doc);
@@ -719,7 +725,7 @@ fn tin_groups(p: &Painter, kind: Kind, status: char, tin: &super::terrein::Tin, 
 
 fn entity_group(p: &Painter, doc: &CadDocument, kind: Kind, e: &EntityType) -> Result<Group, String> {
     let bron = hex(e.common().handle);
-    let d = record(&[("label", kind.code().to_string()), ("bron", bron.clone()), ("vingerafdruk", entity_fingerprint(e))]);
+    let d = record(&[("label", kind.code().to_string()), ("bron", bron.clone()), ("vingerafdruk", source_fingerprint(doc, kind, e))]);
     let ents = match kind {
         Kind::Stationering | Kind::Bogen => {
             let al = Alignment::from_entity(e).ok_or(tr("de bron is geen as", "the source is no alignment"))?;
@@ -936,7 +942,7 @@ fn redraw_changed(opt: &CivielOptions, groups: Vec<(String, Vec<Handle>)>, progr
     let painter = Painter { ctx: &ctx, style: &style };
     let sources: Vec<Handle> = groups.iter().filter_map(|(k, _)| parse_key(k)).filter(|(_, b, _)| !b.starts_with("tin:")).filter_map(|(_, b, _)| api::parse_handle(&b).ok()).collect();
     let tins = groups.iter().any(|(k, _)| k.contains(" tin:"));
-    let needs: &[&str] = if tins { &["lengteprofiel", "tin"] } else { &["lengteprofiel"] };
+    let needs: &[&str] = if tins { &["as", "lengteprofiel", "tin"] } else { &["as", "lengteprofiel"] };
     progress(tr("Labels: bronnen lezen …", "Labels: reading the sources …").into());
     let doc = super::document(needs, &sources)?;
     let mut tin_cache = HashMap::new();
@@ -990,7 +996,7 @@ fn redraw_changed(opt: &CivielOptions, groups: Vec<(String, Vec<Handle>)>, progr
             gone += 1;
             continue;
         };
-        if entity_fingerprint(src) == stored {
+        if source_fingerprint(&doc, kind, src) == stored {
             same += 1;
             changes.push((key, live));
             continue;
