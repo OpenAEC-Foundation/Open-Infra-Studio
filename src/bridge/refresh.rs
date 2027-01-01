@@ -462,10 +462,6 @@ impl Imported {
         self.as_drawn.get(&handle)
     }
 
-    pub(crate) fn left_as_drawn(&self, handle: Handle) -> bool {
-        self.as_drawn(handle).is_some_and(|now| !now.reshaped && !now.relayered)
-    }
-
     pub(crate) fn made_by_hand(&self, handle: Handle) -> bool {
         let made_after_an_import = self.listed.iter().map(Handle::value).min().is_some_and(|first| handle.value() > first);
         made_after_an_import && !self.listed.contains(&handle)
@@ -1425,8 +1421,12 @@ impl<'a> Judged<'a> {
                 asked_again(now, &before, &delivery.asked) == Some(true) && delivery.area.is_none_or(|area| reach(now, area) == Reach::Inside)
             }).map(|(handle, ..)| handle).collect()
         };
-        let given_up = self.imports.iter().zip(&self.relations.of_record)
-            .map(|(import, relation)| if *relation == Relation::Same { no_longer(import) } else { HashSet::new() }).collect();
+        let the_object_goes = delivery.one_object_around.is_some() && entities.is_empty();
+        let given_up = self.imports.iter().zip(&self.relations.of_record).map(|(import, relation)| match relation {
+            Relation::Same if the_object_goes => import.shared_handles().collect(),
+            Relation::Same => no_longer(import),
+            _ => HashSet::new(),
+        }).collect();
         let (own, of_another): (Vec<_>, Vec<_>) = standing.into_iter().partition(|(_, (own, _))| *own);
         let noted = |elements: Vec<(Handle, (bool, Vec<String>))>| elements.into_iter().map(|(handle, (_, own_values))| (handle, asked.clone(), own_values)).collect();
         Shares { own: noted(own), of_another: noted(of_another), given_up }
