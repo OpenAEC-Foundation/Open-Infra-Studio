@@ -1133,11 +1133,23 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
             Supplied::New => None,
             Supplied::BesideItsId { named, standing, layer } => {
                 x.warnings.push(crate::lang::tr_format!(
-                    "as {} heeft hetzelfde oID ({}) als as {named} ({standing}) in de tekening. Zo'n kort oID kan ook bij een andere as horen, dus {named} staat er nog in, naast de nieuwe. Vervangt de nieuwe {named}, ontgrendel dan eerst laag {layer} en wis {standing}",
-                    "alignment {} has the same oID ({}) as alignment {named} ({standing}) in the drawing. An oID this short can also belong to another alignment, so {named} is still there, beside the new one. If the new one replaces {named}, unlock layer {layer} first and then erase {standing}",
+                    "as {} heeft hetzelfde oID ({}) als as {named} ({standing}) in de tekening. Dat bewijst hier niet dat het dezelfde as is, dus {named} staat er nog in, naast de nieuwe. Vervangt de nieuwe {named}, ontgrendel dan eerst laag {layer} en wis {standing}",
+                    "alignment {} has the same oID ({}) as alignment {named} ({standing}) in the drawing. That does not prove here that it is the same alignment, so {named} is still there, beside the new one. If the new one replaces {named}, unlock layer {layer} first and then erase {standing}",
                     a.name,
                     a.id.as_deref().unwrap_or_default()
                 ));
+                None
+            }
+            Supplied::OneOfSeveral { claims, standing, layer } => {
+                let said = crate::lang::tr_format!(
+                    "{claims} assen {} in het bestand kunnen de as {} ({standing}) in de tekening zijn: welke is niet te weten. {standing} houdt daarom zijn lijn en ontwerpprofiel, en de nieuwe staan ernaast. Vervangt een van de nieuwe de oude, ontgrendel dan eerst laag {layer} en wis {standing}",
+                    "{claims} alignments {} in the file can be alignment {} ({standing}) in the drawing: which one cannot be known. So {standing} keeps its line and design profile, and the new ones stand beside it. If one of the new ones replaces the old one, unlock layer {layer} first and then erase {standing}",
+                    a.name,
+                    a.name
+                );
+                if !x.warnings.contains(&said) {
+                    x.warnings.push(said);
+                }
                 None
             }
             Supplied::BesideNamesakes { standing, .. } if standing.is_empty() => {

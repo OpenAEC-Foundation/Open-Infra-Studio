@@ -1616,6 +1616,7 @@ pub(super) enum Supplied {
     New,
     BesideNamesakes { standing: String, layers: String },
     BesideItsId { named: String, standing: String, layer: String },
+    OneOfSeveral { claims: usize, standing: String, layer: String },
 }
 
 const UNIQUE_BY_ITSELF: usize = 16;
@@ -1647,27 +1648,29 @@ pub(super) fn axes_supplied(doc: &CadDocument, supplied: &[(&str, Option<&str>)]
     let mut revised: BTreeMap<usize, &Standing> = BTreeMap::new();
     let free = |revised: &BTreeMap<usize, &Standing>, standing: &Standing| revised.values().all(|other| other.axis.0 != standing.axis.0);
     for (i, (name, id)) in supplied.iter().enumerate() {
-        let exact: Vec<&Standing> = named(name).into_iter().filter(|standing| standing.id == *id && free(&revised, standing)).collect();
-        let same = match (id, exact.as_slice()) {
-            (None, _) => the_only_one(exact, |standing| standing.axis.0, name)?,
-            (Some(_), [one]) => Some(*one),
-            (Some(_), _) => exact.into_iter().find(|standing| super::uitwisseling::owns_its_id(standing.line, &lines)),
+        let exact: Vec<&Standing> = named(name).into_iter().filter(|standing| standing.id == *id).collect();
+        let claims = supplied.iter().filter(|other| **other == (*name, *id)).count();
+        let same = match (exact.as_slice(), claims) {
+            ([] | [_], 2..) => None,
+            ([_, _, ..], 1) if id.is_some() => exact.into_iter().find(|standing| super::uitwisseling::owns_its_id(standing.line, &lines)),
+            _ => the_only_one(exact, |standing| standing.axis.0, name)?,
         };
         revised.extend(same.map(|standing| (i, standing)));
     }
     let with_its_id = |revised: &BTreeMap<usize, &Standing>, id: &str| {
         drawn.iter().find(|standing| standing.id == Some(id) && free(revised, standing) && super::uitwisseling::owns_its_id(standing.line, &lines))
     };
+    let left = |revised: &BTreeMap<usize, &Standing>, alike: &dyn Fn(&(&str, Option<&str>)) -> bool| -> Vec<usize> {
+        (0..supplied.len()).filter(|i| !revised.contains_key(i) && alike(&supplied[*i])).collect()
+    };
     for (i, (name, id)) in supplied.iter().enumerate() {
-        if let (Some(id), false) = (id, revised.contains_key(&i)) {
-            let renamed = with_its_id(&revised, id)
-                .filter(|standing| id.chars().count() >= UNIQUE_BY_ITSELF || standing.name.is_some_and(|drawn| numbered_by_an_export(name, drawn)));
-            revised.extend(renamed.map(|standing| (i, standing)));
-        }
+        let Some(id) = id.filter(|id| left(&revised, &|other| other.1 == Some(*id)) == [i]) else { continue };
+        let renamed = with_its_id(&revised, id)
+            .filter(|standing| id.chars().count() >= UNIQUE_BY_ITSELF || standing.name.is_some_and(|drawn| numbered_by_an_export(name, drawn)));
+        revised.extend(renamed.map(|standing| (i, standing)));
     }
     for (i, (name, _)) in supplied.iter().enumerate() {
-        let unmatched: Vec<usize> = (0..supplied.len()).filter(|j| supplied[*j].0 == *name && !revised.contains_key(j)).collect();
-        if let ([only], true) = (named(name).as_slice(), unmatched == [i]) {
+        if let ([only], true) = (named(name).as_slice(), left(&revised, &|other| other.0 == *name) == [i]) {
             if only.id.is_none() && free(&revised, only) {
                 revised.insert(i, only);
             }
@@ -1684,9 +1687,13 @@ pub(super) fn axes_supplied(doc: &CadDocument, supplied: &[(&str, Option<&str>)]
             None => Supplied::New,
         },
         None => {
-            let left: Vec<&Standing> = named(name).into_iter().filter(|standing| free(&revised, standing)).collect();
-            let layers: BTreeSet<&str> = left.iter().map(|standing| standing.layer.as_str()).collect();
-            Supplied::BesideNamesakes { standing: listed(left.iter().map(|standing| standing.axis.0)), layers: layers.into_iter().collect::<Vec<_>>().join(", ") }
+            let beside: Vec<&Standing> = named(name).into_iter().filter(|standing| free(&revised, standing)).collect();
+            let claims = |standing: &Standing| left(&revised, &|other| other.0 == *name && (standing.id.is_none() || standing.id == other.1)).len();
+            if let Some(standing) = beside.iter().find(|standing| (standing.id.is_none() || standing.id == *id) && claims(standing) > 1) {
+                return Supplied::OneOfSeveral { claims: claims(standing), standing: super::api::handle_text(standing.axis.0), layer: standing.layer.clone() };
+            }
+            let layers: BTreeSet<&str> = beside.iter().map(|standing| standing.layer.as_str()).collect();
+            Supplied::BesideNamesakes { standing: listed(beside.iter().map(|standing| standing.axis.0)), layers: layers.into_iter().collect::<Vec<_>>().join(", ") }
         }
     }).collect())
 }
@@ -2593,6 +2600,28 @@ fn as_supplied(e: &EntityType) -> bool {
     crate::object_data::value(e, AS_SUPPLIED).is_some_and(|print| print == design_print(crate::object_data::fields(e)))
 }
 
+fn long_section(e: &EntityType) -> Option<[f64; 4]> {
+    match e {
+        EntityType::LwPolyline(l) if super::data_value(e, "lengteprofiel").is_some() => Some(bounds(l.vertices.iter().map(|v| [v.location.x, v.location.y]))),
+        _ => None,
+    }
+}
+
+fn lies_in(points: &[XY], [left, bottom, right, top]: [f64; 4]) -> bool {
+    const EDGE: f64 = 1e-6;
+    points.iter().all(|p| p[0] >= left - EDGE && p[0] <= right + EDGE && p[1] >= bottom - EDGE && p[1] <= top + EDGE)
+}
+
+fn lies_in_its_long_section(line: &EntityType) -> bool {
+    let EntityType::LwPolyline(drawn) = line else { return false };
+    let points: Vec<XY> = drawn.vertices.iter().map(|v| [v.location.x, v.location.y]).collect();
+    let axis = super::data_value(line, "as_handle").and_then(|h| super::api::parse_handle(&h).ok());
+    let name = super::data_value(line, "as").unwrap_or_default();
+    let (Some(axis), Ok(doc)) = (axis, super::document_without_selection(&["lengteprofiel"], &[])) else { return false };
+    let fits = doc.model_space_entities().any(|frame| made_for(frame, axis, &name) && long_section(frame).is_some_and(|frame| lies_in(&points, frame)));
+    fits
+}
+
 pub(super) fn design_of(e: &EntityType) -> Result<Vec<Pvi>, String> {
     use crate::object_data::pieces::{cut_by_an_older_version, pieces_left_of};
     let numbers = |text: &str, of_a_point: usize| text.split(':').map(|number| number.parse().ok()).collect::<Option<Vec<f64>>>().filter(|numbers| numbers.len() == of_a_point);
@@ -2602,9 +2631,17 @@ pub(super) fn design_of(e: &EntityType) -> Result<Vec<Pvi>, String> {
     let unusable = |why: String| {
         let line = super::api::handle_text(e.common().handle);
         let axis = super::data_value(e, "as_handle").map(|h| format!(" AS={h}")).unwrap_or_default();
+        let from_the_line = if lies_in_its_long_section(e) {
+            tr_format!(
+                ", of neem de lijn over zoals hij in zijn lengteprofiel getekend is (dat geeft hoogten die van de lijn zijn afgelezen, niet de ingevoerde punten): CIV_DESIGN_PROFILE{axis} LIJN={line} BOOG=0",
+                ", or take over the line as it is drawn in its long section (that gives heights read off the line, not the points that were typed): CIV_DESIGN_PROFILE{axis} LIJN={line} BOOG=0"
+            )
+        } else {
+            String::new()
+        };
         Err(tr_format!(
-            "het ontwerpprofiel van {} ({line}) is niet gebruikt: {why}. Maak het opnieuw met alle punten: CIV_DESIGN_PROFILE{axis} PVI=…, of neem de lijn over zoals hij in zijn lengteprofiel getekend is: CIV_DESIGN_PROFILE{axis} LIJN={line} BOOG=0",
-            "the design profile of {} ({line}) was not used: {why}. Make it again with all points: CIV_DESIGN_PROFILE{axis} PVI=…, or take over the line as it is drawn in its long section: CIV_DESIGN_PROFILE{axis} LIJN={line} BOOG=0",
+            "het ontwerpprofiel van {} ({line}) is niet gebruikt: {why}. Maak het opnieuw met alle punten: CIV_DESIGN_PROFILE{axis} PVI=…{from_the_line}",
+            "the design profile of {} ({line}) was not used: {why}. Make it again with all points: CIV_DESIGN_PROFILE{axis} PVI=…{from_the_line}",
             super::data_value(e, "as").unwrap_or_default()
         ))
     };
@@ -2692,11 +2729,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     let doc = super::document(&["lengteprofiel", "ontwerpprofiel"], &axis_h.into_iter().chain(drawn_line).collect::<Vec<_>>())?;
     let frames: Vec<(&EntityType, [f64; 4])> = doc
         .model_space_entities()
-        .filter(|e| super::data_value(e, "lengteprofiel").is_some())
-        .filter_map(|e| match e {
-            EntityType::LwPolyline(l) => Some((e, bounds(l.vertices.iter().map(|v| [v.location.x, v.location.y])))),
-            _ => None,
-        })
+        .filter_map(|e| Some((e, long_section(e)?)))
         .collect();
     let (frame, pvi_mode, drawn): (&EntityType, bool, Vec<(f64, f64)>) = match pvi {
         Some(list) => {
@@ -2726,7 +2759,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
                 })
                 .ok_or(tr("selecteer de ontwerplijn: een polylijn getekend in een lengteprofiel (of geef PVI=station:hoogte;…)", "select the design line: a polyline drawn in a long section (or give PVI=station:level;…)"))?;
             let containing: Vec<_> = frames.iter()
-                .filter(|(_, b)| pts.iter().all(|p| p[0] >= b[0] - 1e-6 && p[0] <= b[2] + 1e-6 && p[1] >= b[1] - 1e-6 && p[1] <= b[3] + 1e-6))
+                .filter(|(_, frame)| lies_in(&pts, *frame))
                 .map(|(frame, _)| *frame)
                 .collect();
             if containing.is_empty() {
@@ -3018,6 +3051,24 @@ mod tests {
             crate::object_data::pieces::join_texts(&mut line);
             assert!(same_design(&design_of(&line).unwrap(), &pvis));
             assert!(as_supplied(&line));
+        }
+    }
+
+    #[test]
+    fn an_alignment_is_not_revised_when_more_than_one_in_the_file_could_be_it() {
+        for id in [None, Some("A")] {
+            let mut line = LwPolyline::new();
+            line.add_point_with_bulge(Vector2::new(0.0, 40.0), 0.0);
+            line.add_point_with_bulge(Vector2::new(100.0, 40.0), 0.0);
+            let mut line = EntityType::LwPolyline(line);
+            line.common_mut().layer = "B-WE-AM-AS-G".into();
+            let id_of_it = id.map(|id| (super::super::uitwisseling::SOURCE_ID, id.to_string()));
+            line.common_mut().extended_data.add_record(record(&[("as", "BX".to_string())].into_iter().chain(id_of_it).collect::<Vec<_>>()));
+            let mut doc = CadDocument::new();
+            doc.add_entity(line).unwrap();
+            let revised = |supplied: &[(&str, Option<&str>)]| axes_supplied(&doc, supplied, crate::nlcs::Status::B).unwrap().iter().filter(|one| matches!(one, Supplied::Again(..))).count();
+            assert_eq!(revised(&[("BX", id)]), 1);
+            assert_eq!(revised(&[("BX", id), ("BX", id)]), 0);
         }
     }
 
