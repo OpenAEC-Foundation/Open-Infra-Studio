@@ -471,8 +471,8 @@ mod tests {
         let (cos, sin) = (0.8660254037844387, 0.5);
         let turned: Vec<P3> = (0..100).map(|i| {
             let (x, y) = (f64::from(i % 10) * 10., f64::from(i / 10) * 10.);
-            let to_tenths = |v: f64| (v * 10_000.).round() / 10_000.;
-            [to_tenths(x * cos - y * sin), to_tenths(x * sin + y * cos), 10. + f64::from(i * 37 % 19) / 20.]
+            let six_decimals = |v: f64| (v * 1_000_000.).round() / 1_000_000.;
+            [six_decimals(x * cos - y * sin), six_decimals(x * sin + y * cos), 10. + f64::from(i * 37 % 19) / 20.]
         }).collect();
         let cut = |tin: &Tin| volume_between(tin, &level_tin(tin.extent(), 10.).unwrap(), 1.).cut;
         let mut grid = None;

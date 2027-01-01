@@ -96,6 +96,8 @@ impl VertexJoin {
 
 const STEPS_PER_METRE: f64 = 100_000.0;
 const STEPS_PER_MILLIMETRE: f64 = STEPS_PER_METRE / 1000.0;
+const MICROMETRES_PER_STEP: f64 = 1_000_000.0 / STEPS_PER_METRE;
+const STEPS_LOST_BY_ROUNDING_BOTH_ENDS: f64 = 2.0;
 
 struct Plan {
     first: XY,
@@ -108,7 +110,10 @@ impl Plan {
     }
 
     fn at(&self, p: P3) -> XY {
-        [0, 1].map(|i| ((p[i] - self.first[i]) * self.steps).round())
+        [0, 1].map(|i| {
+            let micrometres = ((p[i] - self.first[i]) * self.steps * MICROMETRES_PER_STEP).round();
+            (micrometres / MICROMETRES_PER_STEP).round()
+        })
     }
 
     fn millimetre(at: XY) -> [i64; 2] {
@@ -117,7 +122,8 @@ impl Plan {
 
     fn keeps(&self, corners: [XY; 3], max_edge: f64) -> bool {
         let [a, b, c] = corners;
-        area2(a, b, c) != 0.0 && (max_edge <= 0.0 || [(a, b), (b, c), (c, a)].iter().all(|(p, q)| (q[0] - p[0]).hypot(q[1] - p[1]) <= max_edge * self.steps))
+        let longest = max_edge * self.steps + STEPS_LOST_BY_ROUNDING_BOTH_ENDS;
+        area2(a, b, c) != 0.0 && (max_edge <= 0.0 || [(a, b), (b, c), (c, a)].iter().all(|(p, q)| (q[0] - p[0]).hypot(q[1] - p[1]) <= longest))
     }
 }
 
