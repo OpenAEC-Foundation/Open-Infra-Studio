@@ -491,7 +491,7 @@ fn stream_tile(tile: &OpenTile, at: (usize, usize), bbox: [f64; 4], spacing: f64
                 tile.edition.short(),
                 at.0 + 1,
                 at.1,
-                read,
+                crate::lang::grouped(read as f64, 0),
                 fetched.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1e6
             ));
         }
@@ -874,8 +874,8 @@ pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, crs: &str,
             pass.stopped = !s.withheld && !visit(&s);
             if !pass.stopped && pass.read.is_multiple_of(1_000_000) {
                 progress(match index {
-                    Some(_) => format!("{name}: {}…", pass.read),
-                    None => format!("{name}: {} / {total}…", pass.read),
+                    Some(_) => format!("{name}: {}…", crate::lang::grouped(pass.read as f64, 0)),
+                    None => format!("{name}: {} / {}…", crate::lang::grouped(pass.read as f64, 0), crate::lang::grouped(total as f64, 0)),
                 });
             }
             !pass.stopped
@@ -912,7 +912,7 @@ pub fn stream_file(path: &Path, bbox: Option<[f64; 4]>, spacing: f64, crs: &str,
             return Err(pointcloud_core::LoadError::Cancelled);
         }
         if pass.read.is_multiple_of(1_000_000) {
-            progress(format!("{name}: {}…", pass.read));
+            progress(format!("{name}: {}…", crate::lang::grouped(pass.read as f64, 0)));
         }
         Ok(())
     });
