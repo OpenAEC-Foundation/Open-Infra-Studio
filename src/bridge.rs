@@ -2245,12 +2245,12 @@ pub fn select(handles: &[Handle]) -> Result<(), String> {
     Ok(())
 }
 
-pub fn restyle_layer(spec: &crate::nlcs::LayerSpec) -> Result<(), String> {
-    let linetype = ensure_linetype(&spec.linetype).or_else(|| Some("Continuous".into()));
+pub fn restyle_layer(name: &str, pen: &crate::nlcs::Pen) -> Result<(), String> {
+    let linetype = pen.linetype.as_ref().map(|linetype| ensure_linetype(linetype).unwrap_or_else(|| "Continuous".into()));
     let config = LayerConfig {
-        name: spec.name.clone(),
-        color: Some(Color::Index(spec.color.max(1))),
-        lineweight: spec.lineweight.map(LineWeight::from_value),
+        name: name.into(),
+        color: pen.color.map(|color| Color::Index(color.max(1))),
+        lineweight: pen.lineweight.map(LineWeight::from_value),
         linetype,
         ..Default::default()
     };

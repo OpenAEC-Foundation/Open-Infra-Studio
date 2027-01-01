@@ -280,8 +280,13 @@ pub fn layer(obj: &Object, status: Status, discipline: &str, element: Element) -
     let order = [status.index(), Status::N.index(), Status::B.index(), Status::T.index(), Status::V.index()];
     let pick = |f: &dyn Fn(&Style) -> bool| order.iter().map(|i| &obj.styles[*i]).find(|s| f(s));
     let color = pick(&|s| s.color.is_some()).and_then(|s| s.color).unwrap_or(7);
-    let lineweight = pick(&|s| s.lineweight.is_some()).and_then(|s| s.lineweight);
-    let linetype = pick(&|s| !s.linetype.is_empty()).map(|s| s.linetype.clone()).unwrap_or_else(|| "CONTINUOUS".into());
+    let of_object = || pick(&|s| s.lineweight.is_some()).and_then(|s| s.lineweight);
+    let (lineweight, continuous) = match element {
+        Element::S => (Some(if status == Status::B { 0.18 } else { 0.25 }), true),
+        Element::A => (Some(0.18), true),
+        Element::G | Element::T => (of_object(), false),
+    };
+    let linetype = pick(&|s| !continuous && !s.linetype.is_empty()).map(|s| s.linetype.clone()).unwrap_or_else(|| "CONTINUOUS".into());
     LayerSpec {
         name: format!("{}-{}-{}-{}-{}", status.code(), discipline, obj.group, obj.name, element.code()),
         color,
@@ -290,6 +295,41 @@ pub fn layer(obj: &Object, status: Status, discipline: &str, element: Element) -
         lineweight: lineweight.map(|mm| (mm * 100.0).round() as i16),
         linetype,
         object_id: obj.id,
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Pen {
+    pub color: Option<u8>,
+    pub lineweight: Option<i16>,
+    pub linetype: Option<String>,
+}
+
+pub fn text_layer(obj: &Object, status: Status, discipline: &str, mm: f64) -> LayerSpec {
+    let mut spec = layer(obj, status, discipline, Element::T);
+    spec.name.push_str(&format!("{:.0}", mm * 10.0));
+    if let Some((color, lineweight)) = text_class(mm) {
+        (spec.color, spec.rgb, spec.lineweight, spec.linetype) = (color, color_rgb(color), Some(lineweight), "CONTINUOUS".into());
+    }
+    spec
+}
+
+pub fn pen(obj: &Object, status: Status, element: &str) -> Pen {
+    let continuous = || Some("CONTINUOUS".to_string());
+    let of = |element| {
+        let drawn = layer(obj, status, "", element);
+        Pen { color: Some(drawn.color), lineweight: drawn.lineweight, linetype: Some(drawn.linetype) }
+    };
+    match element {
+        "G" => of(Element::G),
+        "S" => of(Element::S),
+        "A" | "AD" => Pen { color: None, ..of(Element::A) },
+        "M" => Pen { color: Some(7), lineweight: Some(18), linetype: continuous() },
+        _ => element
+            .strip_prefix('T')
+            .and_then(|class| class.strip_suffix('V').unwrap_or(class).parse::<f64>().ok())
+            .and_then(|class| text_class(class / 10.0))
+            .map_or_else(Pen::default, |(color, lineweight)| Pen { color: Some(color), lineweight: Some(lineweight), linetype: continuous() }),
     }
 }
 
@@ -306,7 +346,12 @@ pub fn layer_of(obj: &Object, parsed: &LayerName, name: &str) -> LayerSpec {
         "T" => Element::T,
         _ => Element::G,
     };
-    LayerSpec { name: name.to_string(), ..layer(obj, parsed.status, &parsed.discipline, element) }
+    let mut spec = LayerSpec { name: name.to_string(), ..layer(obj, parsed.status, &parsed.discipline, element) };
+    let fixed = pen(obj, parsed.status, name.rsplit('-').next().unwrap_or_default());
+    if let (Element::T, Some(color), Some(linetype)) = (element, fixed.color, fixed.linetype) {
+        (spec.color, spec.rgb, spec.lineweight, spec.linetype) = (color, color_rgb(color), fixed.lineweight, linetype);
+    }
+    spec
 }
 
 pub fn linetype_pattern(name: &str) -> Option<Vec<f64>> {
