@@ -1725,6 +1725,9 @@ fn pass(tab: u64, reach: Reach) -> Result<Option<Json>, String> {
             terrain_changed |= index.terrain.contains_key(h);
             let Some((thing, view)) = owner else { continue };
             if view {
+                if !deleted.is_empty() && plan_view(e) && index.shapes(&thing).next().is_some() {
+                    due.insert(thing);
+                }
                 strays.insert(thing);
             } else if !ours(h, drawn.get(h)) {
                 due.insert(thing);

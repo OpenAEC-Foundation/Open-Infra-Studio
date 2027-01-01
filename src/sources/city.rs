@@ -27,7 +27,7 @@ pub const MEASURED: [&str; 4] = [LOWEST, HIGHEST, CEILING, VOLUME];
 
 const ROLES: [(Part, &str); 5] = [(Part::Roof, "roof"), (Part::Wall, "wall"), (Part::Ground, "ground"), (Part::Ceiling, "ceiling"), (Part::Any, "other")];
 const HARDLY_A_SQUARE_METRE: f64 = 1e-4;
-const APART_BY_ROUNDING: f64 = 0.002;
+pub(crate) const APART_BY_ROUNDING: f64 = 0.002;
 
 pub fn is_city_xml(head: &str) -> bool {
     head.contains("citygml") && head.contains("CityModel")

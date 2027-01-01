@@ -118,7 +118,7 @@ fn area2(a: P3, b: P3, c: P3) -> f64 {
     (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
 }
 
-fn hull(pts: &[P3]) -> Vec<usize> {
+pub(crate) fn hull(pts: &[P3]) -> Vec<usize> {
     let mut idx: Vec<usize> = (0..pts.len()).collect();
     idx.sort_by(|&a, &b| pts[a][0].total_cmp(&pts[b][0]).then(pts[a][1].total_cmp(&pts[b][1])));
     let cross = |o: usize, a: usize, b: usize| area2(pts[o], pts[a], pts[b]);

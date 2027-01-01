@@ -221,7 +221,7 @@ fn asking_per_area(address: &str) -> String {
     format!("{path}?{kept}limit={ASKED_AT_ONCE}&bbox={{west}},{{south}},{{east}},{{north}}")
 }
 
-fn edition_of(name: &str, common: usize) -> Option<(&str, &str, String)> {
+pub(super) fn edition_of(name: &str, common: usize) -> Option<(&str, &str, String)> {
     let (stem, _) = name.rsplit_once('.')?;
     let separator = |c: char| matches!(c, '_' | '-' | '.' | ' ');
     for (start, _) in stem.char_indices().filter(|(at, _)| *at == 0 || stem[..*at].ends_with(separator)) {

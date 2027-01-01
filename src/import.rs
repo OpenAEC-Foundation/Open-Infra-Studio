@@ -299,8 +299,9 @@ fn write_wfs(site: &Site, ft: &WfsType, result: &wfs::WfsResult, style: &VectorS
     let name = ft.name.rsplit(':').next().unwrap_or(&ft.name);
     let group = format!("WFS-{name}");
     let layer = bridge::gis_layer("GIS", name);
-    let (service, narrowed) = crate::gis::http::service_identity(&result.address);
+    let (mut service, narrowed) = crate::gis::http::service_identity(&result.address);
     let topic = asked_of(&ft.name, narrowed);
+    servers::original_wfs_service(&mut service, &topic);
     let names = bridge::ImportNames::read(&group, Some((&service, &topic)))?;
     let delivery = Delivery { service: Service::Named(service), asked: vec![topic], complete: result.is_complete(), ..Delivery::placed(result.placement.position(&result.data_crs, &site.crs)) };
     let (layer, group) = names.web(&layer, &group)?;
@@ -581,7 +582,7 @@ pub fn run_dataset(site: &Site, data: &Dataset, progress: &dyn Fn(String)) -> Re
 }
 
 pub fn run_server(site: &Site, id: &str, layer: Option<&str>, res: Option<f64>, progress: &dyn Fn(String)) -> Result<String, String> {
-    let srv = servers::find(id).ok_or_else(|| crate::lang::tr_format!("server {id} onbekend (zie de serverlijst in het werkvenster)", "server {id} unknown (see the server list in the panel)"))?;
+    let srv = servers::find(id).ok_or_else(|| servers::replacement(id).unwrap_or_else(|| crate::lang::tr_format!("server {id} onbekend (zie de serverlijst in het werkvenster)", "server {id} unknown (see the server list in the panel)")))?;
     let given = res.map(|r| site.metres_to_crs(r).max(site.width.max(site.height) / 4096.0));
     match srv.kind {
         ServerKind::Xyz => {
