@@ -1,28 +1,47 @@
-pub(crate) mod front;
-
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::tables::{Layer, Table};
 use ocs_plugin_api::host::codec::types::Matrix3;
-use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle, LineWeight, LwPolyline, Text, Vector2, Vector3};
-use ocs_plugin_api::host::{TableOperation, XDataValue};
+use ocs_plugin_api::host::codec::entities::{ExtendedEntityData, ViewportRenderMode};
+use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle, LineWeight, LwPolyline, Text, Vector2, Vector3};
+use ocs_plugin_api::host::{LayerConfig, TableOperation, XDataValue};
+use ocs_plugin_api::ipc::protocol::PluginRequest;
 
 use crate::basisdata::NlcsOptions;
-use crate::beside::{Boarding, SheetColumn};
+use crate::beside::Beside;
 use crate::bridge;
 use crate::emit;
 use crate::gis::crs::XY;
 use crate::gis::site::Site;
+use crate::lang::tr_format;
 use crate::nlcs::{self, Element, LayerSpec};
+
+pub(crate) mod beside;
+pub(crate) mod front;
+mod marks;
+mod picture;
+pub(crate) mod standing;
+
+use beside::is_in_the_way;
+use picture::Pictures;
+use standing::Standing;
 
 #[derive(Clone, Debug)]
 pub struct SheetInfo {
     pub project: String,
     pub subject: String,
+    pub office: String,
     pub drawn_by: String,
+    pub client: String,
     pub number: String,
     pub date: String,
     pub sources: String,
+    pub status: Option<nlcs::Status>,
+    pub stage: String,
+    pub revision: String,
+    pub checked_by: String,
+    pub heights: String,
+    pub has_layers_of_its_own: bool,
 }
 
 impl Default for SheetInfo {
@@ -30,10 +49,18 @@ impl Default for SheetInfo {
         Self {
             project: String::new(),
             subject: String::new(),
+            office: String::new(),
             drawn_by: "Open Infra".into(),
+            client: String::new(),
             number: String::new(),
             date: today(),
             sources: String::new(),
+            status: None,
+            stage: String::new(),
+            revision: String::new(),
+            checked_by: String::new(),
+            heights: String::new(),
+            has_layers_of_its_own: false,
         }
     }
 }
@@ -64,15 +91,31 @@ impl SheetInfo {
         }
     }
 
-    fn or(&self, before: Self) -> Self {
-        let first = |new: &str, usual: &str, before: String| if new == usual && !before.is_empty() { before } else { new.to_owned() };
+    fn texts_of(&self, parts: &[EntityType]) -> Vec<Handle> {
+        let filled_in = [&self.project, &self.subject, &self.drawn_by, &self.number];
+        let says = |text: &Text| filled_in.iter().any(|value| !text.value.is_empty() && value.contains(text.value.as_str()));
+        parts.iter().filter(|part| matches!(part, EntityType::Text(text) if says(text))).map(|part| part.common().handle).collect()
+    }
+
+    fn or(self, before: Self) -> Self {
+        let first = |new: String, before: String| if new.is_empty() { before } else { new };
+        let is_the_usual_name = self.drawn_by == Self::default().drawn_by && !before.drawn_by.is_empty();
         Self {
-            project: first(&self.project, "", before.project),
-            subject: first(&self.subject, "", before.subject),
-            drawn_by: first(&self.drawn_by, &Self::default().drawn_by, before.drawn_by),
-            number: first(&self.number, "", before.number),
-            ..self.clone()
+            project: first(self.project, before.project),
+            subject: first(self.subject, before.subject),
+            office: first(self.office, before.office),
+            drawn_by: if is_the_usual_name { before.drawn_by } else { self.drawn_by },
+            client: first(self.client, before.client),
+            number: first(self.number, before.number),
+            stage: first(self.stage, before.stage),
+            revision: first(self.revision, before.revision),
+            checked_by: first(self.checked_by, before.checked_by),
+            ..self
         }
+    }
+
+    fn status_in_words(&self) -> &str {
+        if self.stage.is_empty() { self.status.map_or("", nlcs::Status::label) } else { &self.stage }
     }
 }
 
@@ -80,16 +123,197 @@ fn today() -> String {
     chrono::Local::now().format("%d-%m-%Y").to_string()
 }
 
-pub(crate) const PLOT_SCALES: &[f64] = &[100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0, 25_000.0, 50_000.0, 100_000.0];
 const PAPERS: &[(&str, f64, f64)] = &[("A3", 420.0, 297.0), ("A2", 594.0, 420.0), ("A1", 841.0, 594.0), ("A0", 1189.0, 841.0)];
 const STRIP: f64 = 185.0;
+const LEGEND_WIDTHS: [f64; 3] = [85.0, 130.0, STRIP];
+const LEGEND_RISES: [f64; 6] = [0.0, 30.0, 60.0, 90.0, 120.0, 150.0];
+const CLEAR_OF_THE_EDGE: f64 = 5.0;
 const TITLE_H: f64 = 88.0;
+const FRAME_LINE: f64 = 0.3;
+const NLCS: &str = "NLCS 5.02";
+const NO_DISCIPLINE: &str = "XX";
+const IN_THE_MODEL: &str = "Tekenblad";
 
-pub fn paper_for(site: &Site, scale: f64) -> (&'static str, f64, f64) {
-    let [w, h] = site.drawing_size_in_metres().map(|m| m * 1000.0 / scale);
-    PAPERS.iter().copied().find(|(_, pw, ph)| map_area(*pw, *ph).fits(w, h)).unwrap_or(PAPERS[PAPERS.len() - 1])
+const DETAILED: f64 = 1000.0;
+const WELL_FILLED: f64 = 1.0 / 3.0;
+const WELL_REACHED: f64 = 2.0 / 3.0;
+pub const SCALES: [f64; 13] = [50.0, 100.0, 200.0, 250.0, 500.0, 1000.0, 2000.0, 2500.0, 5000.0, 10000.0, 25000.0, 50000.0, 100000.0];
+
+#[derive(Clone, Copy, Debug)]
+pub struct Page {
+    pub paper: usize,
+    pub scale: usize,
+    pub upright: bool,
+    pub(crate) legend: usize,
 }
 
+impl Page {
+    pub fn around(site: &Site) -> Page {
+        let pages: Vec<Page> = (0..PAPERS.len()).filter_map(|paper| Page::best_way_up(paper, site)).collect();
+        let is_filled = |page: &&Page| page.filled_by(site) >= WELL_FILLED || page.reach_of(site) >= WELL_REACHED;
+        let is_handy = |page: &&Page| page.scale() <= DETAILED && page.paper < PAPERS.len() - 1;
+        let well_filled = pages.iter().filter(is_filled);
+        let fullest = || pages.iter().max_by(|a, b| a.filled_by(site).total_cmp(&b.filled_by(site)));
+        well_filled.clone().find(is_handy).or_else(|| well_filled.clone().next()).or_else(fullest).copied().unwrap_or(Page::lying(PAPERS.len() - 1, SCALES.len() - 1))
+    }
+
+    pub fn is_the_same_paper_as(self, other: &Page) -> bool {
+        (self.paper, self.scale, self.upright) == (other.paper, other.scale, other.upright)
+    }
+
+    fn best_way_up(paper: usize, site: &Site) -> Option<Page> {
+        let fitting = Page::either_way_up(paper, 0).into_iter().filter_map(|page| Some(Page { scale: page.scale_that_fits(site)?, ..page }));
+        fitting.min_by(|a, b| a.scale.cmp(&b.scale).then(a.reach_of(site).total_cmp(&b.reach_of(site))))
+    }
+
+    fn shares_of(self, site: &Site) -> [f64; 2] {
+        let [w, h] = site.drawing_size_in_metres();
+        let [shown_w, shown_h] = self.in_metres(self.fields().map);
+        [w / shown_w, h / shown_h]
+    }
+
+    fn reach_of(self, site: &Site) -> f64 {
+        self.shares_of(site).into_iter().fold(0.0, f64::max)
+    }
+
+    fn filled_by(self, site: &Site) -> f64 {
+        self.shares_of(site).into_iter().product()
+    }
+
+    fn either_way_up(paper: usize, scale: usize) -> [Page; 2] {
+        [false, true].map(|upright| Page { upright, ..Page::lying(paper, scale) })
+    }
+
+    fn lying(paper: usize, scale: usize) -> Page {
+        Page { paper, scale, upright: false, legend: 0 }
+    }
+
+    pub fn at_scale(site: &Site, scale: f64) -> Page {
+        let scale = SCALES.iter().position(|known| *known >= scale).unwrap_or(SCALES.len() - 1);
+        let mut pages = (0..PAPERS.len()).flat_map(|paper| Page::either_way_up(paper, scale));
+        pages.find(|page| page.holds(site)).unwrap_or(Page::lying(PAPERS.len() - 1, scale))
+    }
+
+    pub fn usual(site: &Site, scale: f64) -> Page {
+        Some(Page::at_scale(site, scale)).filter(|page| page.holds(site)).unwrap_or_else(|| Page::around(site))
+    }
+
+    pub fn paper(self) -> &'static str {
+        PAPERS[self.paper].0
+    }
+
+    pub fn named(self) -> String {
+        let way_up = if self.upright { crate::lang::tr("staand", "portrait") } else { crate::lang::tr("liggend", "landscape") };
+        format!("{} {way_up}", self.paper())
+    }
+
+    fn size(self) -> [f64; 2] {
+        let (_, long, short) = PAPERS[self.paper];
+        if self.upright { [short, long] } else { [long, short] }
+    }
+
+    fn fields(self) -> Fields {
+        let [w, h] = self.size();
+        let (left, bottom, right, top) = (20.0, 10.0, w - 10.0, h - 10.0);
+        let (beside, above) = (right - STRIP, bottom + TITLE_H);
+        let title = Area { x0: beside, y0: bottom, x1: right, y1: above };
+        if self.upright {
+            let map = Area { x0: left, y0: above, x1: right, y1: top };
+            let over_the_map = Area { x0: left, y0: bottom, x1: beside, y1: above + LEGEND_RISES[self.legend] };
+            let legend = Area { x0: 25.0, y0: 15.0, x1: beside - 5.0, y1: over_the_map.y1 - 5.0 };
+            return Fields { map, title, legend, over_the_map, free: map.beside(&over_the_map).collect() };
+        }
+        let side = right - LEGEND_WIDTHS[self.legend];
+        Fields {
+            map: Area { x0: left, y0: bottom, x1: side, y1: top },
+            title,
+            over_the_map: title,
+            legend: Area { x0: side + 5.0, y0: above + 5.0, x1: right - 5.0, y1: top - 5.0 },
+            free: vec![Area { x0: left, y0: above, x1: side, y1: top }, Area { x0: left, y0: bottom, x1: beside, y1: top }],
+        }
+    }
+
+    fn room_for(self, [w, h]: [f64; 2]) -> Area {
+        let taken = |area: &Area| (w / area.width()).max(h / area.height());
+        self.fields().free.into_iter().min_by(|a, b| taken(a).total_cmp(&taken(b))).expect("a sheet has a map")
+    }
+
+    fn middle_on_paper(self, site: &Site) -> XY {
+        let size = site.drawing_size_in_metres();
+        let clear = size.map(|metres| metres * 1000.0 / self.scale() + 2.0 * CLEAR_OF_THE_EDGE);
+        self.spot_in(self.fields().free, clear).unwrap_or_else(|| self.room_for(size).middle())
+    }
+
+    fn spot_in(self, rooms: Vec<Area>, [w, h]: [f64; 2]) -> Option<XY> {
+        let wished = self.fields().map.middle();
+        let away = |at: &XY| (at[0] - wished[0]).hypot(at[1] - wished[1]);
+        let holding = rooms.into_iter().filter(|room| w <= room.width() && h <= room.height());
+        let closest = holding.map(|room| [wished[0].clamp(room.x0 + w / 2.0, room.x1 - w / 2.0), wished[1].clamp(room.y0 + h / 2.0, room.y1 - h / 2.0)]);
+        closest.min_by(|a, b| away(a).total_cmp(&away(b)))
+    }
+
+    fn north_arrow_in(map: &Area) -> XY {
+        [map.x1 - 18.0, map.y1 - 26.0]
+    }
+
+    fn around_the_north_arrow(map: &Area) -> [f64; 4] {
+        let ([x, y], [left, down, right, up]) = (Self::north_arrow_in(map), NORTH_ARROW);
+        [x + left, y + down, x + right, y + up]
+    }
+
+    fn left_of_the_scale_bar(self) -> f64 {
+        let Fields { map, over_the_map, .. } = self.fields();
+        if over_the_map.holds(map.x0 + 10.0, map.y0 + SCALE_BAR_UP, 0.0) { over_the_map.x1 } else { map.x0 }
+    }
+
+    fn draw_the_scale_bar(self, s: &mut Sheet, scale: f64) {
+        scale_bar(s, self.left_of_the_scale_bar() + 10.0, self.fields().map.y0 + SCALE_BAR_UP, scale);
+    }
+
+    fn in_metres(self, room: Area) -> [f64; 2] {
+        [room.width(), room.height()].map(|mm| mm * self.scale() / 1000.0)
+    }
+
+    fn with_a_larger_legend(self, site: &Site) -> Option<Page> {
+        let larger = Page { legend: self.legend + 1, ..self };
+        let is_there = larger.legend < if self.upright { LEGEND_RISES.len() } else { LEGEND_WIDTHS.len() };
+        (is_there && (larger.holds(site) || !self.holds(site))).then_some(larger)
+    }
+
+    fn on_larger_paper(self, site: &Site) -> impl Iterator<Item = Page> + '_ {
+        let is_enough = move |page: &Page| page.holds(site) || !self.holds(site);
+        let both_ways_up = move |paper: usize| [self.upright, !self.upright].map(|upright| Page { paper, upright, legend: 0, ..self });
+        (self.paper..PAPERS.len()).flat_map(both_ways_up).filter(move |page| !page.is_the_same_paper_as(&self)).filter(is_enough)
+    }
+
+    pub fn scale(self) -> f64 {
+        SCALES[self.scale]
+    }
+
+    pub fn holds(self, site: &Site) -> bool {
+        let [w, h] = site.drawing_size_in_metres();
+        let [shown_w, shown_h] = self.in_metres(self.room_for([w, h]));
+        w <= shown_w && h <= shown_h
+    }
+
+    pub fn scale_that_fits(self, site: &Site) -> Option<usize> {
+        (0..SCALES.len()).find(|scale| Page { scale: *scale, ..self }.holds(site))
+    }
+
+    pub fn leaves_out(self, site: &Site) -> Option<String> {
+        if self.holds(site) {
+            return None;
+        }
+        let [width, height] = self.in_metres(self.room_for(site.drawing_size_in_metres()));
+        let shown = tr_format!("Op het blad past {width:.0} × {height:.0} m, uit het midden van je gebied.", "The sheet holds {width:.0} × {height:.0} m, from the middle of your area.");
+        Some(match self.scale_that_fits(site) {
+            Some(scale) => format!("{shown} {}", tr_format!("Het hele gebied past op 1:{}.", "The whole area fits at 1:{}.", SCALES[scale])),
+            None => shown,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
 struct Area {
     x0: f64,
     y0: f64,
@@ -98,13 +322,65 @@ struct Area {
 }
 
 impl Area {
-    fn fits(&self, w: f64, h: f64) -> bool {
-        w <= self.x1 - self.x0 && h <= self.y1 - self.y0
+    fn width(&self) -> f64 {
+        self.x1 - self.x0
+    }
+
+    fn height(&self) -> f64 {
+        self.y1 - self.y0
+    }
+
+    fn middle(&self) -> XY {
+        [(self.x0 + self.x1) / 2.0, (self.y0 + self.y1) / 2.0]
+    }
+
+    fn holds(&self, x: f64, y: f64, margin: f64) -> bool {
+        x > self.x0 - margin && x < self.x1 + margin && y > self.y0 - margin && y < self.y1 + margin
+    }
+
+    fn beside(self, cover: &Area) -> impl Iterator<Item = Area> {
+        let is_covered = cover.x0 < self.x1 && cover.x1 > self.x0 && cover.y0 < self.y1 && cover.y1 > self.y0;
+        let above = Area { y0: if is_covered { cover.y1 } else { self.y0 }, ..self };
+        let to_the_sides = [Area { x1: self.x1.min(cover.x0), ..self }, Area { x0: self.x0.max(cover.x1), ..self }];
+        std::iter::once(above).chain(to_the_sides.into_iter().filter(move |_| is_covered)).filter(|area| area.width() > 0.0 && area.height() > 0.0)
+    }
+
+    fn within(&self, [x0, y0, x1, y1]: [f64; 4]) -> Option<Area> {
+        let cut = Area { x0: self.x0.max(x0), y0: self.y0.max(y0), x1: self.x1.min(x1), y1: self.y1.min(y1) };
+        (cut.width() > 0.0 && cut.height() > 0.0).then_some(cut)
     }
 }
 
-fn map_area(pw: f64, ph: f64) -> Area {
-    Area { x0: 20.0, y0: 10.0, x1: pw - 10.0 - STRIP, y1: ph - 10.0 }
+struct Fields {
+    map: Area,
+    title: Area,
+    legend: Area,
+    over_the_map: Area,
+    free: Vec<Area>,
+}
+
+struct Ground {
+    origin: XY,
+    k: f64,
+}
+
+impl Ground {
+    fn under(middle: XY, [x, y]: XY, scale: f64, f: f64) -> Ground {
+        let k = scale / 1000.0 * f;
+        Ground { origin: [x - middle[0] * k, y - middle[1] * k], k }
+    }
+
+    fn on_paper(&self, [x0, y0, x1, y1]: [f64; 4]) -> [f64; 4] {
+        [(x0 - self.origin[0]) / self.k, (y0 - self.origin[1]) / self.k, (x1 - self.origin[0]) / self.k, (y1 - self.origin[1]) / self.k]
+    }
+
+    fn at(&self, x: f64, y: f64) -> XY {
+        [self.origin[0] + x * self.k, self.origin[1] + y * self.k]
+    }
+
+    fn window(&self, ma: &Area) -> Window {
+        [self.at(ma.x0, ma.y0), self.at(ma.x1, ma.y0), self.at(ma.x1, ma.y1), self.at(ma.x0, ma.y1)]
+    }
 }
 
 pub(crate) fn is_a_frame(e: &EntityType) -> bool {
@@ -116,17 +392,6 @@ pub(crate) fn is_a_coordinate_cross(e: &EntityType) -> bool {
     e.common().layer.contains("COORDINAATPUNT") && !matches!(e, EntityType::Text(_))
 }
 
-pub(crate) fn column_of(sheet: &[EntityType]) -> Option<SheetColumn> {
-    let widest = |layer: &str| {
-        let boxes = sheet.iter().filter(|part| part.common().layer.contains(layer)).map(|part| part.as_entity().bounding_box());
-        boxes.map(|b| [b.min.x, b.min.y, b.max.x, b.max.y]).max_by(|a, b| ((a[2] - a[0]) * (a[3] - a[1])).total_cmp(&((b[2] - b[0]) * (b[3] - b[1]))))
-    };
-    let (cut, map) = (widest("TEKENBLAD_KADER_AFSNIJMARKERING")?, widest("TEKENBLAD_DEELKADER")?);
-    let k = (cut[2] - map[2]) / (10.0 + STRIP);
-    let covers = [map[2] + 5.0 * k, cut[1] + (10.0 + TITLE_H + 5.0) * k, cut[2] - 15.0 * k, cut[3] - 15.0 * k];
-    (k > 0.0).then_some(SheetColumn { covers, map, k })
-}
-
 struct Sheet {
     origin: XY,
     k: f64,
@@ -136,6 +401,13 @@ struct Sheet {
 }
 
 impl Sheet {
+    fn sealed(self) -> Vec<EntityType> {
+        self.out.iter().for_each(|(spec, _)| bridge::ensure_nlcs_layer(spec));
+        let mut parts: Vec<EntityType> = self.out.into_iter().flat_map(|(_, parts)| parts).collect();
+        parts.iter_mut().for_each(marks::seal);
+        parts
+    }
+
     fn at(&self, x: f64, y: f64) -> XY {
         [self.origin[0] + x * self.k, self.origin[1] + y * self.k]
     }
@@ -152,6 +424,16 @@ impl Sheet {
         }
     }
 
+    fn put_one(&mut self, spec: LayerSpec, e: EntityType) -> &mut EntityType {
+        let at = self.out.iter().position(|(known, _)| known.name == spec.name).unwrap_or_else(|| {
+            self.out.push((spec, Vec::new()));
+            self.out.len() - 1
+        });
+        let parts = &mut self.out[at].1;
+        parts.push(e);
+        parts.last_mut().expect("just put there")
+    }
+
     fn poly(&mut self, layer: &str, pts: &[(f64, f64)], closed: bool) {
         let spec = self.spec(layer, Element::G);
         let line: Vec<XY> = pts.iter().map(|(x, y)| self.at(*x, *y)).collect();
@@ -163,44 +445,56 @@ impl Sheet {
         self.poly(layer, &[(x0, y0), (x1, y0), (x1, y1), (x0, y1)], true);
     }
 
-    fn sample(&mut self, of: &Layer, symbol: Option<&Symbol>, x: f64, y: f64, row: f64) {
-        let spec = self.spec("LEGENDA", Element::G);
-        let mark = bridge::object_data([(SAMPLE.0, SAMPLE.1.to_string())]);
-        let mut e = if let Some(symbol) = symbol {
-            let [x0, y0, x1, y1] = symbol.bounds;
-            let fit = (12.0 / (x1 - x0)).min((row - 0.6) / (y1 - y0)).min(2.0);
-            let at = self.at(x + 7.0 - fit * (x0 + x1) / 2.0, y - fit * (y0 + y1) / 2.0);
-            emit::symbol(at, &symbol.block, fit * self.k, &spec.name, Some(&mark))
-        } else if of.name.ends_with("-S") {
-            emit::marker(self.at(x + 7.0, y), &spec.name, 0.8 * self.k, Some(&mark))
-        } else {
-            emit::polyline(&[self.at(x + 1.0, y), self.at(x + 13.0, y)], false, true, &spec.name, self.k, Some(&mark))
-        };
-        let c = e.common_mut();
-        c.color = of.color;
-        c.line_weight = match of.line_weight {
-            LineWeight::ByLayer | LineWeight::ByBlock | LineWeight::Default => DEFAULT_WEIGHT,
-            weight => weight,
-        };
-        c.linetype = of.line_type.clone();
+    fn band(&self, spec: &LayerSpec, x0: f64, x1: f64, y: f64, height: f64) -> EntityType {
+        let mut line = LwPolyline::new();
+        for x in [x0, x1] {
+            let at = self.at(x, y);
+            line.add_point_with_bulge(Vector2::new(at[0], at[1]), 0.0);
+        }
+        line.constant_width = height * self.k;
+        let mut e = EntityType::LwPolyline(line);
+        e.common_mut().layer = spec.name.clone();
+        e
+    }
+
+    fn white(&mut self, layer: &str, element: Element, [x0, y0, x1, y1]: [f64; 4]) {
+        let spec = self.spec(layer, element);
+        let mut e = self.band(&spec, x0, x1, (y0 + y1) / 2.0, y1 - y0);
+        e.common_mut().color = Color::Rgb { r: 255, g: 255, b: 255 };
         self.put(spec, vec![e]);
     }
 
-    fn text(&mut self, layer: &str, x: f64, y: f64, value: &str, mm: f64, left: bool) {
-        self.letters(layer, [x, y], value, Letters { mm, wide: 1.0 }, left);
+    fn coordinate(&mut self, x: f64, y: f64, value: &str) {
+        self.white("COORDINAATPUNT", Element::G, around_a_coordinate(x, y, value));
+        self.text("COORDINAATPUNT", x, y, value, 1.8, false);
     }
 
-    fn letters(&mut self, layer: &str, [x, y]: XY, value: &str, Letters { mm, wide }: Letters, left: bool) {
+    fn narrow_text(&mut self, layer: &str, at: XY, value: &str, letters: Letters) -> &mut EntityType {
+        let text = self.text(layer, at[0], at[1], value, letters.mm, true);
+        if let EntityType::Text(text) = text {
+            text.width_factor = letters.wide;
+        }
+        if letters.wide < 1.0 {
+            text.common_mut().line_weight = nlcs::text_class(SMALL_TEXT).map_or(LineWeight::Default, |(_, lineweight)| LineWeight::from_value(lineweight));
+            marks::add(text, [(marks::WIDTH, letters.wide.to_string())]);
+        }
+        text
+    }
+
+    fn text(&mut self, layer: &str, x: f64, y: f64, value: &str, mm: f64, left: bool) -> &mut EntityType {
         let spec = self.spec(layer, Element::T);
         let mut e = emit::text(self.at(x, y), value, mm * self.k, 0.0, &spec.name, None);
         if let EntityType::Text(t) = &mut e {
-            t.width_factor = wide;
-            if left {
+            t.width_factor = 1.0;
+        }
+        if left {
+            if let EntityType::Text(t) = &mut e {
                 t.horizontal_alignment = ocs_plugin_api::host::codec::entities::TextHorizontalAlignment::Left;
                 t.vertical_alignment = ocs_plugin_api::host::codec::entities::TextVerticalAlignment::Middle;
             }
         }
-        self.put(spec, vec![e]);
+        text_weight(&mut e, mm);
+        self.put_one(spec, e)
     }
 }
 
@@ -222,20 +516,6 @@ fn in_legend(name: &str) -> bool {
     !name.contains("-AL-") && !name.rsplit_once('-').is_some_and(|(_, element)| nlcs::element_code(element) == "T")
 }
 
-fn is_a_standard_layer(name: &str) -> bool {
-    nlcs::parse_layer(&name.to_uppercase()).is_ok() || nlcspp::layer::parse(name).is_some()
-}
-
-fn is_a_named_layer(name: &str) -> bool {
-    let name = name.to_uppercase();
-    !["0", "DEFPOINTS"].contains(&name.as_str()) && !(name.starts_with("OI-") && name.ends_with("-LEGENDA"))
-}
-
-fn explains_itself(e: &EntityType) -> bool {
-    use EntityType::{AttributeEntity, Dimension, Leader, MText, MultiLeader, RasterImage, Text, Viewport, Wipeout};
-    matches!(e, AttributeEntity(_) | Dimension(_) | Leader(_) | MText(_) | MultiLeader(_) | RasterImage(_) | Text(_) | Viewport(_) | Wipeout(_))
-}
-
 pub struct LegendSource {
     pub layers: Table<Layer>,
     blocks: Blocks,
@@ -245,12 +525,11 @@ pub struct LegendSource {
 struct Blocks {
     defs: HashMap<String, Vec<EntityType>>,
     elsewhere: HashSet<Handle>,
-    frozen: HashSet<String>,
 }
 
 impl LegendSource {
     pub fn of(doc: CadDocument) -> LegendSource {
-        let mut blocks = Blocks { frozen: doc.layers.iter().filter(|layer| layer.flags.frozen).map(|layer| layer.name.to_uppercase()).collect(), ..Blocks::default() };
+        let mut blocks = Blocks::default();
         for record in doc.block_records.iter() {
             if record.name.eq_ignore_ascii_case("*Model_Space") {
                 continue;
@@ -293,70 +572,108 @@ pub fn legend_source() -> Option<LegendSource> {
     source
 }
 
-struct Symbol {
-    block: String,
-    bounds: [f64; 4],
-}
-
-impl Symbol {
-    fn new(block: String, source: Option<&LegendSource>) -> Self {
-        let saved = source.and_then(|s| s.blocks.defs.get(&block));
-        let original = if saved.is_none() { crate::basisdata::bgt_geometry(&block).ok() } else { None };
-        let bounds = saved.or(original.as_ref()).into_iter().flatten()
-            .filter(|e| !matches!(e, EntityType::AttributeDefinition(_)))
-            .map(|e| e.as_entity().bounding_box())
-            .map(|b| [b.min.x, b.min.y, b.max.x, b.max.y])
-            .reduce(bridge::union).unwrap_or([-1.0, -1.0, 1.0, 1.0]);
-        Self { block, bounds }
-    }
-}
-
+#[derive(Default)]
 pub struct Legend {
     pub layers: Vec<Layer>,
-    symbols: Vec<(Layer, Symbol)>,
     pub note: Option<String>,
+    pictures: Pictures,
 }
 
 pub type Window = [XY; 4];
 
+pub(crate) fn area_of(windows: &[Window]) -> [f64; 4] {
+    windows.iter().flatten().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])])
+}
+
+fn unseen(source: Option<&LegendSource>) -> HashSet<String> {
+    match source {
+        Some(source) => source.layers.iter().filter(|layer| layer.flags.off || layer.flags.frozen).map(|layer| layer.name.to_uppercase()).collect(),
+        None => crate::bridge::hidden_layers().unwrap_or_default().iter().map(|name| name.to_uppercase()).collect(),
+    }
+}
+
+const WITHOUT_MEANING: [&str; 2] = ["0", "DEFPOINTS"];
+
+fn drawn_on(name: &str) -> &str {
+    name.split_once('/').map_or(name, |(layer, _)| layer)
+}
+
+fn symbol_in(name: &str) -> Option<&str> {
+    name.split_once('/').map(|(_, block)| block)
+}
+
+fn own_layer_name(layer: &str) -> Option<String> {
+    let upper = layer.to_uppercase();
+    let ours = upper.starts_with("GIS-") || crate::compare::is_overlay_layer(&upper);
+    if ours || !in_legend(&upper) || nlcs::parse_layer(&upper).is_ok() || layer.contains('*') {
+        return None;
+    }
+    let name = layer.rsplit(['|', '$']).next().filter(|name| !WITHOUT_MEANING.contains(&name.to_uppercase().as_str()))?;
+    Some(match nlcs::parse_layer(&name.to_uppercase()) {
+        Ok(of) => crate::words::plain_name(&of.object),
+        Err(_) => crate::words::layer_in_words(name),
+    })
+}
+
+fn own_description(layer: &Layer) -> Option<String> {
+    let said = layer.description.trim();
+    (!said.is_empty() && !said.starts_with(nlcs::DESCRIBES_AN_OBJECT)).then(|| said.to_owned())
+}
+
+fn name_in_the_legend(layer: &Layer) -> Option<String> {
+    own_description(layer).or_else(|| own_layer_name(&layer.name))
+}
+
+fn without_a_layer_of_nlcs(windows: &[Window], source: Option<&LegendSource>) -> Vec<Layer> {
+    if windows.is_empty() {
+        return Vec::new();
+    }
+    let explained = |layer: &String| own_layer_name(layer).is_some();
+    let shown = |e: &EntityType| match e {
+        EntityType::RasterImage(_) | EntityType::Text(_) | EntityType::MText(_) | EntityType::Dimension(_) | EntityType::Leader(_) | EntityType::MultiLeader(_) => Vec::new(),
+        _ => legend_layers_of(e, windows, source.map(|s| &s.blocks)).into_iter().map(|name| drawn_on(&name).to_owned()).filter(explained).collect(),
+    };
+    let found = bridge::layers_touching(area_of(windows), &shown).unwrap_or_default();
+    found.into_iter().map(|name| source.and_then(|source| source.layers.get(&name)).map_or_else(|| Layer::new(&name), |layer| Layer { name: name.clone(), ..layer.clone() })).collect()
+}
+
+pub fn legend_as_drawn(windows: &[Window], source: Option<&LegendSource>, drawn_per_mm: f64) -> Legend {
+    let mut legend = legend_layers(windows, source);
+    let unseen = unseen(source);
+    legend.layers.extend(without_a_layer_of_nlcs(windows, source));
+    legend.layers.retain(|layer| !unseen.contains(&drawn_on(&layer.name).to_uppercase()));
+    let names = legend.layers.iter().filter(|layer| symbol_in(&layer.name).is_none()).filter_map(|layer| Some((layer.name.clone(), name_in_the_legend(layer)?))).collect();
+    legend.pictures = Pictures::of(&legend.layers, names, windows, source, drawn_per_mm);
+    legend.layers.retain(|layer| !legend.pictures.is_only_words(&layer.name));
+    legend.note = match legend.layers.is_empty() {
+        true => legend.note.or_else(|| Some(nothing_to_explain())),
+        false => legend.note.filter(|note| *note != nothing_to_explain()),
+    };
+    legend
+}
+
+fn nothing_to_explain() -> String {
+    crate::lang::tr("De legenda is leeg: in het kaartvlak staat niets dat uitleg nodig heeft.", "The legend is empty: nothing in the map area needs explaining.").to_owned()
+}
+
 pub fn legend_layers(windows: &[Window], source: Option<&LegendSource>) -> Legend {
     let session = bridge::nlcs_layers();
     let table = source.map(|s| &s.layers);
-    let corners = windows.iter().flatten();
-    let area = corners.fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
+    let area = area_of(windows);
     let shown = |e: &EntityType| legend_layers_of(e, windows, source.map(|s| &s.blocks));
     let read = if windows.is_empty() { Ok(Vec::new()) } else { bridge::layers_touching(area, &shown) };
     match read {
         Ok(found) => {
-            let (mut layers, mut without_pen): (Vec<Layer>, Vec<String>) = Default::default();
-            let mut symbols: Vec<(Layer, Symbol)> = Vec::new();
-            for (layer, block) in found {
-                if is_hidden(&layer, table) {
-                    continue;
-                }
-                let Some(name) = legend_name(&layer) else { continue };
-                let Some(pen) = legend_layer(&name, table, &session) else {
-                    without_pen.push(name);
-                    continue;
-                };
-                if let Some(block) = block {
-                    if !symbols.iter().any(|(l, s)| s.block == block && l.name.eq_ignore_ascii_case(&name)) {
-                        symbols.push((pen, Symbol::new(block, source)));
-                    }
-                } else if !layers.iter().any(|l| l.name.eq_ignore_ascii_case(&name)) {
-                    layers.push(pen);
+            let mut layers: Vec<Layer> = Vec::new();
+            for found in &found {
+                let Some(layer) = legend_name(drawn_on(found)) else { continue };
+                let name = symbol_in(found).map_or_else(|| layer.clone(), |block| format!("{layer}/{block}"));
+                if !layers.iter().any(|l| l.name.eq_ignore_ascii_case(&name)) {
+                    layers.extend(legend_layer(&layer, table, &session).map(|pen| if symbol_in(&name).is_some() { Layer { name, description: String::new(), ..pen } } else { pen }));
                 }
             }
-            without_pen.sort();
-            let note = if !without_pen.is_empty() {
-                let names = without_pen.join(", ");
-                Some(crate::lang::tr_format!("Niet in de legenda, omdat hun kleur en lijn niet te lezen zijn: {names}.", "Not in the legend, because their colour and line cannot be read: {names}."))
-            } else {
-                (layers.is_empty() && symbols.is_empty()).then(|| {
-                    crate::lang::tr("De legenda is leeg: in het kaartvlak staan geen lijnen of vlakken op een zichtbare laag met een eigen naam.", "The legend is empty: the map area holds no lines or areas on a visible layer with a name of its own.").to_string()
-                })
-            };
-            Legend { layers, symbols, note }
+            let note = layers.is_empty().then(nothing_to_explain);
+            Legend { layers, note, ..Legend::default() }
         }
         Err(e) => {
             let layers: Vec<Layer> = session.into_iter().filter(|spec| in_legend(&spec.name)).map(|spec| as_drawn(spec, table)).collect();
@@ -368,33 +685,32 @@ pub fn legend_layers(windows: &[Window], source: Option<&LegendSource>) -> Legen
             if layers.is_empty() {
                 note.push_str(crate::lang::tr(" De legenda is leeg.", " The legend is empty."));
             }
-            Legend { layers, symbols: Vec::new(), note: Some(note) }
+            Legend { layers, note: Some(note), ..Legend::default() }
         }
     }
 }
 
-fn legend_layers_of(e: &EntityType, windows: &[Window], blocks: Option<&Blocks>) -> Vec<(String, Option<String>)> {
-    if is_legend_sample(e) || blocks.is_some_and(|b| b.elsewhere.contains(&e.common().owner_handle)) {
-        return Vec::new();
-    }
-    let symbol = match e {
-        EntityType::Insert(i) if nlcs::is_bgt_block(&i.block_name) => Some(i.block_name.clone()),
-        _ => None,
-    };
+fn legend_layers_of(e: &EntityType, windows: &[Window], blocks: Option<&Blocks>) -> Vec<String> {
     let mut layers = Vec::new();
-    shown_layers(e, windows, if symbol.is_some() { None } else { blocks }, 0, &mut layers);
-    layers.into_iter().map(|name| (name, symbol.clone())).collect()
-}
-
-fn is_hidden(name: &str, table: Option<&Table<Layer>>) -> bool {
-    table.and_then(|table| table.get(name)).is_some_and(|layer| !layer.is_visible())
+    if e.common().invisible || is_legend_sample(e) || blocks.is_some_and(|b| b.elsewhere.contains(&e.common().owner_handle)) {
+        return layers;
+    }
+    match e {
+        EntityType::Insert(symbol) if nlcs::is_bgt_block(&symbol.block_name) => {
+            shown_layers(e, windows, None, 0, &mut layers);
+            layers.into_iter().map(|layer| format!("{layer}/{}", symbol.block_name)).collect()
+        }
+        _ => {
+            shown_layers(e, windows, blocks, 0, &mut layers);
+            layers
+        }
+    }
 }
 
 const MAX_NESTING: usize = 16;
 
 fn shown_layers(e: &EntityType, windows: &[Window], blocks: Option<&Blocks>, depth: usize, layers: &mut Vec<String>) {
     let show = match e {
-        EntityType::Insert(_) if blocks.is_some_and(|b| b.frozen.contains(&e.common().layer.to_uppercase())) => false,
         EntityType::Insert(insert) => match blocks.and_then(|b| b.defs.get(&insert.block_name.to_uppercase())) {
             Some(def) => {
                 if depth < MAX_NESTING {
@@ -416,7 +732,7 @@ fn shown_layers(e: &EntityType, windows: &[Window], blocks: Option<&Blocks>, dep
         },
     };
     let layer = &e.common().layer;
-    if show && (!explains_itself(e) || is_a_standard_layer(layer)) && !layers.iter().any(|l| l.eq_ignore_ascii_case(layer)) {
+    if show && !layers.iter().any(|l| l.eq_ignore_ascii_case(layer)) {
         layers.push(layer.clone());
     }
 }
@@ -618,14 +934,13 @@ fn encloses(rings: &[Vec<XY>], q: XY) -> bool {
 
 fn legend_name(name: &str) -> Option<String> {
     let upper = name.to_uppercase();
-    if name.contains(['*', '?']) {
+    if !in_legend(&upper) || name.contains(['*', '?']) {
         return None;
     }
     if nlcs::parse_layer(&upper).is_ok() {
-        return Some(upper).filter(|upper| in_legend(upper));
+        return Some(upper);
     }
-    let shown = if nlcspp::layer::parse(name).is_some() { in_legend(&upper) } else { is_a_named_layer(name) };
-    shown.then(|| name.to_string())
+    nlcspp::layer::parse(name).map(|_| name.to_string())
 }
 
 fn legend_layer(name: &str, table: Option<&Table<Layer>>, session: &[LayerSpec]) -> Option<Layer> {
@@ -655,10 +970,15 @@ pub(crate) fn as_drawn(spec: LayerSpec, table: Option<&Table<Layer>>) -> Layer {
 }
 
 pub fn text_pen(e: &mut EntityType, mm: f64) {
-    if let Some((color, lw)) = nlcs::text_class(mm) {
-        let c = e.common_mut();
-        c.color = ocs_plugin_api::host::codec::Color::Index(color);
-        c.line_weight = LineWeight::from_value(lw);
+    if let Some((color, _)) = nlcs::text_class(mm) {
+        e.common_mut().color = Color::Index(color);
+    }
+    text_weight(e, mm);
+}
+
+pub(crate) fn text_weight(e: &mut EntityType, mm: f64) {
+    if let Some((_, weight)) = nlcs::text_class(mm) {
+        e.common_mut().line_weight = LineWeight::from_value(weight);
     }
 }
 
@@ -667,180 +987,442 @@ fn nice(v: f64) -> f64 {
     [1.0, 2.0, 2.5, 5.0, 10.0].iter().map(|m| m * p).min_by(|a, b| (a - v).abs().total_cmp(&(b - v).abs())).unwrap_or(v)
 }
 
-fn new_layout() -> Result<String, String> {
-    let mut number = 1;
-    loop {
-        let name = if number == 1 { "GIS".to_owned() } else { format!("GIS {number}") };
-        match bridge::change_table(TableOperation::LayoutCreate { name: name.clone() }) {
-            Ok(_) => return Ok(name),
-            Err(e) if e.ends_with("already exists") => number += 1,
-            Err(e) => return Err(e),
-        }
-    }
-}
-
-fn print_layout(label: &str, [pw, ph]: XY, [x, y]: XY, k: f64, area: [f64; 4]) -> Result<String, String> {
-    let views = bridge::query(serde_json::json!({"type": "VIEWPORT", "xdata_app": bridge::XDATA_APP}))?;
-    let previous = views.into_iter().find(|e| {
-        crate::object_data::value(e, "blad") == Some(bridge::SHEET_GROUP)
-            && crate::object_data::value(e, "gebied").and_then(bridge::corners_read).is_some_and(|old| bridge::are_around_each_other(area, old))
-    });
-    let name = if let Some(view) = &previous {
-        use ocs_plugin_api::host::codec::objects::ObjectType;
-        let doc = bridge::snapshot()?;
-        doc.objects.values().find_map(|o| match o {
-            ObjectType::Layout(l) if l.block_record == view.common().owner_handle => Some(l.name.clone()),
-            _ => None,
-        }).ok_or(crate::lang::tr("Het tabblad van het tekenblad is niet gevonden.", "Could not find the drawing sheet’s layout tab."))?
-    } else {
-        new_layout()?
-    };
-    bridge::change_table(TableOperation::LayoutSetPage { name: name.clone(), paper_size: Some([ph, pw]), rotation: Some(90), scale: Some([1.0, 1.0]) })?;
-    bridge::change_table(TableOperation::LayoutSetCurrent { name: name.clone() })?;
-    let center = [pw / 2.0, ph / 2.0];
-    let target = [x + center[0] * k, y + center[1] * k];
-    let mark = bridge::object_data([("blad", bridge::SHEET_GROUP.to_string()), ("gebied", bridge::corners(area))]);
-    let mut view = emit::viewport(center, [pw, ph], target, ph * k, 0.0, "0", &mark);
-    if let Some(EntityType::Viewport(old)) = previous {
-        if let EntityType::Viewport(new) = &mut view {
-            new.common = old.common;
-            new.common.extended_data.upsert_record(mark);
-            new.id = old.id;
-            new.frozen_layers = old.frozen_layers;
-        }
-        bridge::update_entities(label, vec![view])?;
-    } else {
-        bridge::append_entities(label, None, vec![view], &[])?;
-        bridge::zoom_extents();
-    }
-    Ok(name)
-}
-
-pub fn draw(site: &Site, opt: &NlcsOptions, info: &SheetInfo, source: Option<&LegendSource>) -> Result<String, String> {
-    let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
-    let f = t.unit_factor;
-    let (paper, pw, ph) = paper_for(site, opt.scale);
-    let k = opt.scale / 1000.0 * f;
-    let ma = map_area(pw, ph);
-    let rect = site.drawing_rect(f);
-    let centre = [(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0];
-    let origin = [centre[0] - (ma.x0 + ma.x1) / 2.0 * k, centre[1] - (ma.y0 + ma.y1) / 2.0 * k];
-    let mut s = Sheet { origin, k, out: Vec::new(), status: nlcs::Status::B, discipline: opt.discipline.clone() };
-
+#[allow(clippy::too_many_arguments)]
+fn furnish(s: &mut Sheet, ground: &Ground, site: &Site, opt: &NlcsOptions, info: &SheetInfo, page: Page, f: f64, seen: Area, drawn: &Legend, beside: &[Beside]) -> Listed {
+    let [pw, ph] = page.size();
+    let Fields { map: ma, title, legend: key, over_the_map, .. } = page.fields();
     s.rect("TEKENBLAD_KADER_AFSNIJMARKERING", 0.0, 0.0, pw, ph);
     s.rect("TEKENBLAD_KADER", 20.0, 10.0, pw - 10.0, ph - 10.0);
     s.rect("TEKENBLAD_DEELKADER", ma.x0, ma.y0, ma.x1, ma.y1);
-    let sx = ma.x1;
-    s.poly("TEKENBLAD_DEELKADER", &[(sx, 10.0 + TITLE_H), (pw - 10.0, 10.0 + TITLE_H)], false);
-
-    coordinate_crosses(&mut s, site, opt.scale, f, &ma);
-    north_arrow(&mut s, ma.x1 - 18.0, ma.y1 - 26.0);
-    scale_bar(&mut s, ma.x0 + 10.0, ma.y0 + 10.0, opt.scale);
-    let sources = bridge::sources_in_sight(source.map(|source| &source.layers)).join(" · ");
-    let info = info.or(SheetInfo::on_the_sheet(&bridge::sheet_around(rect), &site.label));
-    let info = &if info.sources.is_empty() { SheetInfo { sources, ..info } } else { info };
-    title_block(&mut s, sx, pw - 10.0, info, opt, paper, &site.crs, &site.label);
-    let window = [s.at(ma.x0, ma.y0), s.at(ma.x1, ma.y0), s.at(ma.x1, ma.y1), s.at(ma.x0, ma.y1)];
-    let drawn = legend_layers(&[window], source);
-    let so_far: Vec<EntityType> = s.out.iter().flat_map(|(_, parts)| parts).cloned().collect();
-    let boarding = column_of(&so_far).map(|column| column.take_in(&so_far.into_iter().filter(|part| !is_a_frame(part)).collect::<Vec<_>>())).transpose()?;
-    let taken = boarding.as_ref().map_or(0.0, |boarding| boarding.height / k);
-    let (shown, total) = legend(&mut s, &drawn.layers, &drawn.symbols, sx + 5.0, pw - 15.0, 10.0 + TITLE_H + 5.0 + taken, ph - 15.0);
-
-    let label = crate::lang::tr("NLCS-tekenblad", "NLCS sheet");
-    let ([x0, y0], [x1, y1]) = (s.at(0.0, 0.0), s.at(pw, ph));
-    let (refreshed, taken_in, layout) = bridge::with_import_undo(label, || {
-        bridge::refuse_locked(label, &boarding.iter().flat_map(Boarding::layers).collect::<Vec<_>>())?;
-        let mut entities = Vec::new();
-        for (spec, parts) in s.out {
-            bridge::ensure_nlcs_layer(&spec);
-            entities.extend(parts);
-        }
-        let refreshed = bridge::refresh_own(label, bridge::SHEET_GROUP, entities, &bridge::Delivery { area: Some([x0, y0, x1, y1]), one_object_around: Some(rect), ..bridge::Delivery::placed(crate::gis::crs::Position::made_in_the_drawing()) })?;
-        let taken_in = boarding.map(|boarding| boarding.make(label)).transpose()?.unwrap_or_default();
-        let layout = print_layout(label, [pw, ph], origin, k, rect)?;
-        Ok((refreshed, taken_in, layout))
-    })?;
-    let n = refreshed.in_drawing();
-    let mut msg = if shown == 0 && total > 0 {
-        crate::lang::tr_format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, zonder legenda: in de rechterkolom is geen ruimte meer.", "Sheet {paper} landscape, scale 1:{} — {n} entities, without a legend: there is no room left in the right-hand column.", opt.scale)
-    } else if shown < total {
-        crate::lang::tr_format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} van {total} regels (de rest past niet in de kolom).", "Sheet {paper} landscape, scale 1:{} — {n} entities, legend with {shown} of {total} entries (the rest does not fit the column).", opt.scale)
-    } else {
-        crate::lang::tr_format!("Tekenblad {paper} liggend, schaal 1:{} — {n} elementen, legenda met {shown} regels.", "Sheet {paper} landscape, scale 1:{} — {n} entities, legend with {shown} entries.", opt.scale)
-    };
-    msg.push_str(&crate::lang::tr_format!(" Tabblad {layout}.", " Layout tab {layout}."));
-    let [width, height] = site.drawing_size_in_metres();
-    let [map_width, map_height] = [ma.x1 - ma.x0, ma.y1 - ma.y0].map(|mm| mm * opt.scale / 1000.0);
-    if width > map_width || height > map_height {
-        use crate::lang::DecimalMark;
-        let needed = (width / map_width).max(height / map_height) * opt.scale;
-        let scale = PLOT_SCALES.iter().copied().find(|&s| s >= needed).unwrap_or_else(|| needed.ceil());
-        let shown = [map_width, map_height].map(fmt_m).join(" × ").with_decimal_mark();
-        let project = [width, height].map(fmt_m).join(" × ").with_decimal_mark();
-        msg.push_str(&crate::lang::tr_format!(
-            " Het kaartvlak is {shown} m, dus kies 1:{scale} om het hele project van {project} m te tonen.",
-            " The map covers {shown} m, so choose 1:{scale} to show the full {project} m project."
-        ));
+    s.white("TEKENBLAD_DEELKADER", Element::G, [title.x0, title.y0 + FRAME_LINE, title.x1 - FRAME_LINE, title.y1]);
+    s.rect("TEKENBLAD_DEELKADER", title.x0, title.y0, title.x1, title.y1);
+    if page.upright && page.legend > 0 {
+        let Area { x0, y0, x1, y1 } = over_the_map;
+        s.white("TEKENBLAD_DEELKADER", Element::G, [x0 + FRAME_LINE, y0 + FRAME_LINE, x1, y1]);
+        s.rect("TEKENBLAD_DEELKADER", x0, y0, x1, y1);
     }
-    msg = refreshed.tell(msg) + &taken_in;
-    for note in drawn.note.into_iter().chain(bridge::folders_still_inside()) {
-        msg.push(' ');
-        msg.push_str(&note);
-    }
-    Ok(msg)
+
+    let grid = Grid { seen, ..Grid::on(page, ground, site, f, opt.scale, beside) };
+    grid.crosses(s);
+    grid.labels().iter().for_each(|([x, y], value)| s.coordinate(*x, *y, value));
+    let [x, y] = Page::north_arrow_in(&ma);
+    north_arrow(s, x, y);
+    page.draw_the_scale_bar(s, opt.scale);
+    let has_layers_of_its_own = drawn.layers.iter().any(|layer| nlcs::parse_layer(&layer.name).is_err());
+    let info = SheetInfo { heights: drawn.pictures.heights(), has_layers_of_its_own, ..info.clone() };
+    title_block(s, title.x0, title.x1, &info, opt, &page.named(), &site.crs, &site.label);
+    legend(s, &drawn.layers, &drawn.pictures, key.x0, key.x1, key.y0, key.y1)
 }
 
-fn coordinate_crosses(s: &mut Sheet, site: &Site, scale: f64, f: f64, ma: &Area) {
-    let step = nice(scale / 10.0);
-    let arm = 2.5;
-    let (origin, k) = (s.origin, s.k);
-    let paper = |e: f64, n: f64| -> (f64, f64) {
-        let d = site.to_drawing([e, n], f);
-        ((d[0] - origin[0]) / k, (d[1] - origin[1]) / k)
+#[derive(Clone, Copy)]
+struct Asked<'a> {
+    pub site: &'a Site,
+    pub opt: &'a NlcsOptions,
+    pub info: &'a SheetInfo,
+    pub source: Option<&'a LegendSource>,
+    pub onto: Option<&'a Standing>,
+    pub beside: &'a [Beside],
+    pub gives_way: &'a GivesWay,
+}
+
+pub fn draw(site: &Site, opt: &NlcsOptions, info: SheetInfo, source: Option<&LegendSource>, scale: Option<f64>) -> Result<String, String> {
+    let unit = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.unit_factor;
+    let onto = standing::around(site);
+    let in_the_model = bridge::sheet_around(site.drawing_rect(unit));
+    let before = onto.as_ref().and_then(Standing::info).unwrap_or_else(|| SheetInfo::on_the_sheet(&in_the_model, &site.label));
+    let gives_way = GivesWay { filled_in: before.texts_of(&in_the_model), stands: !in_the_model.is_empty() };
+    let info = info.or(SheetInfo { project: if before.project == site.label { String::new() } else { before.project.clone() }, ..before });
+    let beside = crate::beside::the_map();
+    let page = match (scale, &onto) {
+        (Some(scale), _) => Page::at_scale(site, scale),
+        (None, Some(sheet)) => sheet.page_for(site).holding_all(site, &beside),
+        (None, None) => Page::usual(site, opt.scale).holding_all(site, &beside),
     };
-    let (lo, hi) = (site.from_drawing(s.at(ma.x0, ma.y0), f), site.from_drawing(s.at(ma.x1, ma.y1), f));
-    let tables = crate::beside::the_map();
-    let runs_through_a_table = |x: f64, y: f64| {
-        let ([west, south], [east, north]) = (s.at(x - arm, y - arm), s.at(x + arm, y + arm));
-        tables.iter().any(|table| crate::beside::overlaps(*table, [west, south, east, north]))
-    };
-    let mut crosses = Vec::new();
-    let mut e = (lo[0] / step).ceil() * step;
-    let mut labels_x = Vec::new();
-    while e <= hi[0] {
-        let mut n = (lo[1] / step).ceil() * step;
-        while n <= hi[1] {
-            let (x, y) = paper(e, n);
-            if x - arm > ma.x0 && x + arm < ma.x1 && y - arm > ma.y0 && y + arm < ma.y1 && !runs_through_a_table(x, y) {
-                crosses.push((x, y));
+    lay_out_whole(Asked { site, opt, info: &info, source, onto: onto.as_ref(), beside: &beside, gives_way: &gives_way }, page)
+}
+
+struct GivesWay {
+    filled_in: Vec<Handle>,
+    stands: bool,
+}
+
+impl GivesWay {
+    fn to_the_layout(&self, label: &str, area: [f64; 4]) -> Result<usize, String> {
+        if !self.stands {
+            return Ok(0);
+        }
+        bridge::remove_entities(label, &self.filled_in)?;
+        let made_here = bridge::Delivery::placed(crate::gis::crs::Position::made_in_the_drawing());
+        let kept = bridge::refresh_own(label, IN_THE_MODEL, Vec::new(), &bridge::Delivery { one_object_around: Some(area), ..made_here })?.yours;
+        standing::show_what_hid_for_a_neighbour(label)?;
+        Ok(kept)
+    }
+
+    fn said(&self, kept: usize) -> Option<String> {
+        use crate::lang::{tr, tr_format};
+        let kept = match kept {
+            0 => String::new(),
+            1 => tr(" Eén onderdeel dat je zelf had aangepast staat daar nog.", " One part that you changed yourself is still there.").into(),
+            _ => tr_format!(" {kept} onderdelen die je zelf had aangepast staan daar nog.", " {kept} parts that you changed yourself are still there."),
+        };
+        self.stands.then(|| tr_format!("Het oude blad in Model is hierdoor vervangen.{kept}", "It takes the place of the old sheet in Model.{kept}"))
+    }
+}
+
+fn lay_out_whole(asked: Asked, page: Page) -> Result<String, String> {
+    lay_out(asked, with_the_whole_legend(asked, page)?)
+}
+
+fn with_the_whole_legend(asked: Asked, page: Page) -> Result<Page, String> {
+    if composed(asked, page)?.listed.is_whole() {
+        return Ok(page);
+    }
+    let is_cut = !page.cuts(asked.site, asked.beside).is_empty();
+    for other in page.on_larger_paper(asked.site).filter(|other| is_cut || other.cuts(asked.site, asked.beside).is_empty()) {
+        if composed(asked, other)?.listed.is_whole() {
+            return Ok(other);
+        }
+    }
+    Ok(page)
+}
+
+fn composed(asked: Asked, page: Page) -> Result<OnPaper, String> {
+    let Asked { site, opt, info, source, onto, beside, .. } = asked;
+    let f = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.unit_factor;
+    let opt = NlcsOptions { scale: page.scale(), ..opt.clone() };
+    let project = site.drawing_rect(f);
+    let layers = Layers::read(source)?;
+    let turned_off = onto.map(|sheet| sheet.unseen_layers(&layers)).unwrap_or_default();
+    let sheets_beside = bridge::layers_of_the_sheets_beside(project)?;
+    let on_paper = |page: Page| -> Result<OnPaper, String> {
+        let over_the_map = page.fields().over_the_map;
+        let ground = page.ground(site, beside, f);
+        let whole_map = page.glass(&ground, project, beside);
+        let map = onto.and_then(|sheet| sheet.edge_by_hand(page)).and_then(|edge| whole_map.within(edge)).unwrap_or(whole_map);
+        let clouds = layers_of_points(&ground, &map)?;
+        let look = bridge::look_of_the_model();
+        let nets = if look == ViewportRenderMode::Wireframe2D { layers_of_nets(&ground, &map)? } else { HashSet::new() };
+        let is_off = |layer: &str| [&clouds, &nets, &turned_off].iter().any(|off| off.contains(&layer.to_uppercase()));
+        let is_beside = |layer: &str| sheets_beside.contains(&layer.to_uppercase());
+        let left_out = |layer: &str| is_off(layer) || is_beside(layer);
+        let windows: Vec<Window> = map.beside(&over_the_map).map(|area| ground.window(&area)).collect();
+        let mut drawn = legend_as_drawn(&windows, source, ground.k);
+        drawn.layers.retain(|layer| !left_out(drawn_on(&layer.name)));
+        drawn.pictures.typed = onto.map(Standing::typed_names).unwrap_or_default();
+        let sources = if info.sources.is_empty() { bridge::sources_in_sight(&|layer| left_out(layer) || unseen(source).contains(&layer.to_uppercase())).join(" · ") } else { info.sources.clone() };
+        let seen = SheetInfo { sources: if sources.is_empty() { "—".into() } else { sources }, ..info.clone() };
+        let mut sheet = Sheet { origin: [0.0, 0.0], k: 1.0, out: Vec::new(), status: nlcs::Status::B, discipline: opt.discipline.clone() };
+        let listed = furnish(&mut sheet, &ground, site, &opt, &seen, page, f, map, &drawn, beside);
+        let view = sheet.spec("TEKENBLAD_VIEWPORT", Element::G);
+        let inside = map.within(ground.on_paper(project));
+        let cut = if inside.is_some() { layers_to_cut(&ground, &map, project)? } else { HashSet::new() };
+        let is_cut = |layer: &str| cut.contains(&layer.to_uppercase());
+        let window = |area: &Area, is_not_here: &dyn Fn(&str) -> bool| {
+            let mut window = window_on(&ground, area, layers.frozen(|layer| left_out(layer) || is_not_here(layer)), look, &view.name);
+            let for_a_neighbour = layers.frozen(|layer| is_beside(layer) && !is_off(layer) && !is_not_here(layer));
+            if !for_a_neighbour.is_empty() {
+                marks::hides_for_a_neighbour(&mut window, &for_a_neighbour);
             }
-            n += step;
+            window
+        };
+        let mut windows = vec![window(&map, &is_cut)];
+        marks::belongs_at(&mut windows[0], whole_map.middle(), [whole_map.width(), whole_map.height()]);
+        marks::add(&mut windows[0], [(marks::AREA, bridge::corners(project))]);
+        if page.holds(site) {
+            marks::made_for_the_whole_area(&mut windows[0], project);
         }
-        labels_x.push(e);
-        e += step;
+        windows.extend(inside.filter(|_| !cut.is_empty()).map(|inside| window(&inside, &|layer| !is_cut(layer))));
+        sheet.out.insert(0, (view, windows));
+        Ok(OnPaper { sheet, page, listed, note: drawn.note, without_points: !clouds.is_empty(), without_nets: !nets.is_empty(), shows_lighter: layers.any_is_locked(|layer| !left_out(layer)) })
+    };
+    let mut made = on_paper(page)?;
+    let keeps_all_whole = |page: Page, larger: &Page| larger.cuts(site, beside).is_empty() || !page.cuts(site, beside).is_empty();
+    while let Some(larger) = made.page.with_a_larger_legend(site).filter(|larger| made.listed.is_cramped(made.page) && keeps_all_whole(made.page, larger)) {
+        made = on_paper(larger)?;
     }
-    for (x, y) in crosses {
-        s.poly("COORDINAATPUNT", &[(x - arm, y), (x + arm, y)], false);
-        s.poly("COORDINAATPUNT", &[(x, y - arm), (x, y + arm)], false);
-    }
-    for e in labels_x {
-        let (x, _) = paper(e, lo[1]);
-        if x > ma.x0 + 8.0 && x < ma.x1 - 8.0 {
-            s.text("COORDINAATPUNT", x, ma.y0 - 3.0, &format!("X {e:.0}"), 1.8, false);
+    Ok(made)
+}
+
+fn lay_out(asked: Asked, page: Page) -> Result<String, String> {
+    let Asked { site, opt, info, onto, beside, gives_way, .. } = asked;
+    let f = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.unit_factor;
+    let opt = NlcsOptions { scale: page.scale(), ..opt.clone() };
+    let [w, s0, e, n] = site.drawing_rect(f);
+    let made = composed(asked, page)?;
+    let OnPaper { sheet: s, page, listed: Listed { shown: named, total, .. }, note, without_points, without_nets, shows_lighter } = made;
+    let [pw, ph] = page.size();
+
+    let label = crate::lang::tr("Tekenblad", "Drawing sheet");
+    let view = s.spec("TEKENBLAD_VIEWPORT", Element::G).name;
+    let (name, kept_of_the_old) = bridge::with_import_undo(label, || {
+        let kept_of_the_old = gives_way.to_the_layout(label, [w, s0, e, n])?;
+        let name = onto.map_or_else(|| new_layout(&info.subject), |sheet| Ok(sheet.name.clone()))?;
+        bridge::change_table(TableOperation::LayoutSetPage { name: name.clone(), paper_size: Some([pw, ph]), rotation: Some(0), scale: Some([1.0, 1.0]) })?;
+        if !onto.is_some_and(|sheet| sheet.says_transparency) {
+            plots_transparency(&name);
         }
-    }
-    let mut n = (lo[1] / step).ceil() * step;
-    while n <= hi[1] {
-        let (_, y) = paper(lo[0], n);
-        if y > ma.y0 + 6.0 && y < ma.y1 - 6.0 {
-            s.text("COORDINAATPUNT", ma.x0 - 8.0, y, &format!("Y {n:.0}"), 1.8, false);
+        bridge::change_table(TableOperation::LayoutSetCurrent { name: name.clone() })?;
+        bridge::show_paper([pw, ph]);
+        let entities = s.sealed();
+        match onto {
+            Some(sheet) => sheet.exchanged_for(entities, page).write(label, sheet.space)?,
+            None => drop(bridge::append_entities(label, None, entities, &[])?),
         }
-        n += step;
+        bridge::request(PluginRequest::ModifyLayer(LayerConfig { name: view, plottable: Some(false), ..Default::default() }))?;
+        Ok((name, kept_of_the_old))
+    })?;
+    bridge::change_table(TableOperation::LayoutSetCurrent { name: name.clone() })?;
+    bridge::show_whole_sheet();
+    let mut says = match onto {
+        Some(_) => crate::lang::tr_format!("Blad \"{name}\" is bijgewerkt: {}, 1:{}. Wat je er zelf op hebt gezet is blijven staan.", "Sheet \"{name}\" is up to date: {}, 1:{}. What you put on it yourself is still there.", page.named(), opt.scale),
+        None => crate::lang::tr_format!("Blad \"{name}\" staat klaar: {}, 1:{}.", "Sheet \"{name}\" is ready: {}, 1:{}.", page.named(), opt.scale),
+    };
+    if named < total {
+        says.push_str(&crate::lang::tr_format!(" De legenda toont {named} van {total} regels; de rest past niet.", " The legend shows {named} of {total} rows; the rest does not fit."));
+    }
+    for more in gives_way.said(kept_of_the_old).into_iter().chain(page.leaves_out(site)).into_iter().chain(page.cuts_off(site, beside)).chain(page.does_not_reach(site, beside)).chain(note).chain(without_points.then(points_stay_off_the_paper)).chain(without_nets.then(nets_stay_off_the_paper)).chain(onto.filter(|sheet| sheet.loses_its_edge(page)).map(|_| shows_the_whole_map_again())).chain(shows_lighter.then(locked_look_lighter)).chain(bridge::folders_still_inside()) {
+        says.push(' ');
+        says.push_str(&more);
+    }
+    Ok(says)
+}
+
+struct Listed {
+    shown: usize,
+    total: usize,
+    columns: usize,
+}
+
+impl Listed {
+    fn is_whole(&self) -> bool {
+        self.shown == self.total
+    }
+
+    fn is_cramped(&self, page: Page) -> bool {
+        !self.is_whole() || self.columns > 1 && page.legend == 0 && !page.upright
     }
 }
+
+struct OnPaper {
+    sheet: Sheet,
+    page: Page,
+    listed: Listed,
+    note: Option<String>,
+    without_points: bool,
+    without_nets: bool,
+    shows_lighter: bool,
+}
+
+struct Layers {
+    named: Vec<(String, Handle)>,
+    locked: HashSet<String>,
+}
+
+impl Layers {
+    fn read(source: Option<&LegendSource>) -> Result<Layers, String> {
+        match source {
+            Some(source) => Ok(Layers::of(&source.layers)),
+            None => bridge::snapshot().map(|drawing| Layers::of(&drawing.layers)),
+        }
+    }
+
+    fn of(layers: &Table<Layer>) -> Layers {
+        Layers {
+            named: layers.iter().map(|layer| (layer.name.clone(), layer.handle)).collect(),
+            locked: layers.iter().filter(|layer| layer.flags.locked).map(|layer| layer.name.clone()).collect(),
+        }
+    }
+
+    fn names_of(&self, is_one: impl Fn(&Handle) -> bool) -> HashSet<String> {
+        self.named.iter().filter(|(_, handle)| is_one(handle)).map(|(name, _)| name.to_uppercase()).collect()
+    }
+
+    fn frozen(&self, is_off: impl Fn(&str) -> bool) -> Vec<Handle> {
+        self.named.iter().filter(|(name, _)| is_off(name)).map(|(_, handle)| *handle).collect()
+    }
+
+    fn any_is_locked(&self, is_shown: impl Fn(&str) -> bool) -> bool {
+        self.locked.iter().any(|name| is_shown(name))
+    }
+}
+
+fn points_stay_off_the_paper() -> String {
+    crate::lang::tr("De puntenwolk staat niet op het blad, want punten komen niet mee in de afdruk.", "The point cloud is not on the sheet, because points do not come along in a print.").to_owned()
+}
+
+fn locked_look_lighter() -> String {
+    crate::lang::tr("Vergrendelde lagen zijn op het scherm lichter; in de PDF staan ze in hun eigen kleur.", "Locked layers are lighter on the screen; in the PDF they have their own colour.").to_owned()
+}
+
+fn shows_the_whole_map_again() -> String {
+    crate::lang::tr("Het kaartvenster dat je had aangepast, toont weer de hele kaart, want de indeling van het blad is veranderd.", "The map window that you had changed shows the whole map again, because the layout of the sheet changed.").to_owned()
+}
+
+fn nets_stay_off_the_paper() -> String {
+    crate::lang::tr("Het driehoeksnet van het terrein staat niet op het blad.", "The triangle net of the terrain is not on the sheet.").to_owned()
+}
+
+fn layers_of_nets(ground: &Ground, map: &Area) -> Result<HashSet<String>, String> {
+    let is_a_net = |layer: &str| nlcs::parse_layer(&layer.to_uppercase()).is_ok_and(|layer| layer.object.ends_with("TRIANGULATIE"));
+    let mut layers = HashSet::new();
+    bridge::visit_query(serde_json::json!({"type": "MESH", "bounds": area_of(&[ground.window(map)])}), |net| {
+        layers.extend(Some(&net.common().layer).filter(|layer| is_a_net(layer)).cloned());
+        Ok(())
+    })?;
+    without_layers_that_hold(layers, |e| !matches!(e, EntityType::Mesh(_)))
+}
+
+fn layers_of_points(ground: &Ground, map: &Area) -> Result<HashSet<String>, String> {
+    let is_cloud = |e: &EntityType| matches!(e, EntityType::Extended(extended) if matches!(extended.data, ExtendedEntityData::PointCloudEx(_)));
+    let mut layers = HashSet::new();
+    bridge::visit_query(serde_json::json!({"type": "POINTCLOUDEX", "bounds": area_of(&[ground.window(map)])}), |cloud| {
+        layers.insert(cloud.common().layer.clone());
+        Ok(())
+    })?;
+    without_layers_that_hold(layers, |e| !is_cloud(e))
+}
+
+fn layers_to_cut(ground: &Ground, map: &Area, project: [f64; 4]) -> Result<HashSet<String>, String> {
+    let area = area_of(&[ground.window(map)]);
+    let edge = ground.k / 2.0;
+    let sticks_out = |e: &EntityType| {
+        picture::extent(e).is_some_and(|b| b[0] < project[0] - edge || b[1] < project[1] - edge || b[2] > project[2] + edge || b[3] > project[3] + edge)
+    };
+    let brought_in = bridge::handles_brought_in();
+    let mut layers = HashSet::new();
+    bridge::visit_query(serde_json::json!({"type": "MESH", "bounds": area}), |body| {
+        if brought_in.contains(&body.common().handle) && sticks_out(&body) {
+            layers.insert(body.common().layer.clone());
+        }
+        Ok(())
+    })?;
+    without_layers_that_hold(layers, |e| !brought_in.contains(&e.common().handle) && sticks_out(e))
+}
+
+fn without_layers_that_hold(layers: HashSet<String>, other: impl Fn(&EntityType) -> bool) -> Result<HashSet<String>, String> {
+    let mut left = HashSet::new();
+    for layer in layers {
+        let mut holds_other = false;
+        bridge::visit_query(serde_json::json!({"layer": layer}), |e| {
+            holds_other |= other(&e);
+            Ok(())
+        })?;
+        if !holds_other {
+            left.insert(layer.to_uppercase());
+        }
+    }
+    Ok(left)
+}
+
+fn new_layout(subject: &str) -> Result<String, String> {
+    let plain: String = subject.chars().map(|c| if "<>/\\\":;?*|,=`".contains(c) || c.is_control() { ' ' } else { c }).take(60).collect();
+    let words = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    let name = if words.is_empty() { crate::lang::tr("Tekenblad", "Sheet").to_owned() } else { words };
+    let mut tried = name.clone();
+    for number in 2.. {
+        match bridge::change_table(TableOperation::LayoutCreate { name: tried.clone() }) {
+            Ok(_) => break,
+            Err(why) if why.contains("already exists") && number < 1000 => tried = format!("{name} {number}"),
+            Err(why) => return Err(why),
+        }
+    }
+    Ok(tried)
+}
+
+const PLOT_TRANSPARENCY: i16 = 1071;
+
+pub(crate) fn plots_transparency(layout: &str) {
+    let _ = bridge::change_table(TableOperation::LayoutSetPlotSettings { name: layout.to_owned(), texts: Vec::new(), reals: Vec::new(), ints: vec![(PLOT_TRANSPARENCY, 1)] });
+}
+
+fn window_on(ground: &Ground, area: &Area, frozen: Vec<Handle>, look: ViewportRenderMode, layer: &str) -> EntityType {
+    let [x, y] = area.middle();
+    let mut window = emit::viewport([x, y], [area.width(), area.height()], ground.at(x, y), area.height() * ground.k, 0.0, layer, &bridge::object_data([]));
+    if let EntityType::Viewport(window) = &mut window {
+        window.frozen_layers = frozen;
+        window.render_mode = look;
+    }
+    window
+}
+
+const CROSS_ARM: f64 = 2.5;
+const OUTSIDE_THE_FRAME: f64 = 3.0;
+
+fn around_a_coordinate(x: f64, y: f64, value: &str) -> [f64; 4] {
+    let half = source_mm(value) / 2.0 + 1.0;
+    [x - half, y - 1.5, x + half, y + 1.5]
+}
+
+fn lines_across(site: &Site, step: f64, axis: usize) -> impl Iterator<Item = f64> {
+    let bounds = site.bbox();
+    let (low, high) = (bounds[axis], bounds[axis + 2]);
+    std::iter::successors(Some((low / step).ceil() * step), move |at| Some(at + step)).take_while(move |at| *at <= high)
+}
+
+struct Grid<'a> {
+    ground: &'a Ground,
+    site: &'a Site,
+    unit: f64,
+    step: f64,
+    map: Area,
+    seen: Area,
+    has_room_below: bool,
+    taken: Vec<[f64; 4]>,
+}
+
+impl<'a> Grid<'a> {
+    fn on(page: Page, ground: &'a Ground, site: &'a Site, unit: f64, scale: f64, beside: &[Beside]) -> Grid<'a> {
+        let Fields { map, over_the_map, .. } = page.fields();
+        let taken = beside.iter().map(|one| ground.on_paper(one.covers)).chain([Page::around_the_north_arrow(&map), over_the_map.rect()]).collect();
+        let steps = [0.1, 0.05, 0.02].map(|paper| nice(scale * paper));
+        let step = steps.into_iter().find(|step| (0..2).all(|axis| lines_across(site, *step, axis).nth(1).is_some())).unwrap_or(steps[2]);
+        Grid { ground, site, unit, step, map, seen: map, has_room_below: !page.upright, taken }
+    }
+
+    fn on_paper(&self, east: f64, north: f64) -> XY {
+        let [x, y] = self.site.to_drawing([east, north], self.unit);
+        [(x - self.ground.origin[0]) / self.ground.k, (y - self.ground.origin[1]) / self.ground.k]
+    }
+
+    fn lines(&self, axis: usize) -> impl Iterator<Item = f64> {
+        lines_across(self.site, self.step, axis)
+    }
+
+    fn cross_places(&self) -> Vec<XY> {
+        let (arm, ma) = (CROSS_ARM, &self.seen);
+        let places = self.lines(0).flat_map(|east| self.lines(1).map(move |north| self.on_paper(east, north)));
+        places.filter(|[x, y]| x - arm > ma.x0 && x + arm < ma.x1 && y - arm > ma.y0 && y + arm < ma.y1 && !is_in_the_way([x - arm, y - arm, x + arm, y + arm], &self.taken)).collect()
+    }
+
+    fn crosses(&self, s: &mut Sheet) {
+        let arm = CROSS_ARM;
+        for [x, y] in self.cross_places() {
+            s.white("COORDINAATPUNT", Element::G, [x - arm, y - 0.4, x + arm, y + 0.4]);
+            s.white("COORDINAATPUNT", Element::G, [x - 0.4, y - arm, x + 0.4, y + arm]);
+            s.poly("COORDINAATPUNT", &[(x - arm, y), (x + arm, y)], false);
+            s.poly("COORDINAATPUNT", &[(x, y - arm), (x, y + arm)], false);
+        }
+    }
+
+    fn labels(&self) -> Vec<(XY, String)> {
+        let ma = &self.map;
+        let [west, south] = self.site.from_drawing(self.ground.at(ma.x0, ma.y0), self.unit);
+        let along = if self.has_room_below { ma.y0 - OUTSIDE_THE_FRAME } else { ma.y1 + OUTSIDE_THE_FRAME };
+        let easts = self.lines(0).map(|east| (self.on_paper(east, south)[0], east)).filter(|(x, _)| *x > ma.x0 + 8.0 && *x < ma.x1 - 8.0);
+        let norths = self.lines(1).map(|north| (self.on_paper(west, north)[1], north)).filter(|(y, _)| *y > ma.y0 + 6.0 && *y < ma.y1 - 6.0);
+        let aside = |(y, north): (f64, f64)| {
+            let value = format!("Y {north:.0}");
+            ([ma.x0 - 2.0 - source_mm(&value) / 2.0, y], value)
+        };
+        easts.map(|(x, east)| ([x, along], format!("X {east:.0}"))).chain(norths.map(aside)).collect()
+    }
+}
+
+const NORTH_ARROW: [f64; 4] = [-6.0, -8.0, 6.0, 17.5];
 
 fn north_arrow(s: &mut Sheet, x: f64, y: f64) {
+    let [left, down, right, up] = NORTH_ARROW;
+    s.white("ORIENTATIE", Element::S, [x + left, y + down, x + right, y + up]);
     let spec = s.spec("ORIENTATIE", Element::S);
     let outline: Vec<XY> = [(x, y + 10.0), (x + 4.0, y - 6.0), (x, y - 3.0), (x - 4.0, y - 6.0)].iter().map(|(a, b)| s.at(*a, *b)).collect();
     let e = emit::polylines(&[(outline, true)], &spec.name, s.k, None);
@@ -851,30 +1433,32 @@ fn north_arrow(s: &mut Sheet, x: f64, y: f64) {
     s.text("ORIENTATIE", x, y + 14.0, "N", 3.5, false);
 }
 
+fn said(scale: f64) -> String {
+    format!("1:{scale}")
+}
+
+const SCALE_BAR_UP: f64 = 10.0;
+const SCALE_BAR_TOP: f64 = SCALE_BAR_UP + 8.0;
+
 fn scale_bar(s: &mut Sheet, x: f64, y: f64, scale: f64) {
     let total_m = nice(100.0 * scale / 1000.0);
     let cells = 5;
     let cell_mm = total_m / cells as f64 * 1000.0 / scale;
     let h = 2.0;
+    s.white("TEKENBLAD_SCHAALBALK", Element::G, [x - 3.0, y - 5.0, x + cell_mm * cells as f64 + 7.0, y + h + 5.0]);
     s.rect("TEKENBLAD_SCHAALBALK", x, y, x + cell_mm * cells as f64, y + h);
     for i in 0..cells {
         let x0 = x + cell_mm * i as f64;
         if i % 2 == 0 {
             let spec = s.spec("TEKENBLAD_SCHAALBALK", Element::G);
-            let mut lw = LwPolyline::new();
-            let (a, b) = (s.at(x0, y + h / 2.0), s.at(x0 + cell_mm, y + h / 2.0));
-            lw.add_point_with_bulge(Vector2::new(a[0], a[1]), 0.0);
-            lw.add_point_with_bulge(Vector2::new(b[0], b[1]), 0.0);
-            lw.constant_width = h * s.k;
-            let mut e = EntityType::LwPolyline(lw);
-            e.common_mut().layer = spec.name.clone();
-            s.put(spec, vec![e]);
+            let cell = s.band(&spec, x0, x0 + cell_mm, y + h / 2.0, h);
+            s.put(spec, vec![cell]);
         }
         let v = total_m / cells as f64 * i as f64;
         s.text("TEKENBLAD_SCHAALBALK", x0, y + h + 2.5, &fmt_m(v), 1.8, false);
     }
     s.text("TEKENBLAD_SCHAALBALK", x + cell_mm * cells as f64, y + h + 2.5, &format!("{} m", fmt_m(total_m)), 1.8, false);
-    s.text("TEKENBLAD_SCHAALBALK", x, y - 3.0, &crate::lang::tr_format!("schaal 1:{scale}", "scale 1:{scale}"), 1.8, true);
+    s.text("TEKENBLAD_SCHAALBALK", x, y - 3.0, &crate::lang::tr_format!("schaal {}", "scale {}", said(scale)), 1.8, true);
 }
 
 fn fmt_m(v: f64) -> String {
@@ -884,9 +1468,10 @@ fn fmt_m(v: f64) -> String {
 const SMALL_TEXT: f64 = 1.8;
 const BELOW_THE_LINE: f64 = 2.6;
 const NARROW: f64 = 0.7;
-const TITLE: &str = "TEKENBLAD_TITELBLOK";
-const LOWEST_SOURCE: f64 = 2.7;
-const HIGHEST_SOURCE: f64 = 8.3;
+const SMALLER_STEPS: i32 = 15;
+const SOURCE_RISE_MM: f64 = 1.9;
+const LOWEST_SOURCE_MM: f64 = 2.7;
+const HIGHEST_SOURCE_MM: f64 = 8.3;
 
 #[derive(Clone, Copy)]
 struct Letters {
@@ -895,171 +1480,328 @@ struct Letters {
 }
 
 impl Letters {
-    fn from_large_to_small(most: f64) -> impl Iterator<Item = Letters> {
-        let of_the_standard = [5.0, 3.5, 2.5, SMALL_TEXT].into_iter().filter(move |mm| *mm <= most).map(|mm| Letters { mm, wide: 1.0 });
-        let narrow = (0..=15).map(|step| Letters { mm: SMALL_TEXT - 0.1 * f64::from(step), wide: NARROW });
-        of_the_standard.chain(narrow)
+    fn sizes() -> impl Iterator<Item = Letters> {
+        let normal = Letters { mm: SMALL_TEXT, wide: 1.0 };
+        let narrow = (0..=SMALLER_STEPS).map(|step| Letters { mm: SMALL_TEXT - 0.1 * f64::from(step), wide: NARROW });
+        std::iter::once(normal).chain(narrow)
     }
 
     fn width_of(self, text: &str) -> f64 {
         letter_widths(text) * self.mm * self.wide
     }
 
+    fn room_for_sources(self) -> f64 {
+        HIGHEST_SOURCE_MM - LOWEST_SOURCE_MM + SMALL_TEXT - self.mm
+    }
+
     fn source_lines(self) -> usize {
-        ((HIGHEST_SOURCE - LOWEST_SOURCE) / (self.mm * 1.5)) as usize + 1
+        let closest = self.mm * if self.mm < SMALL_TEXT { 1.35 } else { 1.55 };
+        (self.room_for_sources() / closest) as usize + 1
+    }
+
+    fn pitch_of(self, lines: usize) -> f64 {
+        (self.room_for_sources() / lines.saturating_sub(1).max(1) as f64).min(self.mm * 2.8 / SMALL_TEXT)
     }
 }
 
 pub(crate) fn letter_widths(text: &str) -> f64 {
+    source_mm(text) / SMALL_TEXT
+}
+
+fn source_mm(text: &str) -> f64 {
     text.chars().map(|c| match c {
-        '…' | '—' | '@' | '%' | 'W' | '\u{1100}'..='\u{115f}' | '\u{2e80}'.. => 1.4,
-        'm' | 'w' | '&' | '©' | '®' | 'M' => 1.25,
-        'i' | 'l' | 'j' | '.' | ',' | ':' | ';' | '!' | '\'' | '|' | '·' => 0.45,
-        ' ' | '(' | ')' | '[' | ']' | 't' | 'f' | 'r' | 'I' => 0.5,
-        c if c.is_uppercase() || c.is_alphabetic() && c > '\u{2ff}' => 1.05,
-        _ => 0.85,
+        '…' | '—' | '@' | '%' | 'W' | '\u{1100}'..='\u{115f}' | '\u{2e80}'.. => 2.7,
+        'V' => 2.4,
+        'm' | 'w' | '&' | '©' | '®' => 2.2,
+        'i' | 'l' | '.' | ',' | ':' | ';' | '!' | '\'' | '|' => 0.9,
+        '(' | ')' | '[' | ']' => 1.2,
+        c if c.is_uppercase() || c.is_alphabetic() && c > '\u{2ff}' => 2.2,
+        _ => 1.8,
     }).sum()
 }
 
-fn in_lines(text: &str, width: f64, letters: Letters) -> Vec<String> {
-    let mut lines = vec![String::new()];
-    for word in text.split_whitespace() {
-        let line = &lines[lines.len() - 1];
-        let longer = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
-        if letters.width_of(&longer) <= width {
-            *lines.last_mut().expect("a line") = longer;
-            continue;
+fn broken_into_lines(sources: &str, width: f64, letters: Letters, sources_stay_whole: bool) -> Vec<String> {
+    let fits = |line: &str, more: &str| letters.width_of(line) + letters.width_of(more) <= width;
+    let mut done: Vec<String> = Vec::new();
+    let mut line = String::new();
+    for source in sources.split(" · ").filter(|source| !source.is_empty()) {
+        if sources_stay_whole && !line.is_empty() && !fits(&line, &format!(" · {source}")) && fits("", source) {
+            done.push(std::mem::take(&mut line));
         }
-        if !line.is_empty() {
-            lines.push(String::new());
-        }
-        for letter in word.chars() {
-            if letters.width_of(&format!("{}{letter}", lines[lines.len() - 1])) > width {
-                lines.push(String::new());
+        for (i, word) in source.split_whitespace().enumerate() {
+            let gap = match i {
+                _ if line.is_empty() => "",
+                0 => " · ",
+                _ => " ",
+            };
+            if fits(&line, &format!("{gap}{word}")) {
+                line.push_str(gap);
+                line.push_str(word);
+                continue;
             }
-            lines.last_mut().expect("a line").push(letter);
+            if !line.is_empty() {
+                done.push(std::mem::take(&mut line));
+            }
+            for letter in word.chars() {
+                if !fits(&line, letter.encode_utf8(&mut [0; 4])) {
+                    done.push(std::mem::take(&mut line));
+                }
+                line.push(letter);
+            }
         }
     }
-    lines
+    done.push(if line.is_empty() { "—".into() } else { line });
+    done
 }
 
-fn fitting(text: &str, width: f64, most: f64, lines_of: impl Fn(Letters) -> usize) -> (Vec<String>, Letters) {
-    let ways = || Letters::from_large_to_small(most).map(|letters| (in_lines(text, width, letters), letters));
-    ways().find(|(lines, letters)| lines.len() <= lines_of(*letters)).or_else(|| ways().last()).expect("a size of letters")
+fn source_lines(sources: &str, width: f64) -> (Vec<String>, Letters) {
+    let ways = Letters::sizes().flat_map(|letters| [true, false].map(|sources_stay_whole| (letters, sources_stay_whole)));
+    let mut tried = (Vec::new(), Letters { mm: SMALL_TEXT, wide: 1.0 });
+    for (letters, sources_stay_whole) in ways {
+        tried = (broken_into_lines(sources, width, letters, sources_stay_whole), letters);
+        if tried.0.len() <= letters.source_lines() {
+            break;
+        }
+    }
+    tried
+}
+
+fn is_in_the_netherlands(crs: &str) -> bool {
+    ["28992", "7415"].iter().any(|code| crs.ends_with(code))
+}
+
+const TITLE_ROWS: [f64; 8] = [0.0, 14.0, 24.5, 35.0, 45.5, 58.5, 71.5, TITLE_H];
+const TITLE: &str = "TEKENBLAD_TITELBLOK";
+
+const LINES_APART: f64 = 3.9;
+const LARGEST_ON_TWO_LINES: f64 = 2.5;
+const ROOM_FOR_TWO_LINES: f64 = 13.0;
+
+struct Cell<'a> {
+    key: &'static str,
+    label: &'a str,
+    value: String,
+    quarters: f64,
+}
+
+struct TitleBlock<'a> {
+    sheet: &'a mut Sheet,
+    x0: f64,
+    y0: f64,
+    width: f64,
+}
+
+impl TitleBlock<'_> {
+    fn label(&mut self, x: f64, top: f64, label: &str) {
+        self.sheet.text(TITLE, x + 2.0, self.y0 + top - 2.6, label, 1.8, true);
+    }
+
+    fn fitted(&mut self, key: &'static str, [x, up]: XY, value: &str, room: f64, most: f64) {
+        let (lines, letters) = self.lines_of(value, room - 4.0, most, 1);
+        self.put_lines(key, [x, up], value, &lines, letters);
+    }
+
+    fn put_lines(&mut self, key: &'static str, [x, up]: XY, value: &str, lines: &[String], letters: Letters) {
+        let highest = up + (lines.len() - 1) as f64 * LINES_APART * 0.6;
+        for (at, line) in lines.iter().enumerate() {
+            let text = self.sheet.narrow_text(TITLE, [x + 2.0, self.y0 + highest - at as f64 * LINES_APART], if line.is_empty() { "—" } else { line }, letters);
+            marks::add(text, [(marks::CELL, key.to_owned()), (marks::WHOLE, value.to_owned()), (marks::LINES, lines.len().to_string())]);
+        }
+    }
+
+    fn lines_of(&self, value: &str, room: f64, most: f64, lines: usize) -> (Vec<String>, Letters) {
+        let usual = crate::nlcs_check::TEXT_CLASSES.iter().copied().rev().filter(|mm| *mm <= most && *mm > SMALL_TEXT);
+        let usual: Vec<Letters> = usual.map(|mm| Letters { mm, wide: 1.0 }).collect();
+        let smaller: Vec<Letters> = std::iter::once(Letters { mm: 2.5, wide: NARROW }).chain(Letters::sizes()).collect();
+        let on_one_line = |ways: &[Letters]| ways.iter().find(|letters| letters.width_of(value) <= room).map(|letters| (vec![value.to_owned()], *letters));
+        let on_more_lines = || {
+            let ways = usual.iter().filter(|letters| letters.mm <= LARGEST_ON_TWO_LINES).chain(&smaller);
+            ways.map(|letters| (broken_into_lines(value, room, *letters, true), *letters)).find(|(broken, _)| broken.len() <= lines)
+        };
+        let found = on_one_line(&usual).or_else(|| if lines > 1 { on_more_lines() } else { None }).or_else(|| on_one_line(&smaller));
+        found.unwrap_or_else(|| (vec![value.to_owned()], smaller[smaller.len() - 1]))
+    }
+
+    fn row(&mut self, [bottom, top]: [f64; 2], cells: &[Cell], up: f64, most: f64) {
+        let mut x = self.x0;
+        for (at, cell) in cells.iter().enumerate() {
+            let width = self.width * cell.quarters / 4.0;
+            if at > 0 {
+                self.sheet.poly(TITLE, &[(x, self.y0 + bottom), (x, self.y0 + top)], false);
+            }
+            self.label(x, top, cell.label);
+            let (lines, letters) = self.lines_of(&cell.value, width - 4.0, most, if top - bottom < ROOM_FOR_TWO_LINES { 1 } else { 2 });
+            self.put_lines(cell.key, [x, bottom + up], &cell.value, &lines, letters);
+            x += width;
+        }
+    }
+}
+
+fn sources_row(block: &mut TitleBlock, sources: &str) {
+    block.label(block.x0, TITLE_ROWS[1], crate::lang::tr("bronnen", "sources"));
+    let (lines, letters) = source_lines(sources, block.width - 4.0);
+    let highest = (4.5 + SOURCE_RISE_MM * (lines.len() - 1) as f64).min(HIGHEST_SOURCE_MM);
+    for (i, line) in lines.iter().enumerate() {
+        let up = highest - letters.pitch_of(lines.len()) * i as f64;
+        let text = block.sheet.narrow_text(TITLE, [block.x0 + 2.0, block.y0 + up], line, letters);
+        marks::add(text, [(marks::SOURCES, lines.len().to_string())]);
+    }
+}
+
+fn standards_cell(value: &str) -> Cell<'static> {
+    Cell { key: "standard", label: crate::lang::tr("standaard", "standard"), value: value.to_owned(), quarters: 1.0 }
+}
+
+fn people_row(block: &mut TitleBlock, info: &SheetInfo, norm: Option<Cell>) {
+    use crate::lang::tr;
+    let cell = |key: &'static str, label: &'static str, value: &str, quarters: f64| Cell { key, label, value: value.to_owned(), quarters };
+    let heights = (!info.heights.is_empty()).then(|| cell("heights", tr("hoogten ten opzichte van", "heights above"), &info.heights, 1.0));
+    let about: Vec<Cell> = heights.into_iter().chain(norm).collect();
+    let each = if about.is_empty() { 2.0 } else { 1.0 };
+    let people = [cell("drawn_by", tr("getekend", "drawn by"), &info.drawn_by, each), cell("checked_by", tr("gecontroleerd", "checked by"), &info.checked_by, each)];
+    let rest = 2.0 / about.len().max(1) as f64;
+    block.row([TITLE_ROWS[1], TITLE_ROWS[2]], &people.into_iter().chain(about.into_iter().map(|cell| Cell { quarters: rest, ..cell })).collect::<Vec<_>>(), 3.5, 2.5);
+}
+
+fn map_row(block: &mut TitleBlock, scale: &str, paper: &str, crs: &str) {
+    use crate::lang::tr;
+    let cell = |key: &'static str, label: &'static str, value: &str, quarters: f64| Cell { key, label, value: value.to_owned(), quarters };
+    let cells = [
+        cell("scale", tr("schaal", "scale"), scale, 1.0),
+        cell("paper", tr("formaat", "paper size"), paper, 1.0),
+        cell("crs", tr("coördinatenstelsel", "coordinate system"), &crs, 2.0),
+    ];
+    block.row([TITLE_ROWS[2], TITLE_ROWS[3]], &cells, 3.5, 2.5);
+}
+
+fn assignment_row(block: &mut TitleBlock, project: &str, client: &str) {
+    let quarters = if client.is_empty() { 4.0 } else { 2.0 };
+    let project = Cell { key: "project", label: "project", value: project.to_owned(), quarters };
+    let client = (!client.is_empty()).then(|| Cell { key: "client", label: crate::lang::tr("opdrachtgever", "client"), value: client.to_owned(), quarters });
+    block.row([TITLE_ROWS[5], TITLE_ROWS[6]], &std::iter::once(project).chain(client).collect::<Vec<_>>(), 4.5, 3.5);
 }
 
 #[allow(clippy::too_many_arguments)]
 fn title_block(s: &mut Sheet, x0: f64, x1: f64, info: &SheetInfo, opt: &NlcsOptions, paper: &str, crs: &str, place: &str) {
-    use crate::lang::{tr, tr_format};
-    let y0 = 10.0;
-    let rows = [0.0, 14.0, 26.0, 38.0, 54.0, 70.0, TITLE_H];
-    for r in &rows[1..rows.len() - 1] {
-        s.poly(TITLE, &[(x0, y0 + r), (x1, y0 + r)], false);
+    use crate::lang::tr;
+    let mut block = TitleBlock { sheet: s, x0, y0: 10.0, width: x1 - x0 };
+    for up in &TITLE_ROWS[1..TITLE_ROWS.len() - 1] {
+        block.sheet.poly(TITLE, &[(x0, block.y0 + up), (x1, block.y0 + up)], false);
     }
-    let w = x1 - x0;
-    for frac in [0.25, 0.5, 0.75] {
-        s.poly(TITLE, &[(x0 + w * frac, y0 + rows[1]), (x0 + w * frac, y0 + rows[3])], false);
-    }
-    let label = |s: &mut Sheet, x: f64, y: f64, l: &str| s.text(TITLE, x + 2.0, y - BELOW_THE_LINE, l, SMALL_TEXT, true);
-    let put = |s: &mut Sheet, x: f64, middle: f64, apart: f64, lines: &[String], letters: Letters| {
-        let highest = middle + apart * (lines.len() - 1) as f64 / 2.0;
-        for (i, line) in lines.iter().enumerate() {
-            s.letters(TITLE, [x + 2.0, highest - apart * i as f64], line, letters, true);
-        }
-    };
-    let value = |s: &mut Sheet, x: f64, y: f64, v: &str, mm: f64, width: f64, most_lines: usize| {
-        let (lines, letters) = fitting(if v.is_empty() { "—" } else { v }, width - 3.0, mm, |letters| if letters.mm > 2.5 { 1 } else { most_lines });
-        put(s, x, y, 3.9, &lines, letters);
-    };
+    let row = |at: usize| [TITLE_ROWS[at], TITLE_ROWS[at + 1]];
+    let cell = |key: &'static str, label: &'static str, value: &str, quarters: f64| Cell { key, label, value: value.to_owned(), quarters };
 
-    label(s, x0, y0 + rows[1], tr("bronnen", "sources"));
-    let (lines, letters) = fitting(if info.sources.is_empty() { "—" } else { &info.sources }, w - 4.0, SMALL_TEXT, Letters::source_lines);
-    let apart = ((HIGHEST_SOURCE - LOWEST_SOURCE) / lines.len().saturating_sub(1).max(1) as f64).min(letters.mm * 1.55);
-    put(s, x0, y0 + 5.5_f64.min(HIGHEST_SOURCE - apart * (lines.len() - 1) as f64 / 2.0), apart, &lines, letters);
-    let cells = [
-        (tr("tekeningnummer", "drawing number"), info.number.clone()),
-        (tr("tekenstatus", "drawing status"), opt.status.label().to_string()),
-        (tr("coördinatenstelsel", "coordinate system"), crs.to_string()),
-        (tr("formaat", "paper size"), tr_format!("{paper} liggend", "{paper} landscape")),
+    sources_row(&mut block, &info.sources);
+    let norm = if opt.discipline != NO_DISCIPLINE {
+        Some(cell("discipline", tr("discipline", "discipline"), &opt.discipline, 1.0))
+    } else {
+        (is_in_the_netherlands(crs) && !info.has_layers_of_its_own).then(|| standards_cell(NLCS))
+    };
+    people_row(&mut block, info, norm);
+    map_row(&mut block, &said(opt.scale), paper, crs);
+    let drawing = [
+        cell("number", tr("tekeningnummer", "drawing number"), &info.number, 1.0),
+        cell("revision", tr("revisie", "revision"), &info.revision, 1.0),
+        cell("status", tr("tekenstatus", "drawing status"), info.status_in_words(), 1.0),
+        cell("date", tr("datum", "date"), &info.date, 1.0),
     ];
-    for (i, (l, v)) in cells.iter().enumerate() {
-        let x = x0 + w * 0.25 * i as f64;
-        label(s, x, y0 + rows[2], l);
-        value(s, x, y0 + rows[1] + 4.0, v, 2.5, w * 0.25, 1);
-    }
-    let cells = [
-        (tr("schaal", "scale"), format!("1:{}", opt.scale)),
-        (tr("datum", "date"), info.date.clone()),
-        (tr("getekend", "drawn by"), info.drawn_by.clone()),
-        (tr("discipline", "discipline"), opt.discipline.clone()),
-    ];
-    for (i, (l, v)) in cells.iter().enumerate() {
-        let x = x0 + w * 0.25 * i as f64;
-        label(s, x, y0 + rows[3], l);
-        value(s, x, y0 + rows[2] + 4.0, v, 2.5, w * 0.25, 1);
-    }
-    label(s, x0, y0 + rows[4], tr("onderwerp", "subject"));
-    value(s, x0, y0 + rows[3] + 6.0, if info.subject.is_empty() { SheetInfo::usual_subject() } else { &info.subject }, 3.5, w, 2);
-    label(s, x0, y0 + rows[5], "project");
-    value(s, x0, y0 + rows[4] + 6.0, if info.project.is_empty() { place } else { &info.project }, 3.5, w, 2);
-    s.text(TITLE, x0 + 2.0, y0 + rows[5] + 9.5, "OPEN INFRA", 5.0, true);
-    s.text(TITLE, x1 - 2.0 - 40.0, y0 + rows[5] + 9.5, "NLCS 5.02", 2.5, true);
-    s.text(TITLE, x0 + 2.0, y0 + rows[5] + 3.5, "OpenAEC Foundation — Open CAD Studio", SMALL_TEXT, true);
+    block.row(row(3), &drawing, 3.5, 2.5);
+    block.row(row(4), &[cell("subject", tr("onderwerp", "subject"), if info.subject.is_empty() { SheetInfo::usual_subject() } else { &info.subject }, 4.0)], 4.5, 3.5);
+    assignment_row(&mut block, if info.project.is_empty() { place } else { &info.project }, &info.client);
+    let [bottom, top] = row(6);
+    block.label(x0, top, tr("bureau", "office"));
+    block.fitted("office", [x0, bottom + 4.5], &info.office, block.width, if info.office.is_empty() { 2.5 } else { 5.0 });
 }
 
+const WHERE_A_LEGEND_IS_LONG: f64 = 0.7;
 const LEGEND_ROWS: [f64; 4] = [5.0, 4.5, 4.0, 3.5];
+
+const LEGEND_LINE: f64 = 2.6;
 
 enum Slot {
     Heading(f64, f64, String),
     Layer(f64, f64, usize),
 }
 
-fn legend_slots(groups: &[&str], row: f64, x0: f64, x1: f64, y0: f64, top: f64) -> Vec<Slot> {
-    let col_w = (x1 - x0) / 2.0;
-    let (mut col, mut y) = (0, top);
-    let mut group = "";
+struct LegendArea {
+    x0: f64,
+    y0: f64,
+    top: f64,
+    columns: usize,
+    column: f64,
+}
+
+fn legend_slots(rows: &[(&str, usize)], row: f64, area: &LegendArea) -> Vec<Slot> {
+    let (mut col, mut y) = (0, area.top);
+    let mut group = if rows.iter().all(|(group, _)| *group == REST) { REST } else { "" };
     let mut slots = Vec::new();
-    for (i, g) in groups.iter().enumerate() {
-        let need = if *g != group { 2.0 * row } else { row };
-        if col == 0 && y - need < y0 {
-            (col, y) = (1, top);
+    for (i, (g, lines)) in rows.iter().enumerate() {
+        let tall = row + lines.saturating_sub(1) as f64 * LEGEND_LINE;
+        let need = if *g != group { row + tall } else { tall };
+        if y - need < area.y0 && col + 1 < area.columns {
+            col += 1;
+            y = area.top;
         }
-        if y - need < y0 {
+        if y - need < area.y0 {
             break;
         }
-        let x = x0 + col as f64 * col_w;
+        let x = area.x0 + col as f64 * area.column;
         if *g != group {
             slots.push(Slot::Heading(x, y, g.to_string()));
             y -= row;
             group = g;
         }
         slots.push(Slot::Layer(x, y, i));
-        y -= row;
+        y -= tall;
     }
     slots
 }
 
-fn clip(text: &str, chars: usize) -> String {
-    if text.chars().count() <= chars {
-        return text.to_string();
+pub(crate) fn wrapped(text: &str, letters: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        for (at, piece) in broken_off(word, letters).into_iter().enumerate() {
+            match lines.last_mut().filter(|line| at == 0 && line.chars().count() + 1 + piece.chars().count() <= letters) {
+                Some(line) => {
+                    line.push(' ');
+                    line.push_str(&piece);
+                }
+                None => lines.push(piece),
+            }
+        }
     }
-    let mut out: String = text.chars().take(chars.saturating_sub(1)).collect();
-    out.push('…');
-    out
+    lines
 }
 
-const OTHER_LAYERS: &str = "~";
-
-fn legend_heading(group: &str) -> String {
-    match group {
-        OTHER_LAYERS => crate::lang::tr("Overige lagen", "Other layers").into(),
-        "BGT" => crate::lang::tr("BGT-symbolen", "BGT symbols").into(),
-        group => format!("{group} — {}", nlcs::group_name(group)),
+fn broken_off(word: &str, letters: usize) -> Vec<String> {
+    const LEAST: usize = 3;
+    let mut left: Vec<char> = word.chars().collect();
+    let mut pieces = Vec::new();
+    while left.len() > letters.max(LEAST) {
+        let most = letters.max(LEAST) - 1;
+        let longest = most.min(left.len() - LEAST).max(1);
+        let taken = (LEAST.max(longest / 2)..=longest).rev().find(|at| starts_a_syllable(&left, *at)).unwrap_or(longest);
+        pieces.push(left.drain(..taken).chain(['-']).collect());
     }
+    pieces.push(left.into_iter().collect());
+    pieces
 }
 
-fn legend_key(as_named: &str) -> (String, String, [String; 3]) {
-    let name = as_named.to_uppercase();
+fn starts_a_syllable(word: &[char], at: usize) -> bool {
+    const SOUNDS_OF_SEVERAL_LETTERS: [&str; 6] = ["sch", "ch", "sh", "th", "ph", "qu"];
+    let is_vowel = |at: usize| word.get(at).is_some_and(|letter| "aeiouyáéèëïóöü".contains(letter.to_lowercase().next().unwrap_or(*letter)));
+    let stands_at = |sound: &str, from: usize| sound.chars().enumerate().all(|(n, letter)| word.get(from + n) == Some(&letter));
+    let is_inside_a_sound = SOUNDS_OF_SEVERAL_LETTERS.iter().any(|sound| (1..sound.len()).any(|back| at >= back && stands_at(sound, at - back)));
+    let sound = SOUNDS_OF_SEVERAL_LETTERS.iter().find(|sound| stands_at(sound, at)).map_or(1, |sound| sound.len());
+    !is_vowel(at) && !is_inside_a_sound && is_vowel(at + sound)
+}
+
+fn legend_key(name: &str) -> LegendKey {
+    if let Some(block) = symbol_in(name) {
+        let (.., parts) = legend_key(drawn_on(name));
+        return (nlcs::BGT_SYMBOLS.into(), nlcs::bgt_symbol_label(block).unwrap_or_else(|| block.to_owned()).to_uppercase(), parts);
+    }
+    let name = name.to_uppercase();
     if let Ok(p) = nlcs::parse_layer(&name) {
         return (p.group, p.object, [p.status.code().to_string(), p.discipline, p.element]);
     }
@@ -1067,174 +1809,209 @@ fn legend_key(as_named: &str) -> (String, String, [String; 3]) {
         let body = name.split_once("-OI-KL-").and_then(|(_, rest)| rest.rsplit_once('-')).map_or("", |(body, _)| body);
         return ("KL".into(), body.to_string(), [p.status, "OI".into(), p.element]);
     }
-    (OTHER_LAYERS.into(), as_named.into(), Default::default())
+    let parts: Vec<&str> = name.splitn(5, '-').collect();
+    let part = |i: usize| parts.get(i).copied().unwrap_or("").to_string();
+    (part(2), part(3), [part(0), part(1), part(4)])
 }
 
-fn legend_labels(keys: &[(String, String, [String; 3])]) -> Vec<(String, String)> {
-    keys.iter()
-        .map(|(group, object, parts)| {
-            let same: Vec<&[String; 3]> = keys.iter().filter(|k| &k.0 == group && &k.1 == object).map(|k| &k.2).collect();
-            let differ: Vec<&str> = (0..3).filter(|i| same.iter().any(|o| o[*i] != parts[*i])).map(|i| parts[i].as_str()).collect();
-            let suffix = if differ.is_empty() { String::new() } else { format!(" ({})", differ.join(", ")) };
-            (if group == OTHER_LAYERS { object.clone() } else { nlcs::humanize(object) }, suffix)
-        })
-        .collect()
+const REST: &str = "ZZ";
+
+type LegendKey = (String, String, [String; 3]);
+
+#[derive(Clone)]
+struct Row<'a> {
+    key: LegendKey,
+    layers: Vec<&'a Layer>,
+    as_bodies: bool,
+    own_name: Option<String>,
 }
 
-fn fit((object, suffix): &(String, String), chars: usize) -> String {
-    let room = chars.saturating_sub(suffix.chars().count());
-    if room < 4 {
-        return clip(&format!("{object}{suffix}"), chars);
+impl Row<'_> {
+    fn is_of(&self, key: &LegendKey) -> bool {
+        self.key.0 == key.0 && self.key.1 == key.1 && self.key.2[..2] == key.2[..2]
     }
-    format!("{}{suffix}", clip(object, room))
 }
 
-fn fitted_labels(labels: &[(String, String)], groups: &[&str], chars: usize) -> Vec<String> {
-    let fitted: Vec<String> = labels.iter().map(|label| fit(label, chars)).collect();
-    let mut texts = fitted.clone();
-    for i in 0..fitted.len() {
-        let alike: Vec<usize> = (0..fitted.len()).filter(|&j| groups[j] == groups[i] && fitted[j] == fitted[i]).collect();
-        if alike.len() < 2 || alike[0] != i {
-            continue;
-        }
-        let objects: Vec<Vec<char>> = alike.iter().map(|&j| labels[j].0.chars().collect()).collect();
-        let shortest = objects.iter().map(Vec::len).min().unwrap_or(0);
-        let prefix = (0..shortest).take_while(|&k| objects.iter().all(|o| o[k] == objects[0][k])).count();
-        let suffix = (0..shortest - prefix).take_while(|&k| objects.iter().all(|o| o[o.len() - 1 - k] == objects[0][objects[0].len() - 1 - k])).count();
-        let made: Vec<Option<String>> = alike
-            .iter()
-            .zip(&objects)
-            .map(|(&j, object)| distinct(object, prefix, object.len() - suffix, chars.saturating_sub(labels[j].1.chars().count())).map(|text| text + &labels[j].1))
-            .collect();
-        let unique = made.iter().enumerate().all(|(k, m)| m.is_some() && !made[..k].contains(m));
-        if unique {
-            for (&j, text) in alike.iter().zip(made) {
-                texts[j] = text.unwrap_or_default();
-            }
+fn rows_as_drawn<'a>(drawn: &'a [Layer], pictures: &Pictures) -> Vec<Row<'a>> {
+    let mut rows: Vec<Row> = Vec::new();
+    for layer in drawn.iter().filter(|layer| !pictures.has_only_bodies(layer)) {
+        let own_name = pictures.name(&layer.name).map(str::to_owned);
+        let key = if own_name.is_some() { (REST.to_owned(), layer.name.clone(), Default::default()) } else { legend_key(&layer.name) };
+        let belongs = |row: &&mut Row| row.is_of(&key) && !row.layers.iter().any(|other| pictures.are_marks_of_two_sources(other, layer)) || own_name.is_some() && row.own_name == own_name && row.layers.iter().any(|other| pictures.are_one_object(other, layer));
+        match rows.iter_mut().find(belongs) {
+            Some(row) => row.layers.push(layer),
+            None => rows.push(Row { key, layers: vec![layer], as_bodies: false, own_name }),
         }
     }
-    for i in 0..texts.len() {
-        let alike: Vec<usize> = (0..texts.len()).filter(|&j| groups[j] == groups[i] && texts[j] == texts[i]).collect();
-        if alike.len() < 2 {
-            continue;
-        }
-        for (n, &j) in alike.iter().enumerate() {
-            let tag = format!(" {}", n + 1);
-            texts[j] = clip(&texts[j], chars.saturating_sub(tag.chars().count())) + &tag;
-        }
-    }
-    texts
-}
-
-fn distinct(object: &[char], from: usize, to: usize, room: usize) -> Option<String> {
-    let gap = |c: char| c == ' ' || c == '-';
-    let (mut a, mut b) = (from, to.max(from));
-    if a > 0 && a < object.len() && !gap(object[a - 1]) && !gap(object[a]) {
-        while a > 0 && !gap(object[a - 1]) {
-            a -= 1;
-        }
-    }
-    if b > 0 && b < object.len() && !gap(object[b - 1]) && !gap(object[b]) {
-        while b < object.len() && !gap(object[b]) {
-            b += 1;
-        }
-    }
-    if a >= b {
-        b = a;
-        while a > 0 && !gap(object[a - 1]) {
-            a -= 1;
-        }
-    }
-    if a >= b || object.len() <= room {
-        return None;
-    }
-    let (head, words, tail) = (&object[..a], &object[a..b], &object[b..]);
-    let least = if head.len() <= 4 { head.len() } else { 5 };
-    let space = room.checked_sub(least)?;
-    let middle: Vec<char> = if words.len() <= space {
-        words.to_vec()
-    } else {
-        (3..words.len()).rev().map(|k| abbreviate(words, k)).find(|m| m.len() + 1 <= space)?
-    };
-    let left = space - middle.len();
-    let end: String = if tail.len() <= left { tail.iter().collect() } else { "…".into() };
-    let room = room.checked_sub(middle.len() + end.chars().count())?;
-    if room < least {
-        return None;
-    }
-    let mut text: String = if head.len() <= room { head.iter().collect() } else { head[..room - 1].iter().collect::<String>() + "…" };
-    text.extend(middle);
-    text.push_str(&end);
-    Some(text)
-}
-
-fn abbreviate(words: &[char], letters: usize) -> Vec<char> {
-    let mut out = Vec::new();
-    for part in words.split_inclusive(|&c| c == ' ' || c == '-') {
-        let (word, gap) = match part.last() {
-            Some(&c) if c == ' ' || c == '-' => (&part[..part.len() - 1], Some(c)),
-            _ => (part, None),
+    let mut rows = one_for_each_look(rows, pictures);
+    let (named, shared): (Vec<&Layer>, Vec<&Layer>) = drawn.iter().filter(|layer| pictures.has_bodies(layer)).partition(|layer| pictures.in_the_panel(&layer.name).is_some());
+    let mut bodies: Vec<Row> = Vec::new();
+    for layer in named.into_iter().chain(shared) {
+        let key = legend_key(&layer.name);
+        let source = pictures.in_the_panel(&layer.name);
+        let belongs = |row: &&mut Row| match source {
+            Some(source) => row.own_name.as_deref() == Some(source),
+            None => row.key.0 == key.0 && crate::words::in_common(&row.key.1, &key.1).is_some(),
         };
-        if word.len() > letters + 1 {
-            out.extend(&word[..letters]);
-            out.push('.');
-        } else {
-            out.extend(word);
+        match bodies.iter_mut().find(belongs) {
+            Some(row) => row.layers.push(layer),
+            None => bodies.push(Row { key, layers: vec![layer], as_bodies: true, own_name: source.map(str::to_owned) }),
         }
-        out.extend(gap);
     }
-    out
+    rows.extend(bodies);
+    rows.sort_by(|a, b| (&a.key, a.as_bodies).cmp(&(&b.key, b.as_bodies)));
+    rows
 }
 
-fn legend(s: &mut Sheet, drawn: &[Layer], symbols: &[(Layer, Symbol)], x0: f64, x1: f64, y0: f64, y1: f64) -> (usize, usize) {
-    let mut rows: Vec<_> = drawn.iter().map(|l| (l, None, legend_key(&l.name))).collect();
-    rows.extend(symbols.iter().map(|(layer, symbol)| {
-        let name = nlcs::bgt_symbol_label(&symbol.block).unwrap_or_else(|| symbol.block.clone());
-        let (group, object, parts) = legend_key(&layer.name);
-        let key = if group == OTHER_LAYERS { (group, format!("{object} – {name}"), parts) } else { ("BGT".into(), name, parts) };
-        (layer, Some(symbol), key)
-    }));
-    rows.sort_by(|(la, _, ka), (lb, _, kb)| (&ka.0, &ka.1, &la.name).cmp(&(&kb.0, &kb.1, &lb.name)));
-    rows.dedup_by(|a, b| a.1.is_none() && b.1.is_none() && a.0.name.eq_ignore_ascii_case(&b.0.name));
-    let keys: Vec<_> = rows.iter().map(|(_, _, key)| key.clone()).collect();
-    let labels = legend_labels(&keys);
-    let groups: Vec<&str> = keys.iter().map(|k| k.0.as_str()).collect();
-    let top = y1 - 12.0;
-    let total = rows.len();
-    let all_at = |row: f64| legend_slots(&groups, row, x0, x1, y0, top).iter().filter(|slot| matches!(slot, Slot::Layer(..))).count() == total;
-    let (row, slots) = match LEGEND_ROWS.into_iter().find(|row| all_at(*row)) {
-        Some(row) => (row, legend_slots(&groups, row, x0, x1, y0, top)),
-        None => {
-            let row = LEGEND_ROWS[LEGEND_ROWS.len() - 1];
-            (row, legend_slots(&groups, row, x0, x1, y0 + row, top))
+fn one_for_each_look<'a>(rows: Vec<Row<'a>>, pictures: &Pictures) -> Vec<Row<'a>> {
+    let is_named = |row: &Row| row.own_name.is_some() || row.layers.iter().any(|layer| pictures.is_described(layer));
+    let is_beside = |one: &Row, other: &Row| !is_named(one) && !is_named(other) && one.key.0 == other.key.0 && one.key.2[..2] == other.key.2[..2];
+    let is_under = |object: &str, name: &str| object.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('_'));
+    let fits_another_look = |name: &str, row: &Row| rows.iter().any(|other| is_beside(other, row) && is_under(&other.key.1, name) && !are_alike(other, row, pictures));
+    let mut apart: Vec<Row> = Vec::new();
+    for row in &rows {
+        let like = apart.iter_mut().filter(|other| is_beside(other, row) && are_alike(other, row, pictures)).find_map(|other| {
+            let shared = crate::words::in_common(&other.key.1, &row.key.1).filter(|name| !fits_another_look(name, row))?;
+            Some((other, shared))
+        });
+        match like {
+            Some((other, name)) => other.key.1 = name,
+            None => apart.push(row.clone()),
         }
-    };
-    if slots.is_empty() && (total > 0 || top < y0) {
-        return (0, total);
     }
-    s.text("LEGENDA", x0, y1 - 3.0, crate::lang::tr("LEGENDA", "LEGEND"), 3.5, true);
-    let col_w = (x1 - x0) / 2.0;
-    let (label_chars, heading_chars) = (((col_w - 18.0) / 1.25).max(4.0) as usize, ((col_w - 2.0) / 1.75).max(4.0) as usize);
-    let wide = if labels.iter().all(|(object, suffix)| object.chars().count() + suffix.chars().count() <= label_chars) { 1.0 } else { NARROW };
-    let texts = fitted_labels(&labels, &groups, (label_chars as f64 / wide) as usize);
-    let mut shown = 0;
+    apart
+}
+
+fn legend_names(rows: &[Row], pictures: &Pictures) -> Vec<String> {
+    let in_the_panel: Vec<Option<&str>> = rows.iter().map(|row| row.layers.iter().find_map(|layer| pictures.in_the_panel(&layer.name))).collect();
+    let alone = |name: &&str| in_the_panel.iter().filter(|other| **other == Some(*name)).count() == 1;
+    let name = |(row, panel): (&Row, &Option<&str>)| {
+        if let Some(own) = row.own_name.as_ref().filter(|_| !row.as_bodies) {
+            let layer = crate::words::layer_in_words(&row.layers[0].name);
+            let is_the_only_one = rows.iter().filter(|other| !other.as_bodies && other.own_name.as_ref() == Some(own)).count() == 1;
+            return if is_the_only_one || layer.eq_ignore_ascii_case(own) { own.clone() } else { format!("{own} ({layer})") };
+        }
+        if let Some(said) = row.layers.iter().find(|layer| pictures.is_described(layer)).and_then(|layer| pictures.in_the_panel(&layer.name)) {
+            return said.to_owned();
+        }
+        let [status, discipline, _] = &row.key.2;
+        let same = || rows.iter().filter(|other| other.key.0 == row.key.0 && other.key.1 == row.key.1);
+        let status = same().any(|other| other.key.2[0] != *status).then(|| crate::words::status_in_words(status));
+        let discipline = same().any(|other| other.key.2[1] != *discipline).then_some(discipline.as_str());
+        let as_bodies = (row.as_bodies && same().any(|other| !other.as_bodies)).then_some("3D");
+        let beside = |is_thinner: &dyn Fn(&Layer, &Layer) -> bool| rows.iter().filter(|other| other.key.0 == row.key.0).any(|other| other.layers.iter().any(|other| row.layers.iter().any(|own| is_thinner(own, other))));
+        let line = match (beside(&|own, other| pictures.is_thinner(own, other)), beside(&|own, other| pictures.is_thinner(other, own))) {
+            (true, false) => Some(crate::lang::tr("dunne lijn", "thin line")),
+            (false, true) => Some(crate::lang::tr("dikke lijn", "thick line")),
+            _ => None,
+        };
+        if let Some(name) = panel.filter(alone) {
+            return with_differences(name, [status, discipline, None, line]);
+        }
+        with_differences(&crate::words::plain_name(&row.key.1), [status, discipline, as_bodies, line])
+    };
+    rows.iter().zip(&in_the_panel).map(name).collect()
+}
+
+fn are_alike(one: &Row, other: &Row, pictures: &Pictures) -> bool {
+    !one.as_bodies && !other.as_bodies && pictures.look_of(&one.layers) == pictures.look_of(&other.layers)
+}
+
+fn both_names(one: &str, other: &str) -> String {
+    let split = |name: &str| name.strip_suffix(')').and_then(|name| name.split_once(" (")).map(|(name, more)| (name.to_owned(), more.to_owned()));
+    match (split(one), split(other)) {
+        (Some((name, more)), Some((_, same))) if more == same => format!("{name}, {other}"),
+        (Some((name, more)), Some((same, other))) if name == same => format!("{name} ({more}, {other})"),
+        _ => format!("{one}, {}", without_the_same_beginning(one, other)),
+    }
+}
+
+fn without_the_same_beginning<'a>(one: &str, other: &'a str) -> &'a str {
+    let same: usize = one.split_inclusive(' ').zip(other.split_inclusive(' ')).take_while(|(one, other)| one == other).map(|(word, _)| word.len()).sum();
+    if other[same..].is_empty() { other } else { &other[same..] }
+}
+
+fn says_what_looks_alike<'a>(rows: Vec<Row<'a>>, names: Vec<String>, pictures: &Pictures) -> (Vec<Row<'a>>, Vec<String>) {
+    let is_typed = |row: &Row| row.layers.iter().any(|layer| pictures.typed.contains_key(&layer.name));
+    let mut told: Vec<(Row, String)> = Vec::new();
+    for (row, name) in rows.into_iter().zip(names) {
+        let like = told.iter_mut().find(|(other, _)| other.key.0 == row.key.0 && !is_typed(other) && !is_typed(&row) && are_alike(other, &row, pictures));
+        match like {
+            Some((_, first)) if *first == name => {}
+            Some((_, first)) => *first = both_names(first, &name),
+            None => told.push((row, name)),
+        }
+    }
+    let elsewhere: Vec<Vec<String>> = told
+        .iter()
+        .map(|(row, _)| {
+            let groups: BTreeSet<String> = told.iter().filter(|(other, _)| other.key.0 != row.key.0 && !is_typed(row) && are_alike(other, row, pictures)).map(|(other, _)| crate::words::group_in_words(&other.key.0)).collect();
+            groups.into_iter().collect()
+        })
+        .collect();
+    told.into_iter()
+        .zip(elsewhere)
+        .map(|((row, name), groups)| {
+            let told = groups.join(", ");
+            let name = if groups.is_empty() { name } else { crate::lang::tr_format!("{name}, zelfde teken als bij {told}", "{name}, same symbol as under {told}") };
+            (row, name)
+        })
+        .unzip()
+}
+
+fn with_differences(name: &str, differences: [Option<&str>; 4]) -> String {
+    let differences: Vec<&str> = differences.into_iter().flatten().collect();
+    if differences.is_empty() { name.to_owned() } else { format!("{name} ({})", differences.join(", ")) }
+}
+
+fn legend(s: &mut Sheet, drawn: &[Layer], pictures: &Pictures, x0: f64, x1: f64, y0: f64, y1: f64) -> Listed {
+    let rows = rows_as_drawn(drawn, pictures);
+    let names = legend_names(&rows, pictures);
+    let (rows, names) = says_what_looks_alike(rows, names, pictures);
+    let typed: Vec<Option<&String>> = rows.iter().map(|row| row.layers.iter().find_map(|layer| pictures.typed.get(&layer.name))).collect();
+    let names: Vec<String> = names.into_iter().zip(&typed).map(|(name, typed)| typed.map_or(name, |typed| (*typed).clone())).collect();
+    let total = rows.len();
+    let laid_out = |wide: f64, row: f64, columns: usize, y0: f64| {
+        let column = (x1 - x0) / columns as f64;
+        let area = LegendArea { x0, y0, top: y1 - 12.0, columns, column };
+        let letters = ((column - 18.0) / (1.8 * wide)).max(4.0) as usize;
+        let names: Vec<Vec<String>> = names.iter().map(|name| wrapped(name, letters)).collect();
+        let tall: Vec<(&str, usize)> = rows.iter().zip(&names).map(|(row, lines)| (row.key.0.as_str(), lines.len())).collect();
+        let slots = legend_slots(&tall, row, &area);
+        let shown = slots.iter().filter(|slot| matches!(slot, Slot::Layer(..))).count();
+        (slots, names, shown, row, columns, wide)
+    };
+    let ways = LEGEND_ROWS.into_iter().flat_map(|row| [1, 2].map(|columns| (WHERE_A_LEGEND_IS_LONG, row, columns)));
+    let ways = LEGEND_ROWS.map(|row| (1.0, row, 1)).into_iter().chain(ways);
+    let least = LEGEND_ROWS[LEGEND_ROWS.len() - 1];
+    let whole = ways.map(|(wide, row, columns)| laid_out(wide, row, columns, y0)).find(|(_, _, shown, ..)| *shown == total);
+    let (slots, names, shown, row, columns, wide) = whole.unwrap_or_else(|| laid_out(WHERE_A_LEGEND_IS_LONG, least, 2, y0 + least));
+    let put = |x: f64, y: f64, value: &str, mm: f64, marked: Vec<(&'static str, String)>, s: &mut Sheet| {
+        let text = s.text("LEGENDA", x, y, value, mm, true);
+        if let EntityType::Text(text) = text {
+            text.width_factor = wide;
+        }
+        marks::add(text, marked);
+    };
+    put(x0, y1 - 3.0, crate::lang::tr("LEGENDA", "LEGEND"), 3.5, vec![(marks::ROWS, shown.to_string())], s);
     for slot in &slots {
         match slot {
-            Slot::Heading(x, y, g) => s.text("LEGENDA", *x, *y, &clip(&legend_heading(g), heading_chars), 2.5, true),
+            Slot::Heading(x, y, g) => put(*x, *y, &crate::words::group_in_words(g), 2.5, Vec::new(), s),
             Slot::Layer(x, y, i) => {
-                let (layer, symbol, _) = &rows[*i];
-                s.sample(layer, *symbol, *x, *y, row);
-                s.letters("LEGENDA", [x + 16.0, *y], &texts[*i], Letters { mm: SMALL_TEXT, wide }, true);
-                shown += 1;
+                s.sample(&rows[*i].layers, rows[*i].as_bodies, pictures, *x, *y, row);
+                for (at, line) in names[*i].iter().enumerate() {
+                    let marked = [(marks::ROW, rows[*i].layers[0].name.clone())].into_iter().chain(typed[*i].map(|_| (marks::TYPED, "1".to_owned()))).collect();
+                    put(x + 16.0, y - at as f64 * LEGEND_LINE, line, 1.8, marked, s);
+                }
             }
         }
     }
     if shown < total {
         let rest = total - shown;
-        let more = crate::lang::tr_format!("… en {rest} regels meer", "… and {rest} more entries");
-        s.text("LEGENDA", x0 + col_w, y0 + row / 2.0, &more, 1.8, true);
+        let more = crate::lang::tr_format!("… en nog {rest} regels", "… and {rest} more lines");
+        put(x0 + (x1 - x0) / 2.0, y0 + row / 2.0, &more, 1.8, Vec::new(), s);
     }
-    (shown, total)
+    Listed { shown, total, columns }
 }
 
 pub struct Parts(Sheet);
@@ -1269,11 +2046,13 @@ impl Parts {
     pub const TITLE_H: f64 = TITLE_H;
 
     pub fn legend(&mut self, drawn: &[Layer], x0: f64, x1: f64, y0: f64, y1: f64) -> (usize, usize) {
-        legend(&mut self.0, drawn, &[], x0, x1, y0, y1)
+        let Listed { shown, total, .. } = legend(&mut self.0, drawn, &Pictures::default(), x0, x1, y0, y1);
+        (shown, total)
     }
 
-    pub(crate) fn map_legend(&mut self, drawn: &Legend, x0: f64, x1: f64, y0: f64, y1: f64) -> (usize, usize) {
-        legend(&mut self.0, &drawn.layers, &drawn.symbols, x0, x1, y0, y1)
+    pub fn legend_as_drawn(&mut self, drawn: &Legend, x0: f64, x1: f64, y0: f64, y1: f64) -> (usize, usize) {
+        let Listed { shown, total, .. } = legend(&mut self.0, &drawn.layers, &drawn.pictures, x0, x1, y0, y1);
+        (shown, total)
     }
 
     pub fn scale_bar(&mut self, x: f64, y: f64, scale: f64) {
@@ -1443,7 +2222,7 @@ mod tests {
         assert_eq!(look(&samples[0]), (Color::Rgb { r: 12, g: 34, b: 56 }, lw(&cable), "AM-AS-SO".to_string()));
         assert_eq!(look(&samples[1]), (Color::Index(axis.color), lw(&axis), "AM-AS-SO".to_string()));
         assert!(matches!(samples[1], EntityType::LwPolyline(_)));
-        assert_eq!(samples[1].common().linetype_scale, 0.5, "paper millimetre linetype");
+        assert!((samples[1].common().linetype_scale - 0.5 * 12.0 / 26.0).abs() < 1e-9, "the whole pattern shows in the sample");
         assert!(matches!(samples[2], EntityType::Circle(_)), "a symbol sample is a marker");
         assert_eq!(look(&samples[2]), (Color::Index(symbol.color), lw(&symbol), "Continuous".to_string()));
     }
@@ -1519,12 +2298,9 @@ mod tests {
         blue.color = Color::Index(5);
         let _ = doc.layers.remove(&asphalt.name);
         let _ = doc.layers.add(blue);
-        for name in ["B-XX-AL-LEGENDA-G", "B-XX-VH-GESLOTENVERHARDING_ASFALT-T", "0", "My-kerb"] {
+        for name in ["B-XX-AL-LEGENDA-G", "B-XX-VH-GESLOTENVERHARDING_ASFALT-T", "0"] {
             let _ = doc.layers.add(Layer::new(name));
         }
-        let mut hidden = Layer::new("My hidden kerb");
-        hidden.turn_off();
-        let _ = doc.layers.add(hidden);
         let host = drawing(&[
             (&asphalt.name, [1010.0, 2010.0, 1020.0, 2020.0]),
             (&grass.name, [1090.0, 2040.0, 1200.0, 2050.0]),
@@ -1533,12 +2309,9 @@ mod tests {
             ("B-XX-AL-LEGENDA-G", [1010.0, 2010.0, 1020.0, 2020.0]),
             ("B-XX-VH-GESLOTENVERHARDING_ASFALT-T", [1010.0, 2010.0, 1020.0, 2020.0]),
             ("0", [1010.0, 2010.0, 1020.0, 2020.0]),
-            ("My-kerb", [1010.0, 2010.0, 1020.0, 2020.0]),
-            ("My hidden kerb", [1010.0, 2010.0, 1020.0, 2020.0]),
         ]);
         let (legend, _) = in_drawing(9_101, host, || legend_layers(WINDOW, Some(&LegendSource::of(doc.clone()))));
-        assert_eq!(names(&legend), vec![grass.name.clone(), asphalt.name.clone(), "My-kerb".to_string()]);
-        assert!(legend_texts(&legend.layers).iter().any(|text| text == "My-kerb"), "a layer of the user keeps its name");
+        assert_eq!(names(&legend), vec![grass.name.clone(), asphalt.name.clone()]);
         let shown = legend.layers.iter().find(|l| l.name == asphalt.name).unwrap();
         assert_eq!(shown.color, Color::Index(5), "the pen of the drawing");
         assert!(legend.note.is_none(), "{:?}", legend.note);
@@ -1584,41 +2357,6 @@ mod tests {
     }
 
     #[test]
-    fn a_sheet_made_again_keeps_what_was_filled_in() {
-        let filled = SheetInfo { project: ["Harbour"; 14].join(" "), subject: "Kerbs".into(), drawn_by: "J. Smit".into(), number: "2026-0412-REV-C-014".into(), ..SheetInfo::default() };
-        let read_back = |info: &SheetInfo| {
-            let mut parts = Parts::new([5000.0, 7000.0], 0.5, &NlcsOptions::default());
-            parts.title_block(100.0, 285.0, info, &NlcsOptions::default(), "A3", "EPSG:28992", "Quay");
-            let parts: Vec<EntityType> = parts.finish().into_iter().flat_map(|(_, parts)| parts).collect();
-            SheetInfo::default().or(SheetInfo::on_the_sheet(&parts, "Quay"))
-        };
-        let fields = |info: SheetInfo| [info.project, info.subject, info.drawn_by, info.number];
-        assert_eq!(fields(read_back(&filled)), fields(filled.clone()));
-        assert_eq!(fields(read_back(&SheetInfo::default())), fields(SheetInfo::default()));
-        let typed = SheetInfo { subject: "Trees".into(), ..SheetInfo::default() }.or(read_back(&filled));
-        assert_eq!([typed.subject.as_str(), typed.number.as_str()], ["Trees", "2026-0412-REV-C-014"]);
-    }
-
-    #[test]
-    fn long_texts_in_the_title_block_are_whole_and_stay_in_their_cell() {
-        let long = |word: &str| [word; 14].join(" ");
-        let info = SheetInfo { project: long("Harbour"), subject: long("Kerbs"), number: "2026-0412-REV-C-014".into(), sources: long("survey.csv ·"), ..SheetInfo::default() };
-        let mut parts = Parts::new([0.0, 0.0], 1.0, &NlcsOptions::default());
-        parts.title_block(100.0, 230.0, &info, &NlcsOptions::default(), "A3", "EPSG:28992", "");
-        let texts: Vec<_> = parts.finish().into_iter().flat_map(|(_, e)| e).filter_map(|e| match e {
-            EntityType::Text(text) => Some(text),
-            _ => None,
-        }).collect();
-        for text in &texts {
-            let letters = Letters { mm: text.height, wide: text.width_factor };
-            assert!(text.insertion_point.x + letters.width_of(&text.value) <= 230.0, "{} runs out of the frame", text.value);
-            assert!(text.insertion_point.y > 10.5, "{} lies below the frame", text.value);
-        }
-        let words = |word: &str| texts.iter().map(|text| text.value.matches(word).count()).sum::<usize>();
-        assert_eq!([words("Harbour"), words("Kerbs"), words("survey.csv"), words("2026-0412-REV-C-014")], [14, 14, 14, 1]);
-    }
-
-    #[test]
     fn an_empty_map_window_is_said() {
         let (legend, _) = in_drawing(9_105, drawing(&[("0", [1010.0, 2010.0, 1020.0, 2020.0])]), || legend_layers(WINDOW, Some(&LegendSource::of(CadDocument::new()))));
         assert!(legend.layers.is_empty());
@@ -1644,14 +2382,15 @@ mod tests {
     fn a_long_legend_closes_up_and_counts_what_does_not_fit() {
         let layers: Vec<Layer> = (0..20_000u32)
             .filter_map(crate::nlcs::object)
-            .filter(|o| o.group != "AL" && o.group != "ZZ")
-            .map(|o| as_drawn(nlcs::layer(o, nlcs::Status::B, "XX", Element::G), None))
-            .take(150)
+            .filter(|o| o.group == "VH" && o.name.len() < 28)
+            .zip((1..=250).cycle())
+            .map(|(o, color)| Layer { color: Color::Index(color), ..as_drawn(nlcs::layer(o, nlcs::Status::B, "XX", Element::G), None) })
+            .take(250)
             .collect();
         let mut parts = Parts::new([0.0, 0.0], 1.0, &NlcsOptions::default());
         let (shown, total) = parts.legend(&layers, 0.0, 175.0, 0.0, 180.0);
         assert!(shown < total, "{shown} of {total}");
-        assert!(shown > 60, "rows close up: {shown}");
+        assert!(shown > 70, "rows close up: {shown}");
         let texts: Vec<String> = parts.finish().into_iter().flat_map(|(_, e)| e).filter_map(|e| match e {
             EntityType::Text(t) => Some(t.value),
             _ => None,
@@ -1714,7 +2453,7 @@ mod tests {
         assert_eq!(names(&legend), vec![revision.to_string()]);
         assert_eq!(legend.layers[0].color, bridge::nlcs_color(&spec));
         assert_eq!(samples(&legend.layers).len(), 1);
-        assert!(legend_texts(&legend.layers).iter().any(|t| t == "Data telecom aansluitnet"), "{:?}", legend_texts(&legend.layers));
+        assert!(legend_texts(&legend.layers).iter().any(|t| *t == crate::words::plain_name("DATA_TELECOM_AANSLUITNET")), "{:?}", legend_texts(&legend.layers));
     }
 
     #[test]
@@ -1724,16 +2463,20 @@ mod tests {
         let canal = drawn("GW", "WATERGANG", Element::G);
         let works = drawn("GW", "WATERGANG-WERK", Element::G);
         let mut doc = CadDocument::new();
-        let mut pen = Layer::new(&new_grass.name);
-        pen.color = Color::Index(200);
-        let _ = doc.layers.add(pen);
+        for (name, color) in [(&new_grass.name, 200), (&works.name, 201)] {
+            let mut pen = Layer::new(name);
+            pen.color = Color::Index(color);
+            let _ = doc.layers.add(pen);
+        }
         let layers: Vec<Layer> = [&grass, &new_grass, &canal, &works].into_iter().map(|spec| as_drawn(spec.clone(), Some(&doc.layers))).collect();
         let colors: Vec<Color> = samples(&layers).iter().map(|e| e.common().color).collect();
         assert_eq!(colors.len(), 4);
         assert_eq!(colors.iter().filter(|c| **c == Color::Index(200)).count(), 1, "{colors:?}");
         let texts = legend_texts(&layers);
-        for label in ["Gras (B)", "Gras (N)", "Watergang", "Watergang-werk"] {
-            assert!(texts.iter().any(|t| t == label), "{label} in {texts:?}");
+        let named = crate::words::plain_name;
+        let grass = |status: &str| format!("{} ({})", named("GRAS"), crate::words::status_in_words(status));
+        for label in [grass("B"), grass("N"), named("WATERGANG"), named("WATERGANG-WERK")] {
+            assert!(texts.iter().any(|t| *t == label), "{label} in {texts:?}");
         }
     }
 
@@ -1809,6 +2552,23 @@ mod tests {
     }
 
     #[test]
+    fn what_cannot_be_told_apart_on_the_map_says_so_in_the_legend() {
+        let layers: Vec<Layer> = [("OG", "BEBOUWING_LUIFEL"), ("OG", "TERREIN_ERF"), ("VH", "OPEN_VERHARDING")]
+            .map(|(group, object)| {
+                let mut layer = Layer::new(format!("B-WE-{group}-{object}-G"));
+                layer.color = Color::Index(3);
+                layer
+            })
+            .into();
+        let texts = legend_texts(&layers).join(" ");
+        let [canopy, ground, paving] = ["BEBOUWING_LUIFEL", "TERREIN_ERF", "OPEN_VERHARDING"].map(crate::words::plain_name);
+        let [below, paved] = ["OG", "VH"].map(crate::words::group_in_words);
+        let refers = |group: &str| crate::lang::tr_format!(", zelfde teken als bij {group}", ", same symbol as under {group}");
+        assert!(texts.contains(&format!("{canopy}, {ground}{}", refers(&paved))), "{texts}");
+        assert!(texts.contains(&format!("{paving}{}", refers(&below))), "{texts}");
+    }
+
+    #[test]
     fn mixed_case_nlcspp_rows_are_told_apart_by_status() {
         let template = include_str!("../nlcspp/assets/lagen-alliander.txt");
         let existing = "B-OI-KL-ET_HS_AARDING_Cu VERTIND_25-G";
@@ -1817,86 +2577,51 @@ mod tests {
             assert!(template.lines().any(|l| l.trim() == name), "{name} in the template");
         }
         let mut doc = CadDocument::new();
-        for name in [existing, revision] {
-            let _ = doc.layers.add(Layer::new(name));
+        for (name, color) in [(existing, 1), (revision, 2)] {
+            let mut pen = Layer::new(name);
+            pen.color = Color::Index(color);
+            let _ = doc.layers.add(pen);
         }
         let at = [1010.0, 2010.0, 1020.0, 2020.0];
         let (legend, _) = in_drawing(9_116, drawing(&[(existing, at), (revision, at)]), || legend_layers(WINDOW, Some(&LegendSource::of(doc.clone()))));
         assert_eq!(legend.layers.len(), 2, "{:?}", names(&legend));
         let texts = legend_texts(&legend.layers);
-        for label in ["Et hs aarding cu vertind 25 (B)", "Et hs aarding cu vertind 25 (R)"] {
-            assert!(texts.iter().any(|t| t == label), "{label} in {texts:?}");
+        for status in ["B", "R"].map(|status| format!("({})", crate::words::status_in_words(status))) {
+            assert_eq!(texts.iter().filter(|t| t.ends_with(&status)).count(), 1, "{status} in {texts:?}");
         }
     }
 
     #[test]
-    fn catalogue_kerbs_keep_labels_of_their_own() {
-        let keys: Vec<_> = ["B-XX-VH-KANTOPSLUITING_TROTTOIRBAND_180X200-G", "B-XX-VH-KANTOPSLUITING_TROTTOIRBAND_180X200-OP DE KOP-G"].iter().map(|n| legend_key(n)).collect();
-        assert_ne!(keys[0].1, keys[1].1, "two objects");
-        let labels = legend_labels(&keys);
-        assert_eq!(fit(&labels[0], 31), fit(&labels[1], 31), "alike when only cut");
-        let groups: Vec<&str> = keys.iter().map(|k| k.0.as_str()).collect();
-        let texts = fitted_labels(&labels, &groups, 31);
-        assert_ne!(texts[0], texts[1], "{texts:?}");
-        for text in &texts {
-            assert_eq!(text.chars().count(), 31, "{text}");
-            assert!(text.starts_with("Kantopsluiting"), "{text}");
+    fn the_legend_has_one_row_for_what_looks_the_same_and_cuts_no_name() {
+        let spec = |name: &str| as_drawn(drawn("RI", name, Element::G), None);
+        let sewers = ["GWA_RIOOLLEIDING_BETON_300", "GWA_RIOOLLEIDING_BETON_1000", "GWA_RIOOLLEIDING_PVC_160", "HWA_RIOOLLEIDING_BETON_300"].map(spec);
+        let long = as_drawn(drawn("BV", "GELEIDECONSTRUCTIE_GELEIDEBARRIER_ANTIVERBLINDINGSSCHERM", Element::G), None);
+        let texts = legend_texts(&sewers.iter().cloned().chain([long.clone()]).collect::<Vec<_>>());
+        let whole = |object: &str| crate::words::plain_name(object).split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        let said: Vec<String> = texts.iter().flat_map(|text| text.split_whitespace()).map(str::to_owned).collect();
+        for object in ["GWA_RIOOLLEIDING", "HWA_RIOOLLEIDING_BETON_300", "GELEIDECONSTRUCTIE_GELEIDEBARRIER_ANTIVERBLINDINGSSCHERM"] {
+            let words = whole(object);
+            assert!(said.windows(words.len()).any(|some| some == words), "{object} in {texts:?}");
         }
-        assert!(texts[1].to_lowercase().ends_with("op de kop"), "{texts:?}");
-        assert_eq!(fitted_labels(&labels, &groups, 80), [fit(&labels[0], 80), fit(&labels[1], 80)]);
-        assert_eq!(fitted_labels(&labels, &["VH", "GR"], 31), [fit(&labels[0], 31), fit(&labels[1], 31)]);
+        assert!(!texts.iter().any(|text| text.contains('…') || text.contains("160") || text.contains("1000")), "{texts:?}");
     }
 
     #[test]
-    fn catalogue_glare_screens_keep_labels_of_their_own() {
-        let names = [
-            "B-XX-BV-GELEIDECONSTRUCTIE_GELEIDEBARRIER_ANTIVERBLINDINGSSCHERM-G",
-            "B-XX-BV-GELEIDECONSTRUCTIE_GELEIDERAIL_ANTIVERBLINDINGSSCHERM-G",
-            "N-XX-BV-GELEIDECONSTRUCTIE_GELEIDEBARRIER_ANTIVERBLINDINGSSCHERM-G",
-            "N-XX-BV-GELEIDECONSTRUCTIE_GELEIDERAIL_ANTIVERBLINDINGSSCHERM-G",
-        ];
-        let keys: Vec<_> = names.iter().map(|n| legend_key(n)).collect();
-        let labels = legend_labels(&keys);
-        let groups: Vec<&str> = keys.iter().map(|k| k.0.as_str()).collect();
-        assert_eq!(fit(&labels[0], 31), fit(&labels[1], 31), "alike when only cut");
-        let texts = fitted_labels(&labels, &groups, 31);
-        for (i, text) in texts.iter().enumerate() {
-            assert!(text.chars().count() <= 31, "{text}");
-            assert!(text.starts_with("Gele"), "{text}");
-            assert!(text.contains(if i % 2 == 0 { "geleidebarrier" } else { "geleiderail" }), "{texts:?}");
-            assert!(text.ends_with(if i < 2 { " (B)" } else { " (N)" }), "{texts:?}");
-            assert!(!texts[..i].contains(text), "{texts:?}");
+    fn rows_of_the_legend_that_look_different_have_different_names() {
+        let paving = |object: &str, color: u8| {
+            let mut layer = as_drawn(drawn("VH", object, Element::G), None);
+            layer.color = Color::Index(color);
+            layer
+        };
+        let one = ["OPENVERHARDING_BETONSTRAATSTEEN", "OPENVERHARDING_STRAATBAKSTEEN"].map(|object| paving(object, 3));
+        let other = ["OPENVERHARDING_TEGEL", "OPENVERHARDING_BASALT"].map(|object| paving(object, 4));
+        let said = legend_texts(&[one, other].concat()).join(" ");
+        let paving = crate::words::plain_name("OPENVERHARDING");
+        for object in ["OPENVERHARDING_BETONSTRAATSTEEN", "OPENVERHARDING_STRAATBAKSTEEN", "OPENVERHARDING_TEGEL", "OPENVERHARDING_BASALT"] {
+            let kind = crate::words::plain_name(object).replace(&paving, "");
+            assert!(said.contains(kind.trim_start_matches([',', ' '])), "{kind} in {said}");
         }
-    }
-
-    #[test]
-    fn catalogue_guide_rails_with_long_words_keep_labels_of_their_own() {
-        let names = [
-            "B-XX-BV-GELEIDECONSTRUCTIE_GELEIDERAIL_AARDENBAAN-G",
-            "B-XX-BV-GELEIDECONSTRUCTIE_GELEIDERAIL_ANTIVERBLINDINGSSCHERM_FLEXLAMELLEN-G",
-        ];
-        let keys: Vec<_> = names.iter().map(|n| legend_key(n)).collect();
-        let labels = legend_labels(&keys);
-        let groups: Vec<&str> = keys.iter().map(|k| k.0.as_str()).collect();
-        assert_eq!(fit(&labels[0], 31), fit(&labels[1], 31), "alike when only cut");
-        let texts = fitted_labels(&labels, &groups, 31);
-        assert_ne!(texts[0], texts[1], "{texts:?}");
-        for text in &texts {
-            assert!(text.chars().count() <= 31, "{text}");
-            assert!(text.starts_with("Gele"), "{text}");
-        }
-        assert!(texts[0].contains("aardenbaan"), "{texts:?}");
-        assert!(texts[1].contains("antiv") && texts[1].contains("flexl"), "{texts:?}");
-    }
-
-    #[test]
-    fn rows_still_alike_are_numbered() {
-        let labels = vec![("Aaaa bbbb cccc dddd eeee ffff gggg".to_string(), String::new()); 3];
-        let texts = fitted_labels(&labels, &["GR", "GR", "VH"], 12);
-        assert_ne!(texts[0], texts[1], "{texts:?}");
-        assert!(texts[0].ends_with(" 1") && texts[1].ends_with(" 2"), "{texts:?}");
-        assert!(texts.iter().all(|t| t.chars().count() <= 12), "{texts:?}");
-        assert_eq!(texts[2], fit(&labels[2], 12), "a row of another group stays as fitted");
+        assert_eq!(said.matches(&paving).count(), 2, "{said}");
     }
 
     #[test]
@@ -1922,11 +2647,21 @@ mod tests {
     }
 
     #[test]
-    fn a_shortened_label_keeps_its_status() {
-        let label = ("Kantopsluiting trottoirband 180x200".to_string(), " (B)".to_string());
-        assert_eq!(fit(&label, 31), "Kantopsluiting trottoirban… (B)");
-        assert_eq!(fit(&label, 31).chars().count(), 31);
-        assert_eq!(fit(&label, 60), "Kantopsluiting trottoirband 180x200 (B)");
-        assert_eq!(fit(&("Gras".to_string(), String::new()), 31), "Gras");
+    fn long_texts_in_the_title_block_are_whole_and_stay_in_their_cell() {
+        let long = |word: &str| [word; 14].join(" ");
+        let info = SheetInfo { project: long("Harbour"), subject: long("Kerbs"), number: "2026-0412-REV-C-014".into(), sources: long("survey.csv ·"), ..SheetInfo::default() };
+        let mut parts = Parts::new([0.0, 0.0], 1.0, &NlcsOptions::default());
+        parts.title_block(100.0, 230.0, &info, &NlcsOptions::default(), "A3", "EPSG:28992", "");
+        let texts: Vec<_> = parts.finish().into_iter().flat_map(|(_, e)| e).filter_map(|e| match e {
+            EntityType::Text(text) => Some(text),
+            _ => None,
+        }).collect();
+        for text in &texts {
+            let letters = Letters { mm: text.height, wide: text.width_factor };
+            assert!(text.insertion_point.x + letters.width_of(&text.value) <= 230.0, "{} runs out of the frame", text.value);
+            assert!(text.insertion_point.y > 10.5, "{} lies below the frame", text.value);
+        }
+        let words = |word: &str| texts.iter().map(|text| text.value.matches(word).count()).sum::<usize>();
+        assert_eq!([words("Harbour"), words("Kerbs"), words("survey.csv"), words("2026-0412-REV-C-014")], [14, 14, 14, 1]);
     }
 }

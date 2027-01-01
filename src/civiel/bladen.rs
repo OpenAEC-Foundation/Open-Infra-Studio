@@ -2,8 +2,6 @@ use std::collections::HashMap;
 use std::f64::consts::FRAC_PI_2;
 
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
-#[cfg(test)]
-use ocs_plugin_api::host::codec::tables::Layer;
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use ocs_plugin_api::host::{ExtendedDataRecord, TableOperation, XDataValue, XRecordEntry, XRecordValue};
 use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
@@ -1002,8 +1000,8 @@ fn create_in_step(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) 
     progress(format!("{name}: {n} layouts …"));
     let crs = ctx.site.as_ref().map(|s| s.crs.clone()).unwrap_or_else(|| "—".into());
     let place = ctx.site.as_ref().map(|s| s.label.clone()).unwrap_or_default();
-    let legend = tekenblad::legend_layers(&windows, source.as_ref());
-    let credits = bridge::sources_in_sight(source.as_ref().map(|source| &source.layers)).join(" · ");
+    let legend = tekenblad::legend_as_drawn(&windows, source.as_ref(), k);
+    let credits = bridge::sources_in_sight(&|layer| source.as_ref().and_then(|source| source.layers.get(layer)).is_some_and(|layer| !layer.is_visible())).join(" · ");
     drop(source);
     let mut overflow: Option<(usize, usize)> = None;
     let (handles, layouts) = replace_set(out, axis, &name, req.paper.name, views.len(), register, |i, lname, fresh| {
@@ -1011,11 +1009,13 @@ fn create_in_step(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) 
         if fresh {
             bridge::change_table(TableOperation::LayoutSetPage { name: lname.into(), paper_size: Some([req.paper.w, req.paper.h]), rotation: Some(0), scale: Some([1.0, 1.0]) })
                 .map_err(|e| format!("layout {lname}: {e}"))?;
+            tekenblad::plots_transparency(lname);
         }
         let info = SheetInfo {
             project: req.project.clone().unwrap_or_default(),
             subject: req.subject.clone().unwrap_or_else(|| crate::lang::tr_format!("{name} — situatie en lengteprofiel", "{name} — plan and profile")),
             number: req.number.as_ref().map_or_else(String::new, |number| format!("{number}-{:02}", i + 1)),
+            status: Some(ctx.opt.nlcs.status),
             ..SheetInfo::default()
         };
         let mut paper = Sheets::new(&set);
@@ -1071,7 +1071,7 @@ fn create_in_step(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) 
         msg.push_str(tr(" Let op: het profiel is hoger dan het kader en wordt afgesneden.", " Note: the profile is taller than its frame and is cut off."));
     }
     if let Some((shown, total)) = overflow {
-        msg.push_str(&crate::lang::tr_format!(" De legenda toont {shown} van {total} regels: de rest past niet in de kolom.", " The legend shows {shown} of {total} entries: the rest does not fit in the column."));
+        msg.push_str(&crate::lang::tr_format!(" De legenda toont {shown} van {total} regels: de rest past niet in de kolom.", " The legend shows {shown} of {total} rows: the rest does not fit in the column."));
     }
     if let Some(note) = legend.note {
         msg.push(' ');
@@ -1308,7 +1308,7 @@ fn viewport(r: &Rect, target: XY, view_height: f64, twist: f64, layer: &str, dat
 
 fn ptext(at: XY, value: &str, mm: f64, rot: f64, spec: &LayerSpec, h: TextHorizontalAlignment) -> EntityType {
     let mut t = crate::emit::text(at, value, mm, rot, &spec.name, None);
-    tekenblad::text_pen(&mut t, mm);
+    tekenblad::text_weight(&mut t, mm);
     aligned(t, h, TextVerticalAlignment::Middle)
 }
 
@@ -1326,9 +1326,8 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
     parts.frame(p.w, p.h);
     let col = lay.column;
     parts.line("TEKENBLAD_DEELKADER", &[(col.x0, col.y0), (col.x0, col.y1)]);
-    let mut info = info.clone();
-    info.sources = sources.to_owned();
-    parts.title_block(col.x0, col.x1, &info, &ctx.opt.nlcs, p.name, crs, place);
+    let info = SheetInfo { sources: sources.to_owned(), ..info.clone() };
+    parts.title_block(col.x0, col.x1, &info, &ctx.opt.nlcs, &format!("{} {}", p.name, crate::lang::tr("liggend", "landscape")), crs, place);
     let tb = col.y0 + tekenblad::Parts::TITLE_H;
     parts.line("TEKENBLAD_DEELKADER", &[(col.x0, tb), (col.x1, tb)]);
     let cxm = (col.x0 + col.x1) / 2.0;
@@ -1344,7 +1343,7 @@ fn sheet(ctx: &Ctx, req: &Request, lay: &SheetLayout, al: &Alignment, spans: &[S
     let ylg = ysc + 58.0;
     parts.line("TEKENBLAD_DEELKADER", &[(col.x0, ylg), (col.x1, ylg)]);
     let (lx0, lx1) = legend_x(&col);
-    let counts = parts.map_legend(legend, lx0, lx1, ylg + 4.0, col.y1 - 4.0);
+    let counts = parts.legend_as_drawn(legend, lx0, lx1, ylg + 4.0, col.y1 - 4.0);
     for (spec, e) in parts.finish() {
         out.put(&spec, e);
     }
@@ -1474,6 +1473,7 @@ pub fn pdf(name: Option<String>, axis: Option<Handle>, dir: Option<std::path::Pa
 
 #[cfg(test)]
 mod tests {
+    use ocs_plugin_api::host::codec::tables::Layer;
     use std::f64::consts::PI;
 
     use super::*;
@@ -1779,13 +1779,13 @@ mod tests {
     }
 
     #[test]
-    fn an_a3_legend_holds_a_long_label_whole_with_its_status() {
+    fn an_a3_legend_gives_a_long_name_and_its_status_in_full() {
         let col = sheet_layout(&Paper::parse("A3").unwrap()).column;
         let (x0, x1) = legend_x(&col);
         let kerb = crate::nlcs::object_by_name("VH", "KANTOPSLUITING_TROTTOIRBAND_180X200").unwrap();
         let layers: Vec<Layer> = [crate::nlcs::Status::B, crate::nlcs::Status::N].map(|status| tekenblad::as_drawn(crate::nlcs::layer(kerb, status, "XX", Element::G), None)).into();
         let mut parts = tekenblad::Parts::new([0.0, 0.0], 1.0, &crate::basisdata::NlcsOptions::default());
-        assert_eq!(parts.legend(&layers, x0, x1, 0.0, 150.0), (2, 2));
+        assert_eq!(parts.legend(&layers, x0, (x0 + x1) / 2.0, 0.0, 150.0), (2, 2));
         let texts: Vec<String> = parts
             .finish()
             .into_iter()
@@ -1795,8 +1795,9 @@ mod tests {
                 _ => None,
             })
             .collect();
-        for label in ["Kantopsluiting trottoirband 180x200 (B)", "Kantopsluiting trottoirband 180x200 (N)"] {
-            assert!(texts.iter().any(|text| text == label), "{label} in {texts:?}");
+        for status in [tr("bestaand", "existing"), tr("nieuw", "new")] {
+            let label = format!("{} ({status})", crate::words::plain_name(&kerb.name));
+            assert!(texts.join(" ").contains(&label), "{label} in {texts:?}");
         }
     }
 

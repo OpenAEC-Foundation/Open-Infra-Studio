@@ -1105,8 +1105,9 @@ fn write_site(site: &Site) -> Result<(), String> {
         )));
     }
     if another_area {
-        let sheets = sheets();
-        if !sheets.is_empty() && no_sheet_holds(&sheets, site.drawing_rect(target().map_or(t.unit_factor, |t| t.unit_factor))) {
+        let (in_the_model, on_paper) = (sheets(), crate::tekenblad::standing::in_the_drawing());
+        let area = site.drawing_rect(target().map_or(t.unit_factor, |t| t.unit_factor));
+        if !(in_the_model.is_empty() && on_paper.is_empty()) && no_sheet_holds(&in_the_model, area) && !on_paper.iter().any(|sheet| sheet.holds(area)) {
             push_info(crate::lang::tr(
                 "Het tekenblad blijft staan waar het stond en omvat dit gebied niet. GIS_SHEET maakt een blad om dit gebied.",
                 "The drawing sheet stays where it was and does not hold this area. GIS_SHEET makes one around this area.",
@@ -1398,7 +1399,7 @@ pub(crate) fn layer_to_add(spec: &crate::nlcs::LayerSpec) -> (Option<TableOperat
         color: Some(nlcs_color(spec)),
         linetype: linetype.is_some().then(|| spec.linetype.clone()),
         lineweight: spec.lineweight.map(LineWeight::from_value),
-        description: (spec.object_id != 0).then(|| format!("NLCS object {}", spec.object_id)),
+        description: (spec.object_id != 0).then(|| format!("{}{}", crate::nlcs::DESCRIBES_AN_OBJECT, spec.object_id)),
         ..Default::default()
     };
     (linetype, config)
@@ -1411,7 +1412,7 @@ pub fn ensure_styled_layer(spec: &crate::nlcs::LayerSpec) {
         name: spec.name.clone(),
         color: Some(nlcs_color(spec)),
         lineweight: spec.lineweight.map(LineWeight::from_value),
-        description: (spec.object_id != 0).then(|| format!("NLCS object {}", spec.object_id)),
+        description: (spec.object_id != 0).then(|| format!("{}{}", crate::nlcs::DESCRIBES_AN_OBJECT, spec.object_id)),
         ..Default::default()
     };
     if let Some(operation) = create {
@@ -1528,6 +1529,11 @@ fn view_entities(decode: impl FnOnce(usize) -> bool) -> Option<(Vec<EntityType>,
     let layers = p.layers.iter().map(|l| l.name.as_str().to_string()).collect();
     let entities = crate::parallel::map(&p.entities, |e| bincode::deserialize(e.data.as_slice()).ok()).into_iter().flatten().collect();
     Some((entities, layers, size))
+}
+
+pub(crate) fn may_name(word: &str) -> bool {
+    let names_it = |bytes: &[u8]| bytes.windows(word.len()).any(|window| window == word.as_bytes());
+    document_reader().as_ref().and_then(|reader| reader.payload()).is_none_or(|payload| payload.entities.iter().any(|entity| names_it(&entity.data)))
 }
 
 pub(crate) fn elements_of_klic(ours: impl Fn(&EntityType) -> bool) -> Result<Vec<EntityType>, String> {
@@ -1674,6 +1680,15 @@ fn full_snapshot_within(wait: std::time::Duration) -> Result<Box<ocs_plugin_api:
     }
 }
 
+pub(crate) fn look_of_the_model() -> ocs_plugin_api::host::codec::entities::ViewportRenderMode {
+    let active = |drawing: ocs_plugin_api::host::codec::CadDocument| drawing.vports.iter().find(|view| view.name.eq_ignore_ascii_case("*Active")).map(|view| view.render_mode);
+    small_drawing().and_then(active).unwrap_or_default()
+}
+
+pub(crate) fn handles_brought_in() -> HashSet<Handle> {
+    ImportRecord::all().iter().flat_map(ImportRecord::handles).collect()
+}
+
 pub fn small_drawing() -> Option<ocs_plugin_api::host::codec::CadDocument> {
     view_entities(|_| false).filter(|(_, _, size)| *size < SNAPSHOT_SAFE)?;
     Some((*full_snapshot().ok()?).into())
@@ -1728,8 +1743,16 @@ pub(crate) fn visit_query_pages(mut query: serde_json::Value, page: u64, mut vis
     }
 }
 
+fn of_the_model_when_it_asks_for_an_area(query: &serde_json::Value) -> serde_json::Value {
+    let mut query = query.clone();
+    if query.get("bounds").is_some() && query.get("layout").is_none() {
+        query["layout"] = "Model".into();
+    }
+    query
+}
+
 pub(crate) fn query_page(query: &serde_json::Value) -> Result<ocs_plugin_api::host::EntityPage, String> {
-    match request(PluginRequest::QueryEntities { query: query.to_string() })? {
+    match request(PluginRequest::QueryEntities { query: of_the_model_when_it_asks_for_an_area(query).to_string() })? {
         PluginResponse::EntityPage(page) => page,
         other => Err(crate::lang::tr_format!("onverwacht antwoord op de opvraag: {other:?}", "unexpected answer to the request: {other:?}")),
     }
@@ -1769,6 +1792,7 @@ pub fn layers_touching<T: Ord + std::hash::Hash + Clone>(area: [f64; 4], layers_
         });
         tries *= 16;
     }
+    found.sort();
     Ok(found)
 }
 
@@ -2558,10 +2582,9 @@ fn record_credits_without_a_step() {
     }
 }
 
-pub fn sources_in_sight(layers: Option<&ocs_plugin_api::host::codec::tables::Table<ocs_plugin_api::host::codec::tables::Layer>>) -> Vec<String> {
+pub fn sources_in_sight(hidden: &dyn Fn(&str) -> bool) -> Vec<String> {
     let mut credits = Vec::new();
-    let hidden = |name: &String| layers.and_then(|layers| layers.get(name)).is_some_and(|layer| !layer.is_visible());
-    let in_sight = |import: &ImportRecord| import.layers.is_empty() || !import.layers.keys().all(hidden);
+    let in_sight = |import: &ImportRecord| import.layers.is_empty() || !import.layers.keys().all(|layer| hidden(layer));
     add_credits(&mut credits, ImportRecord::all().into_iter().filter(in_sight).flat_map(ImportRecord::sources));
     add_credits(&mut credits, OtherCredits::read().still_due());
     STEP_IMPORTS.with(|step| {
@@ -4541,11 +4564,7 @@ pub(crate) fn sheets_were_made_again() {
 }
 
 pub(crate) fn sheet_around(area: [f64; 4]) -> Vec<EntityType> {
-    let all = sheets();
-    let boxed = |part: &EntityType| {
-        let around = part.as_entity().bounding_box();
-        [around.min.x, around.min.y, around.max.x, around.max.y]
-    };
+    let all = sheets_that(|sheet| sheet.service.as_deref().and_then(corners_read).is_none_or(|of| are_around_each_other(of, area)));
     let within = |inner: [f64; 4], outer: [f64; 4]| inner[0] >= outer[0] && inner[1] >= outer[1] && inner[2] <= outer[2] && inner[3] <= outer[3];
     let frames = |layer: &str| all.iter().filter(|part| part.common().layer.contains(layer)).map(boxed).collect::<Vec<_>>();
     let maps: Vec<_> = frames("TEKENBLAD_DEELKADER").into_iter().filter(|map| are_around_each_other(*map, area)).collect();
@@ -4553,8 +4572,39 @@ pub(crate) fn sheet_around(area: [f64; 4]) -> Vec<EntityType> {
     all.iter().filter(|part| sheets.iter().any(|sheet| within(boxed(part), *sheet))).cloned().collect()
 }
 
+fn boxed(part: &EntityType) -> [f64; 4] {
+    let around = part.as_entity().bounding_box();
+    [around.min.x, around.min.y, around.max.x, around.max.y]
+}
+
+pub(crate) fn layers_of_the_sheets_beside(area: [f64; 4]) -> Result<HashSet<String>, String> {
+    let sheets = sheets();
+    let is_a_map_beside = |part: &EntityType| {
+        let map = boxed(part);
+        part.common().layer.contains("TEKENBLAD_DEELKADER") && map[0] < map[2] && map[1] < map[3] && !are_around_each_other(map, area)
+    };
+    if !sheets.iter().any(is_a_map_beside) {
+        return Ok(HashSet::new());
+    }
+    let parts: HashSet<Handle> = sheets.iter().map(|part| part.common().handle).collect();
+    let mut layers: HashSet<String> = sheets.into_iter().map(|part| part.common().layer.to_uppercase()).collect();
+    for layer in layers.clone().iter().filter(|layer| !layer.contains("TEKENBLAD_")) {
+        visit_query(serde_json::json!({"layer": layer, "layout": "Model"}), |e| {
+            if !parts.contains(&e.common().handle) {
+                layers.remove(layer);
+            }
+            Ok(())
+        })?;
+    }
+    Ok(layers)
+}
+
 fn sheets() -> Vec<EntityType> {
-    let handles = ImportRecord::all().iter().filter(|import| import.source == SHEET_GROUP).flat_map(ImportRecord::handles).collect::<Vec<_>>();
+    sheets_that(|_| true)
+}
+
+fn sheets_that(is_one: impl Fn(&ImportRecord) -> bool) -> Vec<EntityType> {
+    let handles = ImportRecord::all().iter().filter(|import| import.source == SHEET_GROUP && is_one(import)).flat_map(ImportRecord::handles).collect::<Vec<_>>();
     let elements: Vec<(Handle, usize)> = handles.into_iter().map(|handle| (handle, UNKNOWN_SIZE)).collect();
     entities_bounded(&elements).unwrap_or_default().into_iter().flatten().collect()
 }
@@ -4568,7 +4618,7 @@ fn tell_once_that_the_sheets_stay() {
     if shared().lock().unwrap().told_that_the_sheet_stays.contains(&this_drawing()) {
         return;
     }
-    let standing = [("GIS_SHEET", !sheets().is_empty()), ("CIV_SHEETS", crate::civiel::bladen::any())];
+    let standing = [("GIS_SHEET", !sheets().is_empty() || !crate::tekenblad::standing::in_the_drawing().is_empty()), ("CIV_SHEETS", crate::civiel::bladen::any())];
     let commands: Vec<&str> = standing.into_iter().filter(|(_, stands)| *stands).map(|(command, _)| command).collect();
     if commands.is_empty() {
         return;
@@ -5580,6 +5630,15 @@ pub(crate) fn show(sight: &Sight) {
         Some([w, s, e, n]) => drop(zoom_window([w, s], [e, n])),
         None => zoom_extents(),
     }
+}
+
+pub(crate) fn show_paper([wide, high]: [f64; 2]) {
+    let beside = wide.max(high) / 50.0;
+    let _ = zoom_keeping_selection(&format!("ZOOM W {},{} {},{}", -beside, -beside, wide + beside, high + beside));
+}
+
+pub(crate) fn show_whole_sheet() {
+    let _ = zoom_keeping_selection("ZOOMEXTENTS");
 }
 
 pub(crate) fn show_project_area() {
@@ -7159,10 +7218,11 @@ mod layer_group_tests {
             imported(None, "Bestand-survey.csv", "GIS-SURVEY");
             append_entities("NLCS-tekenblad", Some(SHEET_GROUP), vec![on("B-XX-AL-TEKENBLAD_KADER-G")], &[]).unwrap();
             let mut layers = drawing.doc.lock().unwrap().layers.clone();
-            assert_eq!(sources_in_sight(Some(&layers)), ["© Map makers", "survey.csv"]);
+            let in_sight = |layers: &ocs_plugin_api::host::codec::tables::Table<ocs_plugin_api::host::codec::tables::Layer>| sources_in_sight(&|layer| layers.get(layer).is_some_and(|layer| !layer.is_visible()));
+            assert_eq!(in_sight(&layers), ["© Map makers", "survey.csv"]);
             credited("again", ["© Map makers".to_owned()], || Ok(())).unwrap();
             layers.get_mut("GIS-MAP").unwrap().turn_off();
-            assert_eq!(sources_in_sight(Some(&layers)), ["survey.csv"]);
+            assert_eq!(in_sight(&layers), ["survey.csv"]);
             let told = || drawing.info.lock().unwrap().iter().filter(|line| line.contains("GIS_SHEET")).count();
             assert_eq!(told(), 0);
             imported(None, "Bestand-kerbs.csv", "GIS-KERBS");
