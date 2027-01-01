@@ -29,7 +29,7 @@ struct Collection<'a> {
 
 const CRS84: &str = "EPSG:4326";
 
-pub(super) fn code_of(uri: &str) -> Option<String> {
+pub(crate) fn code_of(uri: &str) -> Option<String> {
     if uri.ends_with("CRS84") {
         return Some(CRS84.into());
     }

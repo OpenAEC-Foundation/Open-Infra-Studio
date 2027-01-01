@@ -254,7 +254,7 @@ fn fault(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-fn companion(shapefile: &str, ending: &str) -> Option<String> {
+pub(in crate::sources) fn companion(shapefile: &str, ending: &str) -> Option<String> {
     let path = &shapefile[..shapefile.find(['?', '#']).unwrap_or(shapefile.len())];
     let (stem, written) = path.rsplit_once('.').filter(|(_, written)| written.eq_ignore_ascii_case("shp"))?;
     let ending = if written == "SHP" { ending.to_ascii_uppercase() } else { ending.to_owned() };
@@ -697,6 +697,7 @@ struct Opened {
     crs: Option<String>,
     north_first: bool,
     heights: Option<String>,
+    other_themes: usize,
 }
 
 fn whole(path: &Path, size: u64) -> Result<String, String> {
@@ -719,7 +720,7 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
         Some(code) => Ok(Some(code.to_owned())),
         None => statement.map_err(|said| files::unread_warning(&layer.name, &said)),
     };
-    let plain = |source, crs: Option<String>| Ok(Opened { source, crs, north_first: false, heights: None });
+    let plain = |source, crs: Option<String>| Ok(Opened { source, crs, north_first: false, heights: None, other_themes: 0 });
     match (ext.as_str(), &layer.table) {
         ("gpkg", Some(table)) => {
             let db = rusqlite::Connection::open_with_flags(&layer.path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| format!("GeoPackage: {e}"))?;
@@ -755,7 +756,7 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
         }
         (CITYGML | CITYJSON, _) => {
             let text = whole(&layer.path, size)?;
-            let (read, stated) = if ext == CITYGML {
+            let (mut read, stated) = if ext == CITYGML {
                 let stated = citygml::crs_of(&text);
                 let as_the_file_says = stated.as_ref().ok().filter(|_| server.form.axis_order == AxisOrder::Auto);
                 (citygml::wholes(&text, as_the_file_says.and_then(citygml::latitude_first))?, stated)
@@ -766,8 +767,14 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
             let north_first = server.north_first(false);
             let heights = stated.as_ref().ok().and_then(heights_of);
             let crs = system(stated.map(|reference| reference.code))?;
+            let count = read.objects.len();
+            let kind = server.form.meaning(&server.layer.name).and_then(|meaning| meaning.kind.as_deref());
+            if kind.map(crate::things::kinds::without_revision) == Some("building") {
+                read.objects.retain(|object| object.theme == Some(citygml::Theme::Building));
+            }
+            let other_themes = count - read.objects.len();
             let features = city::features(read, city::Axes { crs: crs.as_deref(), north_first });
-            Ok(Opened { source: Source::Whole { features, unread }, crs, north_first, heights })
+            Ok(Opened { source: Source::Whole { features, unread }, crs, north_first, heights, other_themes })
         }
         ("gml", _) => {
             let text = whole(&layer.path, size)?;
@@ -776,7 +783,7 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
             let code = system(stated.map(|reference| reference.code))?;
             let metres = { let code = code.clone(); move || code.as_deref().map_or(Ok(true), crs::in_metres) };
             let page = gml::read_columns(&text, &metres, server.shape(), server.kept_columns())?;
-            Ok(Opened { source: Source::Whole { features: page.features, unread: 0 }, crs: code, north_first, heights: None })
+            Ok(Opened { source: Source::Whole { features: page.features, unread: 0 }, crs: code, north_first, heights: None, other_themes: 0 })
         }
         _ => {
             let data = match ext.as_str() {
@@ -1431,8 +1438,6 @@ struct Filed {
     longest: [f64; 2],
     past_the_lower_left: bool,
     middle_elsewhere: bool,
-    sticks_out: bool,
-    ends_on_the_edge: bool,
 }
 
 impl Filed {
@@ -1447,12 +1452,6 @@ impl Filed {
         self.longest = [self.longest[0].max(e - w), self.longest[1].max(n - s)];
         self.past_the_lower_left |= !holds(w, s);
         self.middle_elsewhere |= !holds((w + e) / 2.0, (s + n) / 2.0);
-        self.sticks_out |= !(holds(w, s) && holds(e, n));
-        self.ends_on_the_edge |= [w, s, e, n].iter().zip(square).any(|(side, edge)| (side - edge).abs() <= hardly);
-    }
-
-    fn is_cut_at_the_edge(&self) -> bool {
-        self.ends_on_the_edge && !self.sticks_out
     }
 
     fn is_by_the_lower_left_corner(&self) -> bool {
@@ -1677,14 +1676,14 @@ impl<'a> Several<'a> {
                     }
                 }
             }
-            if read.parts.is_empty() || filed.is_cut_at_the_edge() {
+            if read.parts.is_empty() {
                 return Ok(Several { not_listed, ..read.together(server)? });
             }
             let reach = filed.reach(LONGER_IS_RARE_METRES / metres);
             files = grid.files.places(server, filed.around(grid.area, reach))?.into_iter().filter(|file| !asked.contains(&file.url)).collect();
             let too_many = asked.len() + files.len() > MOST_FILES;
             if files.is_empty() || too_many {
-                let beside = Some(Note::FiledInOneSquare { looked_metres: reach[0].max(reach[1]) * metres, absent, too_many });
+                let beside = Some(Note::FiledInOneSquare { looked_metres: reach[0].max(reach[1]) * metres, absent, too_many, older: grid.files.older_editions() });
                 return Ok(Several { beside, not_listed, ..read.together(server)? });
             }
         }
@@ -1959,6 +1958,8 @@ impl Session for Download<'_> {
             let form = self.server.height_systems().into_iter().find(|form| crs::known_frame(form).zip(crs::known_frame(file)).is_some_and(|(form, file)| form != file))?;
             Some(Note::HeightsDisagree { form, file: file.clone() })
         });
-        std::iter::once(copy.note()).chain(disagree).chain(copy.earlier()).chain(assumed.map(|says| Note::CodePageAssumed { says })).chain(nowhere).collect()
+        let dropped = self.opening.opened.other_themes;
+        let other_themes = (dropped > 0).then(|| Note::FilteredHere { field: "CityObject type".into(), dropped });
+        std::iter::once(copy.note()).chain(other_themes).chain(disagree).chain(copy.earlier()).chain(assumed.map(|says| Note::CodePageAssumed { says })).chain(nowhere).collect()
     }
 }

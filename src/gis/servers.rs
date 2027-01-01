@@ -79,6 +79,7 @@ pub struct WorldPreset {
     #[serde(default)]
     pub category: String,
     pub url: String,
+    pub formerly: Option<String>,
     #[serde(default)]
     pub default_layer: String,
     #[serde(default)]
@@ -102,6 +103,17 @@ pub struct WorldPreset {
 pub fn world() -> &'static [WorldPreset] {
     static W: std::sync::OnceLock<Vec<WorldPreset>> = std::sync::OnceLock::new();
     W.get_or_init(|| serde_json::from_str(include_str!("../../assets/servers/world.json")).unwrap_or_default())
+}
+
+pub(crate) fn original_wfs_service(service: &mut String, layer: &str) {
+    use super::http::service_identity;
+    for preset in world().iter().filter(|w| w.kind == ServerKind::Wfs && w.default_layer == layer) {
+        let Some(former) = &preset.formerly else { continue };
+        if service_identity(&preset.url).0 == *service {
+            *service = service_identity(former).0;
+            return;
+        }
+    }
 }
 
 pub fn country(id: &str) -> Option<&'static str> {
@@ -254,6 +266,22 @@ impl Credits {
     pub fn for_layer(&self, layer: &str) -> Option<String> {
         self.0.iter().find(|(own, _)| own.eq_ignore_ascii_case(layer)).or(self.0.first()).map(|(_, credit)| credit.clone())
     }
+}
+
+pub(crate) fn former_services() -> impl Iterator<Item = (&'static str, &'static str)> {
+    include_str!("../../assets/servers/form-search.tsv").lines().skip(1).filter_map(|row| row.split_once('\t'))
+}
+
+pub(crate) fn replacement(id: &str) -> Option<String> {
+    let (form, _) = former_services().find(|(_, words)| words.split_whitespace().next().is_some_and(|old| old.eq_ignore_ascii_case(id)))?;
+    if form == "at-vienna-building" {
+        return Some(crate::lang::tr_format!("Dienst {id} is vervallen. De dienst van Wenen geeft op dit moment geen antwoord.", "Service {id} has been retired. Vienna’s service is not responding at the moment."));
+    }
+    Some(if crate::settings::things() {
+        crate::lang::tr_format!("Dienst {id} is vervallen. Gebruik GIS_SOURCE FORM={form}.", "Service {id} has been retired. Use GIS_SOURCE FORM={form}.")
+    } else {
+        crate::lang::tr_format!("Dienst {id} is vervallen. Het vervangende formulier {form} is in deze versie niet ingeschakeld.", "Service {id} has been retired. The replacement form {form} is not enabled in this version.")
+    })
 }
 
 pub fn find(id: &str) -> Option<MapServer> {

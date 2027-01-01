@@ -329,7 +329,7 @@ fn plus(a: XY, b: XY, c: XY) -> XY {
     [a[0] + b[0] - c[0], a[1] + b[1] - c[1]]
 }
 
-fn same_label(a: &EntityType, b: &EntityType) -> bool {
+pub(in crate::things) fn same_label(a: &EntityType, b: &EntityType) -> bool {
     let (EntityType::Text(x), EntityType::Text(y)) = (a, b) else { return false };
     let marks = |e: &EntityType| crate::identity::marks_of(e).map(|m| (m.at, m.of, m.hand));
     spot(a).zip(spot(b)).is_some_and(|(p, q)| near(p, q)) && x.value == y.value && x.common.layer.eq_ignore_ascii_case(&y.common.layer) && (x.rotation - y.rotation).abs() < 1e-9 && (x.height - y.height).abs() < 1e-9 && x.horizontal_alignment == y.horizontal_alignment && marks(a) == marks(b)

@@ -43,9 +43,13 @@ impl Kept {
     fn of(form: &Form, unfinished: Option<String>, own: bool) -> Kept {
         let language = if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" };
         let provider = form.provider.clone().unwrap_or_else(|| form.credit());
+        let former = crate::gis::servers::former_services()
+            .find_map(|(id, names)| (!own && id == form.id).then_some(names));
         Kept {
             name: form.called(language).to_owned(),
-            words: [form.id.as_str(), provider.as_str(), form.attribution.as_str()].into_iter().chain(form.name.values().chain(form.label.values()).map(String::as_str)).collect::<Vec<_>>().join(" ").to_lowercase(),
+            words: [form.id.as_str(), provider.as_str(), form.attribution.as_str()].into_iter()
+                .chain(former).chain(form.name.values().chain(form.label.values()).map(String::as_str))
+                .collect::<Vec<_>>().join(" ").to_lowercase(),
             id: form.id.clone(),
             reads_from: if own { near::hosts(form).into_iter().collect() } else { Vec::new() },
             delivery: form.delivery,

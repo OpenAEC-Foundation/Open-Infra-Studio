@@ -474,16 +474,14 @@ pub fn things(doc: &CadDocument) -> Vec<Shown> {
 
 pub fn with_their_models(doc: &CadDocument) -> Vec<Shown> {
     let models = body::Models::among(doc.entities());
-    let mut shown = things(doc);
-    for s in &mut shown {
-        if let Geometry::Areas(polygons) = &s.geometry {
-            s.model = models.standing_on(&s.id, &s.stored, Some(&plan::Placed::Areas(polygons.clone()))).map(Arc::new);
-        }
-    }
-    shown
+    grouped(doc, Some(&models)).into_iter().map(|(_, s)| s).collect()
 }
 
 pub fn counted(doc: &CadDocument) -> Vec<(Uuid, Shown)> {
+    grouped(doc, None)
+}
+
+fn grouped(doc: &CadDocument, models: Option<&body::Models>) -> Vec<(Uuid, Shown)> {
     let ids = Identities::read(doc, Uuid::nil());
     let mut groups: BTreeMap<Uuid, (Uuid, Vec<(u32, Option<Ring>, &EntityType)>)> = BTreeMap::new();
     for e in doc.entities() {
@@ -494,7 +492,13 @@ pub fn counted(doc: &CadDocument) -> Vec<(Uuid, Shown)> {
         let group = groups.entry(id.object).or_insert_with(|| (crate::identity::stored_id(e).unwrap_or(id.object), Vec::new()));
         group.1.push((id.part, crate::identity::ring_of(e), e));
     }
-    groups.into_iter().filter_map(|(id, (base, mut parts))| Some((base, shown(id, &mut parts)?))).collect()
+    groups.into_iter().filter_map(|(id, (base, mut parts))| {
+        let mut thing = shown(id, &mut parts)?;
+        if let Some(models) = models.filter(|_| matches!(thing.geometry, Geometry::Areas(_))) {
+            thing.model = models.standing_on(id, base, &parts).map(Arc::new);
+        }
+        Some((base, thing))
+    }).collect()
 }
 
 pub(super) fn fractions(parts: &[Vec<XY>]) -> Vec<Vec<f64>> {

@@ -124,6 +124,7 @@ struct LocationPage {
     query: String,
     hits: Vec<Hit>,
     hits_for: String,
+    search_crs: String,
     hits_full: bool,
     search: Option<Job<Vec<Hit>>>,
     suggest: Option<Job<(String, Vec<Hit>)>>,
@@ -542,7 +543,7 @@ fn cloud_request(site: &Site, opt: &pointcloud::Options) -> CloudRequest {
 #[derive(Clone, Debug, PartialEq)]
 enum CloudFrom {
     Page(Vec<AhnPart>),
-    Ribbon,
+    Ribbon(pointcloud::Options),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -786,11 +787,12 @@ mod cloud_choice_tests {
         let s = site();
         let key = request(&s, |_| {});
         assert_eq!(request(&s, |o| o.all_points = true), key);
-        let ribbon = CloudQuestion { from: CloudFrom::Ribbon, ..question(&key) };
+        let ribbon = CloudQuestion { from: CloudFrom::Ribbon(key.cloud.clone()), ..question(&key) };
         let others = [
             request(&s, |o| o.spacing = 0.5),
             request(&s, |o| o.edition = Edition::Ahn4),
             request(&s, |o| o.classes = Some(vec![2])),
+            request(&s, |o| o.include_noise = true),
             request(&Site { width: 640.0, ..s.clone() }, |_| {}),
             request(&Site { origin_e: s.origin_e + 700.0, ..s.clone() }, |_| {}),
             request(&Site { crs: "EPSG:25831".into(), ..s.clone() }, |_| {}),
@@ -1709,9 +1711,9 @@ impl App {
                 self.tab = Tab::Compare;
                 self.compare.start_with(path, draw);
             }
-            UiMsg::AskPointCloud { site, cloud, plan } => {
+            UiMsg::AskPointCloud { site, initial, cloud, plan } => {
                 self.tab = Tab::Ahn;
-                self.ahn.question = Some(CloudQuestion { request: cloud_request(&site, &cloud), plan, from: CloudFrom::Ribbon });
+                self.ahn.question = Some(CloudQuestion { request: cloud_request(&site, &initial), plan, from: CloudFrom::Ribbon(cloud) });
             }
             UiMsg::Klic(path) => {
                 self.tab = Tab::Nlcs;
@@ -1781,6 +1783,14 @@ impl App {
 
     fn location(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        if self.loc.search_crs != self.draft.crs {
+            self.loc.search_crs.clone_from(&self.draft.crs);
+            self.loc.search = None;
+            self.loc.suggest = None;
+            self.loc.hits.clear();
+            self.loc.hits_for.clear();
+            self.loc.typed_at = self.loc.popup.then(std::time::Instant::now);
+        }
         if let Some(r) = poll(&mut self.loc.search) {
             match r {
                 Ok(h) => {
@@ -1811,8 +1821,8 @@ impl App {
             } else if self.loc.suggest.is_none() {
                 self.loc.typed_at = None;
                 if q.chars().count() >= 3 && q != self.loc.hits_for {
-                    let q2 = q.clone();
-                    self.loc.suggest = Some(Job::spawn(tr("Suggesties…", "Suggestions…"), move |_| geocode::suggest(&q2).map(|h| (q2, h))));
+                    let (q2, system) = (q.clone(), self.draft.crs.clone());
+                    self.loc.suggest = Some(Job::spawn(tr("Suggesties…", "Suggestions…"), move |_| geocode::suggest(&q2, &system).map(|h| (q2, h))));
                 }
             }
         }
@@ -1883,6 +1893,7 @@ impl App {
                     );
                     field = Some(edit.rect);
                     if edit.changed() {
+                        self.loc.search = None;
                         self.loc.typed_at = Some(std::time::Instant::now());
                         self.loc.popup = !self.loc.query.trim().is_empty();
                         self.loc.highlight = None;
@@ -1896,7 +1907,7 @@ impl App {
                     }
                     if edit.has_focus() || edit.lost_focus() {
                         let (down, up, esc, enter) = ui.input(|i| (i.key_pressed(egui::Key::ArrowDown), i.key_pressed(egui::Key::ArrowUp), i.key_pressed(egui::Key::Escape), i.key_pressed(egui::Key::Enter)));
-                        let n = self.loc.hits.len();
+                        let n = if self.loc.hits_for == self.loc.query.trim() { self.loc.hits.len() } else { 0 };
                         if down && n > 0 {
                             self.loc.popup = true;
                             self.loc.highlight = Some(self.loc.highlight.map_or(0, |h| (h + 1).min(n - 1)));
@@ -1985,7 +1996,8 @@ impl App {
             let q = self.loc.query.trim().to_string();
             self.loc.popup = true;
             self.loc.typed_at = None;
-            self.loc.search = Some(Job::spawn(tr("Zoeken…", "Searching…"), move |_| geocode::search(&q)));
+            let system = self.draft.crs.clone();
+            self.loc.search = Some(Job::spawn(tr("Zoeken…", "Searching…"), move |_| geocode::search(&q, &system)));
         }
         if let Some(i) = pick {
             self.pick_hit(i);
@@ -2123,11 +2135,16 @@ impl App {
 
     fn pick_hit(&mut self, i: usize) {
         let Some(h) = self.loc.hits.get(i).cloned() else { return };
-        self.place_draft(|site| {
-            bridge::place(site, Place::Degrees { lon: h.lon, lat: h.lat, country: &h.country })?;
-            site.label = h.label.clone();
-            Ok(())
-        });
+        let at = match &h.projected {
+            Some((code, xy)) if *code == self.draft.crs => Place::Coordinates(*xy),
+            _ => Place::Degrees { lon: h.lon, lat: h.lat, country: &h.country },
+        };
+        if let Err(e) = bridge::place(&mut self.draft, at) {
+            self.err(e);
+            return;
+        }
+        self.draft.label = h.label.clone();
+        self.placed = true;
         self.map.center = [h.lon, h.lat];
         self.fit_pending = true;
         self.loc.query = h.label.clone();
@@ -3243,6 +3260,7 @@ impl App {
                         }
                     }
                 });
+                ui.checkbox(&mut o.cloud.include_noise, tr("Ook punten die AHN als ruis markeert (7 en 18)", "Include points marked as noise by AHN (7 and 18)"));
                 self.cloud_estimate(ui, &site, &o.cloud);
             });
         });
@@ -3366,18 +3384,20 @@ impl App {
     }
 
     fn answer_cloud(&mut self, q: CloudQuestion, answer: LimitAnswer) {
-        let ribbon = q.from == CloudFrom::Ribbon;
         let Some(all_points) = answer_all_points(answer) else {
-            if ribbon {
+            if matches!(q.from, CloudFrom::Ribbon(_)) {
                 bridge::push_info(tr("GIS_POINT_CLOUD geannuleerd.", "GIS_POINT_CLOUD cancelled."));
             }
             return;
         };
         let mut opt = hoogte::settings();
-        opt.cloud = q.request.cloud;
         match q.from {
-            CloudFrom::Page(parts) => self.start_ahn(q.request.site, opt, parts, all_points),
-            CloudFrom::Ribbon => {
+            CloudFrom::Page(parts) => {
+                opt.cloud = q.request.cloud;
+                self.start_ahn(q.request.site, opt, parts, all_points);
+            }
+            CloudFrom::Ribbon(cloud) => {
+                opt.cloud = cloud;
                 opt.cloud.all_points = all_points;
                 let s = q.request.site;
                 bridge::spawn_command(move || crate::report_ahn("GIS_POINT_CLOUD", hoogte::point_cloud(&s, &opt, &|_| {})));
