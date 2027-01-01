@@ -85,7 +85,7 @@ impl Rule {
 #[derive(Clone, Debug)]
 pub enum Repair {
     LayerStyle(String, Pen),
-    ByLayer(Vec<Handle>),
+    ByLayer(Rule, Vec<Handle>),
 }
 
 #[derive(Clone, Debug)]
@@ -496,7 +496,7 @@ pub fn check(doc: &CadDocument, opt: &Options) -> Report {
                     layer: name.clone(),
                     message: crate::lang::tr_format!("{} van {} element(en)", "{} of {} element(s)", list.len(), elements.len()),
                     handles: list.clone(),
-                    repair: Some(Repair::ByLayer(list.clone())),
+                    repair: Some(Repair::ByLayer(rule, list.clone())),
                 });
             }
         }
@@ -544,24 +544,29 @@ fn describe_lineweight(l: &LineWeight) -> String {
 
 pub fn repair(doc: &CadDocument, repairs: &[&Repair]) -> Result<String, String> {
     let mut layers = 0;
-    let mut wanted: std::collections::HashSet<Handle> = std::collections::HashSet::new();
+    let mut wanted: std::collections::HashMap<Handle, Vec<Rule>> = std::collections::HashMap::new();
     for r in repairs {
         match r {
             Repair::LayerStyle(layer, pen) => {
                 crate::bridge::restyle_layer(layer, pen)?;
                 layers += 1;
             }
-            Repair::ByLayer(h) => wanted.extend(h.iter().copied()),
+            Repair::ByLayer(rule, handles) => handles.iter().for_each(|handle| wanted.entry(*handle).or_default().push(*rule)),
         }
     }
     let mut changed: Vec<EntityType> = Vec::new();
     for e in doc.model_space_entities() {
-        if wanted.contains(&e.common().handle) {
+        if let Some(wrong) = wanted.get(&e.common().handle) {
             let mut e = e.clone();
-            crate::coloured::give(&mut e, Color::ByLayer);
-            let c = e.common_mut();
-            c.line_weight = LineWeight::ByLayer;
-            c.linetype = String::new();
+            if wrong.contains(&Rule::EntityColor) {
+                crate::coloured::give(&mut e, Color::ByLayer);
+            }
+            if wrong.contains(&Rule::EntityLineweight) {
+                e.common_mut().line_weight = LineWeight::ByLayer;
+            }
+            if wrong.contains(&Rule::EntityLinetype) {
+                e.common_mut().linetype = String::new();
+            }
             changed.push(e);
         }
     }
@@ -651,7 +656,7 @@ mod tests {
         }
         assert!(r.findings.iter().filter(|f| f.layer == good.name).all(|f| f.rule == Rule::TextHeight), "{:?}", r.findings);
         assert!(r.repairs().iter().any(|x| matches!(x, Repair::LayerStyle(name, _) if name == "B-XX-VH-OPENVERHARDING-G")));
-        assert!(r.repairs().iter().any(|x| matches!(x, Repair::ByLayer(h) if h.len() == 1)));
+        assert!(r.repairs().iter().any(|x| matches!(x, Repair::ByLayer(_, h) if h.len() == 1)));
         assert!(r.score() < 100.0 && r.score() > 0.0);
         assert!(markdown(&r, "test.dwg", &Options::default()).contains(crate::lang::tr("L4 Laagkleur", "L4 Layer colour")));
     }
@@ -687,6 +692,7 @@ mod tests {
 
         layer(&mut doc, "B-WE-GR-GRAS_GAZON-A", 62, 50, "Continuous");
         layer(&mut doc, "V-WE-RI-GWA_BOB-T25", 7, 35, "Continuous");
+        layer(&mut doc, "B-WE-OG-BEBOUWING_HUISNUMMER-T20", 7, 18, "Continuous");
         let wrong = check(&doc, &options);
         let weight = |mm| Pen { lineweight: Some(mm), ..Pen::default() };
         let repairs: Vec<(&str, &Pen)> = wrong.repairs().into_iter().filter_map(|r| match r { Repair::LayerStyle(name, pen) => Some((name.as_str(), pen)), _ => None }).collect();

@@ -328,7 +328,9 @@ pub fn pen(obj: &Object, status: Status, element: &str) -> Pen {
         _ => element
             .strip_prefix('T')
             .and_then(|class| class.strip_suffix('V').unwrap_or(class).parse::<f64>().ok())
-            .and_then(|class| text_class(class / 10.0))
+            .map(|class| class / 10.0)
+            .filter(|mm| crate::nlcs_check::TEXT_CLASSES.contains(mm))
+            .and_then(text_class)
             .map_or_else(Pen::default, |(color, lineweight)| Pen { color: Some(color), lineweight: Some(lineweight), linetype: continuous() }),
     }
 }
