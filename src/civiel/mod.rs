@@ -540,6 +540,10 @@ pub fn record(pairs: &[(&str, String)]) -> ExtendedDataRecord {
     bridge::object_data(pairs.iter().map(|(k, v)| (*k, v.clone())))
 }
 
+pub fn whole_record(pairs: &[(&str, String)]) -> Result<ExtendedDataRecord, String> {
+    bridge::whole_object_data(pairs.iter().map(|(k, v)| (*k, v.clone())))
+}
+
 pub fn data_value(e: &EntityType, key: &str) -> Option<String> {
     crate::object_data::value(e, key).map(str::to_owned)
 }
@@ -1210,7 +1214,7 @@ pub fn info() -> Result<String, String> {
         if let Some(name) = data_value(e, "lengteprofiel") {
             frames.push(json!({"handle": h(e), "naam": crate::lang::shown_name("lengteprofiel", "lengteprofiel", &name), "as": data_value(e, "as")}));
         } else if let Some(name) = data_value(e, "ontwerpprofiel") {
-            designs.push(json!({"handle": h(e), "naam": crate::lang::shown_name("ontwerpprofiel", "ontwerpprofiel", &name), "as": data_value(e, "as"), "pvi": data_value(e, "pvi")}));
+            designs.push(json!({"handle": h(e), "naam": crate::lang::shown_name("ontwerpprofiel", "ontwerpprofiel", &name), "as": data_value(e, "as"), "pvi": data_value(e, "pvi"), "fout": as_profiel::design_of(e).err()}));
         } else if data_value(e, "corridor").is_some() && matches!(e, EntityType::Polyline3D(_)) {
             corridors.push(json!({"handle": h(e), "naam": data_value(e, "corridor"), "sjabloon": data_value(e, "sjabloon")}));
         } else if let (Some(name), Some(al)) = (data_value(e, "as"), as_profiel::Alignment::from_entity(e)) {
@@ -1275,9 +1279,10 @@ pub fn info() -> Result<String, String> {
     };
     api::note("leveringen", deliveries);
     api::note("overlappingen", overlaps);
+    let notes = surveys + &as_profiel::unusable_designs(doc.model_space_entities());
     Ok(tr_format!(
-        "{} as(sen), {} lengteprofiel(en), {} ontwerpprofiel(en), {} corridor(s), {} meetpunten; terrein bestaand {}, ontwerp {}.{surveys}",
-        "{} alignment(s), {} long section(s), {} design profile(s), {} corridor(s), {} survey points; existing terrain {}, design {}.{surveys}",
+        "{} as(sen), {} lengteprofiel(en), {} ontwerpprofiel(en), {} corridor(s), {} meetpunten; terrein bestaand {}, ontwerp {}.{notes}",
+        "{} alignment(s), {} long section(s), {} design profile(s), {} corridor(s), {} survey points; existing terrain {}, design {}.{notes}",
         axes.len(),
         frames.len(),
         designs.len(),

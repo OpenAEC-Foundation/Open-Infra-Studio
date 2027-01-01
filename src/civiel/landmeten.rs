@@ -1025,8 +1025,8 @@ fn draw_codes_from(
             pairs.push(("bron", source.clone()));
         }
         let observed: Option<Vec<_>> = fig.indices.iter().map(|&i| observation(i).1.map(super::heights::observation_key)).collect();
-        if let Some(observed) = observed.map(|o| o.join(";")).filter(|o| super::heights::OBSERVATIONS.len() + 1 + o.len() <= 255) {
-            pairs.push((super::heights::OBSERVATIONS, observed));
+        if let Some(observed) = observed {
+            pairs.push((super::heights::OBSERVATIONS, observed.join(";")));
         }
         let mut e = if fig.indices.iter().all(|&i| points[i].z.is_some()) {
             let mut refs = HeightReferences::default();

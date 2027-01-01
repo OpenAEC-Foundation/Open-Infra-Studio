@@ -6,7 +6,7 @@ use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use ocs_plugin_api::host::{ExtendedDataRecord, XDataValue};
 use serde::{Deserialize, Serialize};
 
-use super::as_profiel::{design_z, fit_curves, Alignment, Pvi, Seg};
+use super::as_profiel::{design_z, Alignment, Pvi, Seg};
 use super::bladen::aligned;
 use super::{api, data_value, record, station, CivielOptions, Ctx};
 use crate::bridge;
@@ -607,20 +607,8 @@ impl ProfileMap {
     }
 }
 
-fn pvis_of(e: &EntityType) -> Option<Vec<Pvi>> {
-    let pts: Vec<(f64, f64)> = data_value(e, "pvi")?
-        .split(';')
-        .filter_map(|t| {
-            let (a, b) = t.split_once(':')?;
-            Some((a.parse().ok()?, b.parse().ok()?))
-        })
-        .collect();
-    let l: f64 = data_value(e, "boog_m").and_then(|v| v.parse().ok()).unwrap_or(0.0);
-    (pts.len() >= 2).then(|| fit_curves(&pts, l))
-}
-
 fn profile_map(doc: &CadDocument, design: &EntityType) -> Result<ProfileMap, String> {
-    let pvis = pvis_of(design).ok_or(tr("het ontwerpprofiel mist zijn PVI's (objectgegevens 'pvi')", "the design profile lacks its PVIs (object data 'pvi')"))?;
+    let pvis = super::as_profiel::design_of(design)?;
     let axis = data_value(design, "as").unwrap_or_default();
     let of_axis = |e: &EntityType| match data_value(design, "as_handle").and_then(|h| super::api::parse_handle(&h).ok()) {
         Some(h) => super::as_profiel::made_for(e, h, &axis),
@@ -641,10 +629,6 @@ fn profile_map(doc: &CadDocument, design: &EntityType) -> Result<ProfileMap, Str
         }
     }
     Ok(map)
-}
-
-fn design_line<'a>(doc: &'a CadDocument, axis: Handle, name: &str) -> Option<&'a EntityType> {
-    doc.model_space_entities().filter(|e| data_value(e, "ontwerpprofiel").is_some() && super::as_profiel::made_for(e, axis, name)).last()
 }
 
 fn grid(t: &super::terrein::Tin, step: f64) -> Vec<XY> {
@@ -793,7 +777,7 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     };
     let axis: Option<&EntityType> = axis.and_then(|h| doc.get_entity(h));
     let axis_name = axis.and_then(|e| data_value(e, "as")).unwrap_or_default();
-    let design: Option<&EntityType> = selected.iter().copied().find(|e| data_value(e, "ontwerpprofiel").is_some()).or_else(|| axis.and_then(|a| design_line(&doc, a.common().handle, &axis_name)));
+    let design: Option<&EntityType> = selected.iter().copied().find(|e| data_value(e, "ontwerpprofiel").is_some()).or_else(|| axis.and_then(|a| super::as_profiel::design_line(&doc, a.common().handle, &axis_name)));
     let points: Vec<&EntityType> = {
         let all: Vec<&EntityType> = doc.model_space_entities().filter(|e| crate::object_data::DrawingPoint::is_survey(e)).collect();
         let picked: Vec<&EntityType> = all.iter().copied().filter(|e| sel.contains(&e.common().handle)).collect();
@@ -981,7 +965,8 @@ pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, 
     api::note("bijgewerkt", updated);
     api::note("verwijderd", gone);
     api::note("ongewijzigd", same);
-    Ok(crate::lang::tr_format!("Labels bijgewerkt: {updated} bron(nen) opnieuw gelabeld, {gone} verwijderd (bron weg), {same} ongewijzigd.", "Labels updated: {updated} source(s) labelled again, {gone} removed (source gone), {same} unchanged."))
+    let unusable = super::as_profiel::unusable_designs(sources.iter().filter_map(|h| doc.get_entity(*h)));
+    Ok(crate::lang::tr_format!("Labels bijgewerkt: {updated} bron(nen) opnieuw gelabeld, {gone} verwijderd (bron weg), {same} ongewijzigd.{unusable}", "Labels updated: {updated} source(s) labelled again, {gone} removed (source gone), {same} unchanged.{unusable}"))
 }
 
 #[cfg(test)]

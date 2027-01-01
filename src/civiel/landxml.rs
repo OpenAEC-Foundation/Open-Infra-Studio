@@ -1023,7 +1023,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         for (key, value) in al.segs.first().into_iter().flat_map(|first| supplied(first.at(0.0).0)) {
             pairs.push((key, value));
         }
-        let d = record(&pairs);
+        let d = super::whole_record(&pairs)?;
         let mut e = EntityType::LwPolyline(poly);
         let c = e.common_mut();
         c.layer = axis_on.name.clone();
