@@ -260,9 +260,9 @@ def scenario_importeren(ocs, rap, l, nl):
 
 
 def scenario_bewerken(ocs, rap, l):
-    laag = next((n for n in ocs.layers() if n.startswith("B-XX-VH-") and n.endswith("-G")), None)
+    laag = next((n for n in ocs.layers() if n.startswith("B-WE-VH-") and n.endswith("-G")), None)
     if laag is None:
-        rap.stap("bewerken", l["id"], "BGT-laag gevonden", lambda: (False, "geen B-XX-VH-…-G laag"))
+        rap.stap("bewerken", l["id"], "BGT-laag gevonden", lambda: (False, "geen B-WE-VH-…-G laag"))
         return
     h = ocs.first(laag)
 
@@ -335,7 +335,7 @@ def scenario_bewerken(ocs, rap, l):
 def scenario_opslaan(ocs, rap, l):
     def opslaan_en_openen():
         totaal, lagen = ocs.entities(), sorted(ocs.layers())
-        laag = next((n for n in lagen if n.startswith("B-XX-OG-") and n.endswith("-G")), None) or next(n for n in lagen if n.startswith("B-"))
+        laag = next((n for n in lagen if n.startswith("B-WE-OG-") and n.endswith("-G")), None) or next(n for n in lagen if n.startswith("B-"))
         h = ocs.first(laag)
         xd = ocs.xdata(h)
         ocs.run("QSAVE")

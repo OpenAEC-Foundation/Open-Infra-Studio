@@ -532,7 +532,7 @@ def locked_drawing_from_before_ids(root):
         for e in doc["entities"]:
             send("xdata_set", protocol=1, document_id=doc["document_id"], request_id="strip-" + e["handle"],
                  handles=[e["handle"]], app="OPENINFRA_ID", data=[])
-        layers = sorted({e["layer"] for e in doc["entities"] if e["layer"].startswith("N-XX-RI-")})
+        layers = sorted({e["layer"] for e in doc["entities"] if e["layer"].startswith("N-WE-RI-")})
         for layer in layers:
             send("run", cmd=f"-LAYER LO {layer} ")
         send("save", path=str(path))
@@ -1589,7 +1589,7 @@ if __name__ == "__main__":
         print("available:", ", ".join(sorted(known)))
         sys.exit(2)
     if not wanted or "check" in wanted:
-        for destination, expected in [("RESEAUX", "N"), ("V-XX-RI-PERSLEIDING-G", "V")]:
+        for destination, expected in [("RESEAUX", "N"), ("V-WE-RI-PERSLEIDING-G", "V")]:
             with tempfile.TemporaryDirectory() as work:
                 check(Path(work), destination, expected)
     failed = []

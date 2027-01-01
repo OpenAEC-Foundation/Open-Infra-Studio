@@ -42,16 +42,24 @@ struct LayerPage {
     next: Option<String>,
 }
 
-pub(crate) fn hidden_layers() -> Result<HashSet<String>, String> {
-    let (mut hidden, mut after) = (HashSet::new(), None::<String>);
+fn layers() -> Result<Vec<LayerDef>, String> {
+    let (mut layers, mut after) = (Vec::new(), None::<String>);
     loop {
         let page: LayerPage = read(OP_DRAWING_LAYERS, after.map_or(json!({}), |after| json!({ "after": after })))?;
-        hidden.extend(page.layers.into_iter().filter(|layer| layer.off == Some(true) || layer.frozen == Some(true)).map(|layer| layer.name));
+        layers.extend(page.layers);
         after = page.next;
         if after.is_none() {
-            return Ok(hidden);
+            return Ok(layers);
         }
     }
+}
+
+pub(crate) fn hidden_layers() -> Result<HashSet<String>, String> {
+    Ok(layers()?.into_iter().filter(|layer| layer.off == Some(true) || layer.frozen == Some(true)).map(|layer| layer.name).collect())
+}
+
+pub(crate) fn all_layer_names() -> Result<Vec<String>, String> {
+    Ok(layers()?.into_iter().map(|layer| layer.name).collect())
 }
 
 #[cfg(test)]

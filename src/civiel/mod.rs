@@ -117,6 +117,14 @@ impl Default for CivielOptions {
 }
 
 pub fn settings() -> CivielOptions {
+    let mut o = as_chosen();
+    if let Ok(discipline) = crate::discipline::in_the_drawing(crate::discipline::DESIGN) {
+        o.nlcs.discipline = discipline.into();
+    }
+    o
+}
+
+pub(crate) fn as_chosen() -> CivielOptions {
     let mut o = store().lock().unwrap().clone();
     if let Some(style) = bridge::target().and_then(|t| style_of(t.tab_id)) {
         style.put_on(&mut o);
@@ -125,7 +133,7 @@ pub fn settings() -> CivielOptions {
 }
 
 pub fn plot_scale() -> f64 {
-    settings().nlcs.scale
+    as_chosen().nlcs.scale
 }
 
 pub fn set_plot_scale(scale: f64) -> Result<Option<String>, String> {
@@ -133,13 +141,13 @@ pub fn set_plot_scale(scale: f64) -> Result<Option<String>, String> {
         return Err(tr_format!("schaal 1:{scale} kan niet; geef een getal van 1 tot 1000000, zoals 50000 voor 1:50000", "scale 1:{scale} is not possible; give a number from 1 to 1000000, such as 50000 for 1:50000"));
     }
     let tab = bridge::target().ok_or(tr("geen tekening actief", "no active drawing"))?.tab_id;
-    let style = Style { scale, ..Style::of(&settings()) };
+    let style = Style { scale, ..Style::of(&as_chosen()) };
     styles().lock().unwrap().insert(tab, DrawingStyle { style: Some(style), in_the_drawing: false });
     write_style(tab)
 }
 
 pub fn set_settings(o: CivielOptions) {
-    change_settings(&settings(), o);
+    change_settings(&as_chosen(), o);
 }
 
 pub fn change_settings(before: &CivielOptions, mut after: CivielOptions) {
@@ -530,6 +538,10 @@ pub(crate) fn exaggeration_said(v: f64) -> String {
 
 pub fn record(pairs: &[(&str, String)]) -> ExtendedDataRecord {
     bridge::object_data(pairs.iter().map(|(k, v)| (*k, v.clone())))
+}
+
+pub fn whole_record(pairs: &[(&str, String)]) -> Result<ExtendedDataRecord, String> {
+    bridge::whole_object_data(pairs.iter().map(|(k, v)| (*k, v.clone())))
 }
 
 pub fn data_value(e: &EntityType, key: &str) -> Option<String> {
@@ -1202,7 +1214,7 @@ pub fn info() -> Result<String, String> {
         if let Some(name) = data_value(e, "lengteprofiel") {
             frames.push(json!({"handle": h(e), "naam": crate::lang::shown_name("lengteprofiel", "lengteprofiel", &name), "as": data_value(e, "as")}));
         } else if let Some(name) = data_value(e, "ontwerpprofiel") {
-            designs.push(json!({"handle": h(e), "naam": crate::lang::shown_name("ontwerpprofiel", "ontwerpprofiel", &name), "as": data_value(e, "as"), "pvi": data_value(e, "pvi")}));
+            designs.push(json!({"handle": h(e), "naam": crate::lang::shown_name("ontwerpprofiel", "ontwerpprofiel", &name), "as": data_value(e, "as"), "pvi": data_value(e, "pvi"), "fout": as_profiel::design_of(e).err()}));
         } else if data_value(e, "corridor").is_some() && matches!(e, EntityType::Polyline3D(_)) {
             corridors.push(json!({"handle": h(e), "naam": data_value(e, "corridor"), "sjabloon": data_value(e, "sjabloon")}));
         } else if let (Some(name), Some(al)) = (data_value(e, "as"), as_profiel::Alignment::from_entity(e)) {
@@ -1267,9 +1279,10 @@ pub fn info() -> Result<String, String> {
     };
     api::note("leveringen", deliveries);
     api::note("overlappingen", overlaps);
+    let notes = surveys + &as_profiel::unusable_designs(doc.model_space_entities());
     Ok(tr_format!(
-        "{} as(sen), {} lengteprofiel(en), {} ontwerpprofiel(en), {} corridor(s), {} meetpunten; terrein bestaand {}, ontwerp {}.{surveys}",
-        "{} alignment(s), {} long section(s), {} design profile(s), {} corridor(s), {} survey points; existing terrain {}, design {}.{surveys}",
+        "{} as(sen), {} lengteprofiel(en), {} ontwerpprofiel(en), {} corridor(s), {} meetpunten; terrein bestaand {}, ontwerp {}.{notes}",
+        "{} alignment(s), {} long section(s), {} design profile(s), {} corridor(s), {} survey points; existing terrain {}, design {}.{notes}",
         axes.len(),
         frames.len(),
         designs.len(),

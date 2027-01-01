@@ -861,7 +861,7 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         if !gaps.is_empty() {
             out.warnings.push(trf!("as {}: de delen sluiten niet aan; een rechte vult het gat: {}", "alignment {}: the parts do not meet; a straight line fills the gap: {}", name, first_few(&gaps, ", ")));
         }
-        let id = al.attribute("oID").map(str::to_owned);
+        let id = al.attribute("oID").map(str::trim).filter(|id| !id.is_empty()).map(str::to_owned);
         out.alignments.push(XmlAlignment { name, id, start, segs, spirals });
         Ok(())
         })();
@@ -1006,11 +1006,32 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     let axes_doc = if x.alignments.is_empty() { None } else { Some(super::document(&["as"], &[])?) };
     let mut revised: Vec<((Handle, Alignment), EntityType, EntityType, String, Out)> = Vec::new();
     let mut axis_handles: Vec<Option<Handle>> = Vec::new();
-    for a in &x.alignments {
+    let supplied_axes = {
+        let asked: Vec<(&str, Option<&str>)> = x.alignments.iter().map(|a| (a.name.as_str(), a.id.as_deref())).collect();
+        axes_doc.as_ref().map(|doc| super::as_profiel::axes_supplied(doc, &asked, ctx.opt.nlcs.status)).transpose()?.unwrap_or_default()
+    };
+    use super::as_profiel::Supplied;
+    for (a, supplied_axis) in x.alignments.iter().zip(supplied_axes) {
         let al = Alignment { name: a.name.clone(), start: a.start, segs: a.segs.iter().map(|s| map_segment(s, |p| ctx.drawn_at(Metric::from_metres(p)), ctx.f)).collect() };
-        let found = match &axes_doc {
-            Some(doc) => super::as_profiel::axis_to_revise(doc, &a.name, Some(ctx.opt.nlcs.status))?.0,
-            None => None,
+        let found = match supplied_axis {
+            Supplied::Again(h, standing) => Some((h, standing)),
+            Supplied::New => None,
+            Supplied::BesideNamesakes { standing, .. } if standing.is_empty() => {
+                x.warnings.push(crate::lang::tr_format!(
+                    "het bestand heeft meer assen {} dan de tekening: een ervan heeft de bestaande as herzien, deze is als nieuwe as getekend",
+                    "the file has more alignments {} than the drawing: one of them revised the alignment that was there, this one is drawn as a new one",
+                    a.name
+                ));
+                None
+            }
+            Supplied::BesideNamesakes { standing, layers } => {
+                x.warnings.push(crate::lang::tr_format!(
+                    "de tekening had al een andere as {} ({standing}) met een ander of zonder oID: die staat er nog in, naast de nieuwe. Vervangt de nieuwe de oude, ontgrendel dan eerst laag {layers} en wis {standing}",
+                    "the drawing already had another alignment {} ({standing}), and the oIDs do not match: it is still there, beside the new one. If the new one replaces the old one, unlock layer {layers} first and then erase {standing}",
+                    a.name
+                ));
+                None
+            }
         };
         let old = match &found {
             Some((h, _)) => crate::bridge::entities(&[*h])?.into_iter().flatten().next(),
@@ -1023,7 +1044,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         for (key, value) in al.segs.first().into_iter().flat_map(|first| supplied(first.at(0.0).0)) {
             pairs.push((key, value));
         }
-        let d = record(&pairs);
+        let d = super::whole_record(&pairs)?;
         let mut e = EntityType::LwPolyline(poly);
         let c = e.common_mut();
         c.layer = axis_on.name.clone();
@@ -1607,7 +1628,7 @@ mod tests {
             let target = crate::bridge::Target { sender: drawing.clone(), tab_id: 143_303, unit_factor: 1.0, doc_path: None, writes: Default::default() };
             let options = super::super::CivielOptions { point_labels: false, ..Default::default() };
             crate::bridge::with_command_context(target, None, None, || import(&path, &options, &super::super::levering::Choice::Default, &[], &|_| {}).unwrap());
-            let group = "LandXML B-XX-AM-AS-G B-XX-OG-GRENS-G B-XX-OG-HOOGTEPUNT-S B-XX-OG-TRIANGULATIE-G";
+            let group = "LandXML B-WE-AM-AS-G B-WE-OG-GRENS-G B-WE-OG-HOOGTEPUNT-S B-WE-OG-TRIANGULATIE-G";
             assert_eq!(*drawing.log.lock().unwrap(), ["begin", "record", "record", "record", &format!("LAYERGROUP ADD {group}"), &format!("LAYERGROUP NEW {group}"), "draw order", "end"]);
         });
     }

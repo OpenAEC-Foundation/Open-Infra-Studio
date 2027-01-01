@@ -226,7 +226,7 @@ pub fn spot_heights(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) ->
     };
     let step = detail.map_or(step, |d| d.used);
     let to = grid_to_drawing(site, &crs, f)?;
-    let o = &opt.nlcs;
+    let o = &opt.nlcs.clone().following(crate::discipline::HEIGHTS)?;
     let k = o.scale / 1000.0 * f;
     let (s_spec, t_spec) = (spot_layer(&src, o, Element::S)?, spot_layer(&src, o, Element::T)?);
     let rect = site.drawing_rect(f);
@@ -285,7 +285,7 @@ pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -
     let min_length = (8.0 * grid.cell).max(10.0);
     let lines = terrain::contours(&grid, &levels, min_length);
     let to = grid_to_drawing(site, &src.crs, f)?;
-    let o = &opt.nlcs;
+    let o = &opt.nlcs.clone().following(crate::discipline::HEIGHTS)?;
     let k = o.scale / 1000.0 * f;
     let minor = layer("OG", "HOOGTELIJN_MINOR", o, Element::G)?;
     let major = layer("OG", "HOOGTELIJN_MAJOR", o, Element::G)?;
@@ -392,7 +392,7 @@ pub fn profile(site: &Site, route: &[XY], at: XY, opt: &AhnOptions, progress: &d
     let with_surface = top_source.is_some();
     let stations = src.profile(&pts, opt.step, top_source.as_ref(), progress)?;
     progress(tr("Profiel tekenen…", "Drawing the profile…").into());
-    let o = &opt.nlcs;
+    let o = &opt.nlcs.clone().following(crate::discipline::HEIGHTS)?;
     let k = o.scale / 1000.0 * f;
     let name = free_letter();
     let zs: Vec<f64> = stations.iter().flat_map(|s| [s.ground, s.surface]).flatten().collect();
