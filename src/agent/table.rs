@@ -336,7 +336,7 @@ const STATUS: Arg = k("status", "STATUS", Ty::Choice(&["B", "N", "T", "V"]), "NL
 const STYLE: Ty = Ty::Choice(&["mooi", "maquette", "realistisch", "nlcs"]);
 const BRO: Ty = Ty::Choice(&["alles", "sonderingen", "boringen"]);
 
-const SOIL_LAYERS: Arg = k("layers", "LAGEN", Ty::Pairs, "Horizontal layers [[top m NAP, unit code], …] from high to low (codes: CIV_SOIL_UNITS); empty: soil model or BRO");
+const SOIL_LAYERS: Arg = k("layers", "LAGEN", Ty::Pairs, "Horizontal layers [[top m NAP, unit code], …] from high to low (codes: CIV_SOIL_UNITS, for slope stability also a name of your own with g, gsat, c and phi in overrides); empty: soil model or BRO");
 const SOIL_BASE: Arg = k("base", "BASIS", Ty::Num, "Bottom of the given layers (m NAP)");
 const SOIL_MODEL: Arg = k("model", "MODEL", Ty::Text, "Name of a soil model kept by CIV_SOIL_PROFILE; empty: the nearest, else the BRO");
 const SOIL_OVERRIDES: Arg = k("overrides", "GROND", Ty::Soil, "Per unit code: g, gsat, c, phi, cp, cs, cppre, cspre, cr, rr, ca, cc and e0 (always together), cv (m²/s), pop (kPa)");
@@ -382,6 +382,7 @@ const SLOPE_STABILITY_ARGS: &[Arg] = &[
     k("surface", "OPPERVLAK", Ty::Choice(&["AUTO", "B", "N"]), "Surface of the section"),
     k("min_depth", "MINDIEPTE", Ty::Num, "Shallowest slip circle (m)"),
     k("extend", "VERLENG", Ty::Colon(2), "Metres to lengthen the section [at the start, at the end], 0 to 500 each"),
+    k("estimated", "SCHATTING", Ty::Text, "Names of layers whose values are estimates still to be checked, with ; between them; the drawn section marks them"),
     NAME,
     AT,
     SOIL_LAYERS,

@@ -5,6 +5,7 @@ pub mod section;
 pub mod settlement;
 pub mod soil;
 pub mod stability;
+pub mod window;
 
 use std::collections::BTreeMap;
 
@@ -12,6 +13,7 @@ use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVertica
 use ocs_plugin_api::host::codec::{Color, EntityType};
 use ocs_plugin_api::host::ExtendedDataRecord;
 
+use super::api::Args;
 use super::Ctx;
 use crate::gis::bro::{self, Kind};
 use crate::gis::crs::XY;
@@ -161,6 +163,33 @@ pub struct SoilArgs {
     pub kinds: Vec<Kind>,
     pub radius: f64,
     pub min_layer: f64,
+}
+
+pub const SOIL_KEYS: [&str; 7] = ["LAGEN", "BASIS", "MODEL", "GROND", "BRON", "STRAAL", "MINLAAG"];
+
+impl SoilArgs {
+    pub fn of(args: &Args, radius: f64) -> Result<Self, String> {
+        let overrides = soil::parse_overrides(args.str("GROND").unwrap_or(""))?;
+        let choice = match args.str("LAGEN") {
+            Some(l) => SoilChoice::Layers(model::parse_layers(l, &overrides)?, args.f64("BASIS")?),
+            None => SoilChoice::Model(args.str("MODEL").map(str::to_string)),
+        };
+        let in_a_layer = |code: &String| matches!(&choice, SoilChoice::Layers(tops, _) if tops.iter().any(|(_, unit)| unit == code));
+        if let Some(code) = overrides.keys().find(|code| soil::row(code).is_none() && !in_a_layer(code)) {
+            return Err(soil::unknown_code(code));
+        }
+        Ok(Self {
+            choice,
+            overrides,
+            kinds: super::ondergrond::kinds(args.str("BRON"))?,
+            radius: args.f64("STRAAL")?.unwrap_or(radius).clamp(1.0, 1000.0),
+            min_layer: args.f64("MINLAAG")?.unwrap_or(0.3).clamp(0.0, 5.0),
+        })
+    }
+
+    pub fn only_known_units(&self) -> Result<(), String> {
+        self.overrides.keys().find(|code| soil::row(code).is_none()).map_or(Ok(()), |code| Err(soil::unknown_code(code)))
+    }
 }
 
 pub fn subsoil(ctx: &Ctx, args: &SoilArgs, near: &[Metric], as_line: bool, progress: &dyn Fn(String)) -> Result<Subsoil, String> {
@@ -318,7 +347,7 @@ pub fn num(v: f64, decimals: usize) -> String {
 }
 
 pub fn unit_line(code: &str, p: &soil::Params) -> String {
-    let name = soil::row(code).map(|r| r.label()).unwrap_or(code);
+    let name = soil::name(code);
     let cs = p.cs.map(|c| format!(", C's {}", num(c, 0))).unwrap_or_default();
     format!("{name} — γ {}/{} kN/m³, φ' {}°, c' {} kPa, C'p {}{cs}", num(p.gamma, 1), num(p.gamma_sat, 1), num(p.phi, 1), num(p.c, 1), num(p.cp, 0))
 }

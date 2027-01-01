@@ -50,9 +50,9 @@ class InfraMcpTest(unittest.TestCase):
     def test_geotechnics_command_lines(self):
         with patch.object(mcp.OCS, 'run', return_value={'ok': True}) as run:
             mcp.t_slope_stability({'line': '1A', 'layers': [[0, 'klei_schoon_slap'], [-3, 'zand_schoon_vast']], 'base': -20,
-                                   'overrides': {'veen_slap': {'c': 2, 'phi': 17}}, 'load': [13, 2, 6], 'phreatic': -1.2, 'extend': [0, 30]})
+                                   'overrides': {'veen_slap': {'c': 2, 'phi': 17}}, 'load': [13, 2, 6], 'phreatic': -1.2, 'extend': [0, 30], 'estimated': 'veen_slap'})
             cmd = run.call_args.args[0]
-            for part in ('CIV_SLOPE_STABILITY', 'LIJN=1A', 'FREATISCH=-1.2', 'BELASTING=13:2:6', 'VERLENG=0:30', 'LAGEN=0:klei_schoon_slap;-3:zand_schoon_vast', 'BASIS=-20', 'GROND=veen_slap:c=2,phi=17'):
+            for part in ('CIV_SLOPE_STABILITY', 'LIJN=1A', 'FREATISCH=-1.2', 'BELASTING=13:2:6', 'VERLENG=0:30', 'SCHATTING=veen_slap', 'LAGEN=0:klei_schoon_slap;-3:zand_schoon_vast', 'BASIS=-20', 'GROND=veen_slap:c=2,phi=17'):
                 self.assertIn(part, cmd)
             mcp.t_settlement({'area': [[1, 2], [3, 4], [5, 6]], 'height': 1.5, 'years': 30, 'method': 'terzaghi'})
             cmd = run.call_args.args[0]

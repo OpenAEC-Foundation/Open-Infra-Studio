@@ -1,0 +1,566 @@
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use ocs_plugin_api::dialog::DialogValue as Value;
+use ocs_plugin_api::host::codec::Handle;
+use serde::{Deserialize, Serialize};
+
+use super::super::section::{self, Calculation, Place, Profile, Request};
+use super::super::{num, soil, tf};
+use super::Values;
+use crate::civiel::api::{self, Args};
+use crate::civiel::grading::number;
+use crate::civiel::CivielOptions;
+use crate::gis::crs::XY;
+use crate::hoogte::nap;
+use crate::lang::{tr, DecimalMark};
+
+pub(super) const STRAIGHT: usize = 0;
+pub(super) const LEVEL: usize = 1;
+pub(super) const POINTS: usize = 2;
+const NOT_CHOSEN: usize = 3;
+const TOP: usize = 1;
+const STRENGTH: usize = 2;
+pub(super) const LAYER_TEXTS: [&str; 6] = ["name", "top", "gamma", "sat", "c", "phi"];
+const SECTION_TEXTS: [&str; 5] = ["station", "width_left", "width_right", "longer_left", "longer_right"];
+const INPUT_TEXTS: [&str; 9] = ["base", "left", "right", "inside", "points", "load", "from", "to", "depth"];
+const SET_TEXTS: [&str; 1] = ["set_name"];
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Change {
+    Nothing,
+    Input,
+    Section,
+}
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+pub(super) struct Layer {
+    pub fields: [String; 6],
+    pub estimated: [bool; 4],
+    #[serde(default)]
+    pub typical: usize,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct LayerSet {
+    layers: Vec<Layer>,
+    base: String,
+}
+
+#[derive(Clone)]
+pub(super) struct Form {
+    tab: Option<u64>,
+    pub line: Option<Handle>,
+    pub across: bool,
+    texts: BTreeMap<&'static str, String>,
+    pub water: usize,
+    pub method: usize,
+    pub layers: Vec<Layer>,
+    pub selected: usize,
+    pub known: Values,
+    sets: BTreeMap<String, LayerSet>,
+    pub set: usize,
+    pub profile: Option<Arc<Profile>>,
+    pub older: Vec<String>,
+    pub problem: Option<String>,
+    pub failed: Option<String>,
+    pub sampling: bool,
+    pub calculating: bool,
+    pub draw_early: bool,
+    pub result: Option<(CivielOptions, Arc<Calculation>)>,
+    pub run: u64,
+}
+
+impl Default for Form {
+    fn default() -> Self {
+        let settings = crate::civiel::settings();
+        Self {
+            tab: None,
+            line: None,
+            across: false,
+            texts: BTreeMap::from([("depth", typed(0.5)), ("width_left", typed(settings.left)), ("width_right", typed(settings.right))]),
+            water: NOT_CHOSEN,
+            method: 0,
+            layers: vec![Layer::default(), Layer::default()],
+            selected: 0,
+            known: Values::new(),
+            sets: read_sets(),
+            set: 0,
+            profile: None,
+            older: Vec::new(),
+            problem: None,
+            failed: None,
+            sampling: false,
+            calculating: false,
+            draw_early: false,
+            result: None,
+            run: 0,
+        }
+    }
+}
+
+fn typed(v: f64) -> String {
+    v.to_string().with_decimal_mark()
+}
+
+fn value(text: &str) -> Option<f64> {
+    number(text).ok().filter(|v| v.is_finite())
+}
+
+fn sets_file() -> PathBuf {
+    crate::gis::servers::config_dir().join("slope-layers.json")
+}
+
+fn read_sets() -> BTreeMap<String, LayerSet> {
+    std::fs::read_to_string(sets_file()).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+}
+
+fn write_sets(sets: &BTreeMap<String, LayerSet>) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(sets).map_err(|e| e.to_string())?;
+    let file = sets_file();
+    let fresh = file.with_extension("new");
+    std::fs::create_dir_all(crate::gis::servers::config_dir()).and_then(|()| std::fs::write(&fresh, text)).and_then(|()| std::fs::rename(&fresh, &file)).map_err(|e| e.to_string())
+}
+
+pub(super) fn typical_names() -> Vec<String> {
+    std::iter::once(tr("kies…", "choose…").to_string()).chain(soil::TABLE.iter().map(|r| r.label().to_string())).collect()
+}
+
+impl Layer {
+    pub fn cells(&self, first: bool) -> [String; 6] {
+        let mut cells = self.fields.clone();
+        if first {
+            cells[TOP] = tr("maaiveld", "ground").into();
+        }
+        cells
+    }
+
+    fn origin(&self) -> &'static str {
+        if self.is_estimated() {
+            tr("≈ schatting", "≈ estimate")
+        } else if self.fields[STRENGTH..].iter().all(String::is_empty) {
+            ""
+        } else {
+            tr("opgegeven", "given")
+        }
+    }
+
+    fn take(&mut self, values: &Values, first: bool) {
+        let checked = self.is_checked();
+        for (n, key) in LAYER_TEXTS.iter().enumerate().filter(|(n, _)| !(first && *n == TOP)) {
+            if let Some(Value::Text(now)) = values.get(*key).filter(|now| **now != Value::Text(self.fields[n].clone())) {
+                self.fields[n] = now.clone();
+                if n >= STRENGTH {
+                    self.estimated[n - STRENGTH] = false;
+                }
+            }
+        }
+        match values.get("checked") {
+            Some(Value::Bool(now)) if *now != checked => self.estimated = [!now; 4],
+            _ => {}
+        }
+        match values.get("typical") {
+            Some(Value::Choice { index, .. }) if *index != self.typical => {
+                self.typical = *index;
+                self.take_typical_values();
+            }
+            _ => {}
+        }
+    }
+
+    pub fn is_checked(&self) -> bool {
+        self.typical > 0 && !self.is_estimated()
+    }
+
+    pub fn is_estimated(&self) -> bool {
+        self.estimated.contains(&true)
+    }
+
+    pub fn take_typical_values(&mut self) {
+        let Some(row) = self.typical.checked_sub(1).and_then(|i| soil::TABLE.get(i)) else { return };
+        let p = row.params();
+        if self.fields[0].trim().is_empty() {
+            self.fields[0] = row.label().into();
+        }
+        for (field, v) in self.fields[STRENGTH..].iter_mut().zip([p.gamma, p.gamma_sat, p.c, p.phi]) {
+            *field = typed(v);
+        }
+        self.estimated = [true; 4];
+    }
+
+    fn strength(&self) -> Result<[f64; 4], String> {
+        let missing = || tr("vul γ, γsat, c' en φ' in", "fill in γ, γsat, c' and φ'").to_string();
+        let mut values = [0.0; 4];
+        for (v, field) in values.iter_mut().zip(&self.fields[STRENGTH..]) {
+            *v = value(field).ok_or_else(missing)?;
+        }
+        let [gamma, sat, c, phi] = values;
+        if gamma <= 0.0 || sat < gamma {
+            return Err(tr("γ moet groter zijn dan 0 en γsat minstens γ", "γ must be above 0 and γsat at least γ").into());
+        }
+        if c < 0.0 || !(0.0..90.0).contains(&phi) {
+            return Err(tr("c' mag niet negatief zijn en φ' ligt tussen 0 en 90°", "c' cannot be negative and φ' lies between 0 and 90°").into());
+        }
+        Ok(values)
+    }
+}
+
+impl Form {
+    pub fn forget_section(&mut self) {
+        self.sets = read_sets();
+        self.line = None;
+        self.profile = None;
+        self.result = None;
+        self.older.clear();
+        self.next_run();
+    }
+
+    pub fn choose(&mut self, tab: Option<u64>, line: Handle, across: bool, station: f64) {
+        if (self.tab, self.line) != (tab, Some(line)) {
+            self.across = across;
+            for key in ["left", "right", "inside", "points", "load", "from", "to", "longer_left", "longer_right"] {
+                self.texts.remove(key);
+            }
+            self.water = NOT_CHOSEN;
+        }
+        self.tab = tab;
+        self.line = Some(line);
+        self.texts.insert("station", typed((station * 100.0).round() / 100.0));
+    }
+
+    pub fn next_run(&mut self) -> u64 {
+        self.run += 1;
+        self.sampling = false;
+        self.calculating = false;
+        self.draw_early = false;
+        self.result = None;
+        self.failed = None;
+        self.run
+    }
+
+    pub fn text(&self, key: &str) -> &str {
+        self.texts.get(key).map_or("", String::as_str)
+    }
+
+    fn number(&self, key: &str) -> Option<f64> {
+        value(self.text(key))
+    }
+
+    pub fn read(&mut self, values: &Values) -> Change {
+        let mut change = Change::Nothing;
+        let mut take = |keys: &[&'static str], means: Change| {
+            for key in keys {
+                if let Some(Value::Text(now)) = values.get(*key) {
+                    if self.texts.get(key).map_or("", String::as_str) != now {
+                        self.texts.insert(key, now.clone());
+                        change = means;
+                    }
+                }
+            }
+        };
+        take(&SET_TEXTS, Change::Nothing);
+        take(&INPUT_TEXTS, Change::Input);
+        take(&SECTION_TEXTS, Change::Section);
+        let chosen = |key: &str, now: usize| match values.get(key) {
+            Some(Value::Choice { index, .. }) => *index,
+            _ => now,
+        };
+        self.set = chosen("set", self.set);
+        let inputs = (chosen("water", self.water), chosen("method", self.method));
+        if inputs != (self.water, self.method) {
+            (self.water, self.method) = inputs;
+            change = Change::Input;
+        }
+        let across = chosen("across", usize::from(self.across)) == 1;
+        if across != self.across {
+            self.across = across;
+            change = Change::Section;
+        }
+        let first = self.selected == 0;
+        let layer = &mut self.layers[self.selected];
+        let before = layer.clone();
+        layer.take(values, first);
+        if *layer != before && change == Change::Nothing {
+            change = Change::Input;
+        }
+        self.known = values.clone();
+        change
+    }
+
+    pub fn add_layer(&mut self) {
+        self.selected += 1;
+        self.layers.insert(self.selected, Layer::default());
+    }
+
+    pub fn remove_layer(&mut self, row: usize) {
+        if row < self.layers.len() {
+            self.layers.remove(row);
+        }
+        if self.layers.is_empty() {
+            self.layers.push(Layer::default());
+        }
+        if row < self.selected {
+            self.selected -= 1;
+        }
+        self.select(self.selected);
+    }
+
+    pub fn select(&mut self, row: usize) {
+        self.selected = row.min(self.layers.len() - 1);
+    }
+
+    pub fn layer(&self) -> &Layer {
+        &self.layers[self.selected]
+    }
+
+    pub fn rows(&self) -> Vec<Vec<String>> {
+        let row = |(i, layer): (usize, &Layer)| {
+            let mark = if i == self.selected { "▸" } else { "" };
+            std::iter::once(mark.to_string()).chain(layer.cells(i == 0)).chain([layer.origin().to_string()]).collect()
+        };
+        self.layers.iter().enumerate().map(row).collect()
+    }
+
+    pub fn layer_values(&self) -> Values {
+        let layer = self.layer();
+        let typical = Value::Choice { index: layer.typical, text: typical_names()[layer.typical].clone() };
+        let texts = LAYER_TEXTS.iter().zip(layer.cells(self.selected == 0)).map(|(key, text)| (key.to_string(), Value::Text(text)));
+        texts.chain([("typical".into(), typical), ("checked".into(), Value::Bool(layer.is_checked())), ("layers".into(), Value::Table(self.rows()))]).collect()
+    }
+
+    pub fn place(&self) -> Result<Place, String> {
+        let line = self.line.ok_or_else(|| tr("Kies een lijn of as.", "Pick a line or alignment.").to_string())?;
+        if !self.across {
+            return Ok(Place::Line(Some(line)));
+        }
+        let station = self.number("station").ok_or_else(|| tr("Vul de kilometrering in.", "Enter the station.").to_string())?;
+        let width = |key| self.number(key).filter(|w| (0.5..=1000.0).contains(w)).ok_or_else(|| tr("Geef links en rechts een breedte van 0,5 tot 1000 m.", "Enter a width of 0.5 to 1000 m left and right.").to_string());
+        Ok(Place::Axis { axis: Some(line), station, left: width("width_left")?, right: width("width_right")? })
+    }
+
+    pub fn extension(&self) -> Result<XY, String> {
+        let one = |key| match self.text(key).trim() {
+            "" => Ok(0.0),
+            _ => self.number(key).filter(|m| (0.0..=500.0).contains(m)).ok_or_else(|| tr("Verlengen kan met 0 tot 500 m.", "The section can be lengthened by 0 to 500 m.").to_string()),
+        };
+        Ok([one("longer_left")?, one("longer_right")?])
+    }
+
+    pub fn lengthen(&mut self) {
+        let Some((_, calculation)) = &self.result else { return };
+        let [left, right] = calculation.extension;
+        self.texts.insert("longer_left", typed(left));
+        self.texts.insert("longer_right", typed(right));
+    }
+
+    pub fn options(&self) -> CivielOptions {
+        crate::civiel::settings()
+    }
+
+    pub fn surface(&self) -> Option<&[XY]> {
+        self.profile.as_ref().map(|p| p.surface.as_slice())
+    }
+
+    pub fn tops(&self) -> Vec<Option<f64>> {
+        let highest = self.surface().map(|s| s.iter().map(|p| p[1]).fold(f64::MIN, f64::max));
+        self.layers.iter().enumerate().map(|(i, layer)| if i == 0 { highest.map(|z| (z * 100.0).ceil() / 100.0) } else { value(&layer.fields[1]) }).collect()
+    }
+
+    pub fn base(&self) -> Option<f64> {
+        self.number("base")
+    }
+
+    fn soil(&self) -> Result<Vec<(&'static str, String)>, String> {
+        let about = |i: usize, why: &str| tf!("Laag {}: {why}.", "Layer {}: {why}.", i + 1);
+        let mut given: BTreeMap<String, [f64; 4]> = BTreeMap::new();
+        let mut estimated = Vec::new();
+        let mut layers = Vec::new();
+        let mut above = f64::INFINITY;
+        for (i, (layer, top)) in self.layers.iter().zip(self.tops()).enumerate() {
+            let name = layer.fields[0].trim();
+            if name.is_empty() {
+                return Err(about(i, tr("geef een naam", "enter a name")));
+            }
+            if name.contains([';', ':', '"']) {
+                return Err(about(i, tr("de naam mag geen ; : of \" bevatten", "the name cannot contain ; : or \"")));
+            }
+            let top = top.ok_or_else(|| about(i, tr("vul de bovenkant in", "enter the top")))?;
+            if top >= above {
+                return Err(about(i, tr("de bovenkant moet lager liggen dan die van de laag erboven", "the top must be below the top of the layer above")));
+            }
+            above = top;
+            let values = layer.strength().map_err(|why| about(i, &why))?;
+            let code = soil::code(name);
+            if given.insert(code.clone(), values).is_some_and(|earlier| earlier != values) {
+                return Err(about(i, tr("een andere laag met deze naam heeft andere waarden", "another layer with this name has other values")));
+            }
+            if layer.is_estimated() && !estimated.contains(&code) {
+                estimated.push(code.clone());
+            }
+            layers.push(format!("{top}:{code}"));
+        }
+        let base = self.base().ok_or_else(|| tr("Vul de onderkant van de laatste laag in.", "Enter the base of the last layer.").to_string())?;
+        if base >= above || self.surface().is_some_and(|s| s.iter().any(|p| p[1] <= base)) {
+            return Err(tr("De onderkant moet onder alle lagen en onder het maaiveld liggen.", "The base must be below all layers and below the ground.").into());
+        }
+        let strength = given.iter().map(|(code, [g, sat, c, phi])| format!("{code}:g={g},gsat={sat},c={c},phi={phi}")).collect::<Vec<_>>().join(";");
+        let mut pairs = vec![("LAGEN", layers.join(";")), ("BASIS", base.to_string()), ("GROND", strength)];
+        if !estimated.is_empty() {
+            pairs.push(("SCHATTING", estimated.join(";")));
+        }
+        Ok(pairs)
+    }
+
+    pub fn levels(&self) -> Result<[Option<f64>; 2], String> {
+        let one = |key| match self.text(key).trim() {
+            "" => Ok(None),
+            _ => self.number(key).map(Some).ok_or_else(|| tr("Het buitenwater is geen getal.", "The outside water is not a number.").to_string()),
+        };
+        Ok([one("left")?, one("right")?])
+    }
+
+    pub fn water_line(&self) -> Result<Vec<XY>, String> {
+        let surface = self.surface().ok_or_else(|| tr("Wacht op het maaiveld.", "Waiting for the ground.").to_string())?;
+        let [first, last] = [surface[0], surface[surface.len() - 1]];
+        let sides = self.levels()?;
+        let line = match self.water {
+            STRAIGHT => straight_line(surface, sides)?,
+            LEVEL => {
+                let z = self.number("inside").ok_or_else(|| tr("Vul het grondwaterpeil in bij Waterlijn.", "Enter the groundwater level under Water line.").to_string())?;
+                vec![[first[0], z], [last[0], z]]
+            }
+            POINTS => {
+                let args = Args::of(&[("points", self.text("points").replace(' ', ""))]);
+                let points = args.pairs("POINTS").ok().flatten().filter(|p| p.len() > 1);
+                points.ok_or_else(|| tr("Geef de waterlijn als afstand:peil; afstand:peil.", "Enter the water line as distance:level; distance:level.").to_string())?.into_iter().map(|(x, z)| [x, z]).collect()
+            }
+            _ => return Err(tr("Kies het grondwater in de dijk bij Waterlijn.", "Choose the groundwater in the dike under Water line.").into()),
+        };
+        if line.windows(2).any(|p| p[1][0] <= p[0][0]) || line[0][0] > first[0] || line[line.len() - 1][0] < last[0] {
+            return Err(tf!("De waterlijn moet oplopen van {} tot {} m.", "The water line must run from {} to {} m.", num(first[0], 2), num(last[0], 2)));
+        }
+        for (side, [x, ground]) in [first, last].into_iter().enumerate() {
+            let z = section::level_at(&line, x);
+            let agrees = sides[side].map_or(z <= ground + 1e-8, |level| level > ground && (level - z).abs() < 1e-8);
+            if !agrees {
+                let side = if side == 0 { tr("links", "left") } else { tr("rechts", "right") };
+                return Err(tf!(
+                    "Het water klopt {side} niet: de waterlijn ligt daar op {} m en het maaiveld op {} m. Pas het buitenwater of de waterlijn aan.",
+                    "The water does not agree on the {side}: the water line is at {} m and the ground at {} m there. Change the outside water or the water line.",
+                    nap(z, 2), nap(ground, 2)
+                ));
+            }
+        }
+        Ok(line)
+    }
+
+    fn load(&self) -> Result<Option<String>, String> {
+        let given = ["load", "from", "to"];
+        if given.iter().all(|key| self.text(key).trim().is_empty()) {
+            return Ok(None);
+        }
+        let [x0, x1] = self.surface().map_or([f64::MIN, f64::MAX], |s| [s[0][0], s[s.len() - 1][0]]);
+        match given.map(|key| self.number(key)) {
+            [Some(q), Some(from), Some(to)] if q >= 0.0 && from < to && from >= x0 && to <= x1 => Ok(Some(format!("{q}:{from}:{to}"))),
+            _ => Err(tr("Bovenbelasting: vul kPa, van en tot in, binnen de doorsnede. Laat alle drie leeg als er geen is.", "Surcharge: enter kPa, from and to within the section. Leave all three empty for none.").into()),
+        }
+    }
+
+    pub fn load_extent(&self) -> [Option<f64>; 2] {
+        if self.surface().is_some() && matches!(self.load(), Ok(Some(_))) { [self.number("from"), self.number("to")] } else { [None, None] }
+    }
+
+    pub fn command(&self) -> Result<String, String> {
+        let place = self.place()?;
+        let mut pairs = self.soil()?;
+        let water = self.water_line()?;
+        let level = water.iter().all(|p| p[1] == water[0][1]);
+        pairs.push(("FREATISCH", if level { water[0][1].to_string() } else { section::spelled_line(&water) }));
+        pairs.extend(self.load()?.map(|load| ("BELASTING", load)));
+        pairs.push(("METHODE", if self.method == 1 { "fellenius" } else { "bishop" }.into()));
+        let depth = self.number("depth").filter(|d| (0.05..=20.0).contains(d)).ok_or_else(|| tr("Kies een minimale diepte van 0,05 tot 20 m.", "Choose a minimum depth of 0.05 to 20 m.").to_string())?;
+        pairs.push(("MINDIEPTE", depth.to_string()));
+        let extension = self.extension()?;
+        if extension != [0.0; 2] {
+            pairs.push(("VERLENG", format!("{}:{}", extension[0], extension[1])));
+        }
+        let options = pairs.iter().map(|(key, v)| format!("{key}={}", api::quoted(v))).collect::<Vec<_>>().join(" ");
+        Ok(format!("CIV_SLOPE_STABILITY {} {options}", place.spelled(self.line.unwrap_or(Handle::NULL))))
+    }
+
+    pub fn request(&self) -> Result<(CivielOptions, Arc<Profile>, Request), String> {
+        if let Some(why) = self.problem.clone() {
+            return Err(why);
+        }
+        let profile = self.profile.clone().ok_or_else(|| self.place().err().unwrap_or_else(|| tr("Het maaiveld wordt gelezen…", "Reading the ground…").into()))?;
+        let (options, request) = Request::of(&Args::of_a_line(&self.command()?), &self.options())?;
+        Ok((options, profile, request))
+    }
+
+    pub fn set_names(&self) -> Vec<String> {
+        self.sets.keys().cloned().collect()
+    }
+
+    pub fn open_set(&mut self) {
+        let Some((name, set)) = self.sets.iter().nth(self.set) else { return };
+        self.texts.insert("set_name", name.clone());
+        self.texts.insert("base", set.base.clone());
+        self.layers = set.layers.clone();
+        self.selected = 0;
+    }
+
+    pub fn save_set(&mut self) {
+        let name = self.text("set_name").trim().to_string();
+        if name.is_empty() {
+            self.failed = Some(tr("Geef de lagen een naam om ze te bewaren.", "Name these layers to save them.").into());
+            return;
+        }
+        let mut sets = read_sets();
+        sets.insert(name.clone(), LayerSet { layers: self.layers.clone(), base: self.text("base").into() });
+        self.keep_sets(sets);
+        self.set = self.sets.keys().position(|n| *n == name).unwrap_or(0);
+    }
+
+    pub fn remove_set(&mut self) {
+        let Some(name) = self.sets.keys().nth(self.set).cloned() else { return };
+        let mut sets = read_sets();
+        sets.remove(&name);
+        self.keep_sets(sets);
+        self.set = 0;
+    }
+
+    fn keep_sets(&mut self, sets: BTreeMap<String, LayerSet>) {
+        match write_sets(&sets) {
+            Ok(()) => {
+                self.sets = sets;
+                self.failed = None;
+            }
+            Err(why) => self.failed = Some(tf!("Bewaren is niet gelukt: {why}", "Could not save: {why}")),
+        }
+    }
+}
+
+fn straight_line(surface: &[XY], sides: [Option<f64>; 2]) -> Result<Vec<XY>, String> {
+    let (a, b) = (surface[0][0], surface[surface.len() - 1][0]);
+    let Some(z) = sides[0].or(sides[1]) else {
+        return Err(tr("Een rechte waterlijn vraagt buitenwater aan één kant. Kies anders een vast peil of eigen punten.", "A straight water line needs outside water on one side. Otherwise choose one level or your own points.").into());
+    };
+    let flat = [[a, z], [b, z]];
+    if sides[0] == sides[1] {
+        return Ok(flat.to_vec());
+    }
+    let shore = |reversed: bool, z: f64| {
+        let crosses = |p: &[XY]| {
+            let [low, high] = if reversed { [p[1], p[0]] } else { [p[0], p[1]] };
+            (low[1] < z && high[1] >= z).then(|| [low[0] + (high[0] - low[0]) * (z - low[1]) / (high[1] - low[1]), z])
+        };
+        let found = if reversed { surface.windows(2).rev().find_map(crosses) } else { surface.windows(2).find_map(crosses) };
+        found.ok_or_else(|| tr("Op dit peil ligt geen oever. Controleer het buitenwater.", "There is no shore at this level. Check the outside water.").to_string())
+    };
+    Ok(match sides {
+        [Some(left), Some(right)] => vec![[a, left], shore(false, left)?, shore(true, right)?, [b, right]],
+        [Some(left), None] => section::one_bank(surface, &flat, shore(false, left)?, 1.0),
+        _ => section::one_bank(surface, &flat, shore(true, z)?, -1.0),
+    })
+}

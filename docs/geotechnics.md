@@ -100,6 +100,17 @@ The keys are:
 The report keeps the source of every value. Overridden values are marked as
 "own values".
 
+Slope stability also takes soils of your own, with a name you choose. Each
+one needs `g`, `gsat`, `c` and `phi` in `GROND=`; `c` and `phi` may be 0:
+
+```
+CIV_SLOPE_STABILITY LIJN=2F1 LAGEN=6:Fill;1.5:U2 BASIS=-10
+                    GROND=Fill:g=18,gsat=19,c=5,phi=28;U2:g=14,gsat=15,c=4,phi=20
+```
+
+Values you have not checked yet go in `SCHATTING=name;name`. The drawing and
+the reply mark those soils as estimates.
+
 ## The soil model
 
 ### Classification
@@ -204,9 +215,35 @@ CIV_SOIL_PROFILE [LIJN=<handle>|AS=<handle>] [BRON=sonderingen|boringen|alles]
 CIV_SLOPE_STABILITY [LIJN=<handle> | AS=<handle> STATION=<m> [LINKS=] [RECHTS=]]
                 [FREATISCH=<m NAP> | FREATISCH=x:z;x:z;…] [BELASTING=kPa:from:to]
                 [METHODE=bishop|fellenius] [OPPERVLAK=AUTO|B|N] [MINDIEPTE=0.5] [VERLENG=left:right]
-                [LAGEN=top:code;… [BASIS=]] [MODEL=] [GROND=] [BRON=] [STRAAL=]
-                [NAAM=] [PLAATS=x,y] [ID=]
+                [LAGEN=top:code;… [BASIS=]] [MODEL=] [GROND=] [SCHATTING=name;name]
+                [BRON=] [STRAAL=] [NAAM=] [PLAATS=x,y] [ID=]
 ```
+
+### The window
+
+Without options the command opens a window. It starts with the selected line
+or alignment, or asks you to pick one, and shows the ground there.
+
+- **Section.** Along the line, or square to an alignment at a station.
+- **Soil layers.** Each layer runs from its top down to the next top, the
+  first from the ground. Click a layer in the list to fill it in above the
+  list. **+ Layer** adds one below it. Type the values, or take typical values.
+  Those stay marked **≈ estimate** until you change them or tick **checked**.
+  **Saved layers** keeps a set for the next section, on this computer.
+- **Water.** Give the outside water on each side, empty for dry. Choose the
+  groundwater in the dike under **Water line**: a straight line from the
+  outside water to the low side, one level, or your own points.
+- **Calculate** is available once everything is filled in. Until then the
+  reason stands beside it. Changing an input clears the result. What makes the
+  factor unreliable stands below it in orange. A factor marked **may be lower**
+  belongs to a slip that reaches the end or the base of the section, or to a
+  section with a hole in its ground.
+  A result of 2026.52.3 or older that stays in the drawing is named there too.
+- **Draw section** puts the result in the drawing, with the inputs, the soil
+  table and the command that repeats the calculation. Soil from a stored model
+  or the BRO is available with the command only.
+
+The window builds that same command, so both give the same factors.
 
 ### The section
 
@@ -396,7 +433,10 @@ place, so that you can look at it and erase it yourself.
   - the load;
   - the **critical circle** with its slices, centre and radii;
   - the centre grid;
-  - F in the drawing (MO-BODEM-G/T).
+  - F in the drawing (MO-BODEM-G/T);
+  - a table of the soil layers with their values, and the lines with water,
+    load and method. The frame keeps the command that repeats the
+    calculation.
 - **The JSON report**:
   - `factor_of_safety`;
   - `critical_circle`: centre, radius, entry, exit, direction;

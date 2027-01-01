@@ -987,6 +987,7 @@ def t_soil_profile(a):
             "method": {"type": "string", "enum": ["bishop", "fellenius"]}, "surface": {"type": "string", "enum": ["AUTO", "B", "N"]},
             "min_depth": NUM,
             "extend": {"type": "array", "items": NUM, "minItems": 2, "maxItems": 2, "description": "Metres to lengthen the section [at the start, at the end], 0 to 500 each"},
+            "estimated": {"type": "string", "description": "Names of layers whose values are estimates still to be checked, with ; between them; the drawn section marks them"},
             "name": STR, "at": PT}, **SOIL))
 def t_slope_stability(a):
     phreatic = a.get("phreatic")
@@ -996,7 +997,7 @@ def t_slope_stability(a):
     extend = ":".join(_num(v) for v in a["extend"]) if a.get("extend") else None
     return OCS.run("CIV_SLOPE_STABILITY " + _kv(LIJN=a.get("line"), AS=a.get("axis"), STATION=a.get("station"), LINKS=a.get("left"), RECHTS=a.get("right"),
                                            FREATISCH=phreatic, BELASTING=load, METHODE=a.get("method"), OPPERVLAK=a.get("surface"),
-                                           MINDIEPTE=a.get("min_depth"), VERLENG=extend, NAAM=a.get("name"), PLAATS=a.get("at") and _pt(a["at"])) + " " + _soil(a), 1800)
+                                           MINDIEPTE=a.get("min_depth"), VERLENG=extend, SCHATTING=a.get("estimated"), NAAM=a.get("name"), PLAATS=a.get("at") and _pt(a["at"])) + " " + _soil(a), 1800)
 
 
 @tool("civ_settlement", "Settlement of a fill: the design surface (N) above the existing ground, or 'height' m over an 'area' polygon; "

@@ -117,7 +117,7 @@ fn cv_estimate(row: &Row) -> Option<f64> {
     })
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Params {
     pub gamma: f64,
     pub gamma_sat: f64,
@@ -133,6 +133,33 @@ pub struct Params {
     pub cv: Option<f64>,
     pub pop: f64,
     pub source: String,
+}
+
+const STRENGTH: [&str; 4] = ["g", "gsat", "c", "phi"];
+const ESTIMATE: &str = "estimate";
+
+impl Params {
+    pub fn mark_estimated(&mut self) {
+        self.source = ESTIMATE.into();
+    }
+
+    pub fn assumed(&self) -> bool {
+        let given = self.source.rsplit_once(": ").map_or("", |(_, keys)| keys);
+        self.source == ESTIMATE || self.source.starts_with("NEN 9997-1") && !STRENGTH.iter().all(|k| given.split(", ").any(|g| g == *k))
+    }
+}
+
+pub fn name(code: &str) -> &str {
+    row(code).map_or(code, |r| r.label())
+}
+
+pub fn code(name: &str) -> String {
+    row(name).map_or_else(|| name.trim().to_string(), |r| r.code.to_string())
+}
+
+pub fn colour(code: &str, place: usize) -> (u8, u8, u8) {
+    const OWN: [(u8, u8, u8); 8] = [(186, 146, 92), (138, 108, 96), (214, 190, 122), (120, 134, 104), (168, 120, 120), (150, 158, 170), (196, 164, 140), (104, 96, 88)];
+    row(code).map_or(OWN[place % OWN.len()], Row::rgb)
 }
 
 impl Row {
@@ -199,7 +226,7 @@ pub fn parse_overrides(text: &str) -> Result<BTreeMap<String, Vec<(String, f64)>
     let mut out: BTreeMap<String, Vec<(String, f64)>> = BTreeMap::new();
     for part in text.split(';').map(str::trim).filter(|p| !p.is_empty()) {
         let (code, rest) = part.split_once(':').ok_or_else(|| format!("GROND: {} '{part}'", crate::lang::tr("verwacht code:sleutel=waarde, kreeg", "expected code:key=value, got")))?;
-        let r = row(code.trim()).ok_or_else(|| unknown_code(code))?;
+        let code = self::code(code);
         for kv in rest.split(',').map(str::trim).filter(|p| !p.is_empty()) {
             let (k, v) = kv.split_once('=').ok_or_else(|| format!("GROND: '{kv}'"))?;
             let k = k.trim().to_ascii_lowercase();
@@ -207,11 +234,15 @@ pub fn parse_overrides(text: &str) -> Result<BTreeMap<String, Vec<(String, f64)>
                 return Err(format!("GROND: {} {k} (g, gsat, c, phi, cp, cs, cppre, cspre, cr, rr, ca, cc, e0, cv, pop)", crate::lang::tr("onbekende sleutel", "unknown key")));
             }
             let v: f64 = v.trim().replace(',', ".").parse().map_err(|_| format!("GROND: {k}={v}"))?;
-            if !v.is_finite() || v < 0.0 || (v == 0.0 && !matches!(k.as_str(), "c" | "pop" | "cv" | "ca")) {
+            if !v.is_finite() || v < 0.0 || (v == 0.0 && !matches!(k.as_str(), "c" | "phi" | "pop" | "cv" | "ca")) {
                 return Err(format!("GROND: {k}={v} {}", crate::lang::tr("moet positief zijn", "must be positive")));
             }
-            out.entry(r.code.to_string()).or_default().push((k, v));
+            out.entry(code.clone()).or_default().push((k, v));
         }
+    }
+    let incomplete = |code: &str, values: &[(String, f64)]| row(code).is_none() && !STRENGTH.iter().all(|k| values.iter().any(|(given, _)| given == k));
+    if let Some((code, _)) = out.iter().find(|(code, values)| incomplete(code, values)) {
+        return Err(format!("{}; {}", unknown_code(code), crate::lang::tr("een eigen grondsoort vraagt g, gsat, c en phi", "a unit of your own needs g, gsat, c and phi")));
     }
     Ok(out)
 }
@@ -221,9 +252,14 @@ pub fn unknown_code(code: &str) -> String {
 }
 
 pub fn params_with(code: &str, overrides: &BTreeMap<String, Vec<(String, f64)>>) -> Result<Params, String> {
-    let r = row(code).ok_or_else(|| unknown_code(code))?;
-    let mut p = r.params();
-    let Some(list) = overrides.get(r.code) else { return Ok(p) };
+    let known = row(code);
+    let mut p = match known {
+        Some(r) => r.params(),
+        None if overrides.contains_key(code) => Params::default(),
+        None => return Err(unknown_code(code)),
+    };
+    let code = known.map_or(code, |r| r.code);
+    let Some(list) = overrides.get(code) else { return Ok(p) };
     let (mut cc, mut e0) = (None, None);
     let mut keys = Vec::new();
     for (k, v) in list {
@@ -250,11 +286,12 @@ pub fn params_with(code: &str, overrides: &BTreeMap<String, Vec<(String, f64)>>)
     match (cc, e0) {
         (Some(cc), Some(e0)) => p.cr = cc / (1.0 + e0),
         (None, None) => {}
-        _ => return Err(format!("GROND {}: {}", r.code, crate::lang::tr("geef cc en e0 samen", "give cc and e0 together"))),
+        _ => return Err(format!("GROND {}: {}", code, crate::lang::tr("geef cc en e0 samen", "give cc and e0 together"))),
     }
     keys.sort();
     keys.dedup();
-    p.source = format!("NEN 9997-1 tabel 2.b; {}: {}", crate::lang::tr("eigen waarden", "own values"), keys.join(", "));
+    let origin = if known.is_some() { "NEN 9997-1 tabel 2.b; " } else { "" };
+    p.source = format!("{origin}{}: {}", crate::lang::tr("eigen waarden", "own values"), keys.join(", "));
     Ok(p)
 }
 
