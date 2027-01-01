@@ -29,6 +29,46 @@ impl Crs {
     }
 }
 
+pub(super) const SOURCE_ID: &str = "oi.landxml.v1.id";
+const SUPPLIED_IN: &str = "oi.plan.v1.system";
+const PUT_AT: &str = "oi.plan.v1.at";
+
+pub(super) fn supplied_in(system: &str, at: XY) -> [(&'static str, String); 2] {
+    [(SUPPLIED_IN, system.to_owned()), (PUT_AT, format!("{} {}", at[0], at[1]))]
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Supplied {
+    pub system: String,
+    pub points: usize,
+    pub surfaces: Vec<String>,
+    pub axes: Vec<String>,
+    pub at: Vec<XY>,
+}
+
+impl Supplied {
+    pub fn stays_when_read_again(&self) -> bool {
+        self.points > 0 || !self.surfaces.is_empty()
+    }
+
+    pub fn names(&self) -> Vec<String> {
+        let points = (self.points > 0).then(|| match self.points {
+            1 => tr("1 punt", "1 point").to_owned(),
+            n => crate::lang::tr_format!("{n} punten", "{n} points"),
+        });
+        let axes = self.axes.iter().map(|name| format!("{} {name}", tr("as", "alignment")));
+        let surfaces = self.surfaces.iter().map(|name| format!("{} {name}", tr("oppervlak", "surface")));
+        axes.chain(surfaces).chain(points).collect()
+    }
+}
+
+fn system_while_unmoved(e: &EntityType, now: XY, f: f64) -> Option<&str> {
+    const MILLIMETRES: f64 = 0.002;
+    let system = crate::object_data::value(e, SUPPLIED_IN)?;
+    let put: Vec<f64> = crate::object_data::value(e, PUT_AT)?.split(' ').filter_map(|v| v.parse().ok()).collect();
+    matches!(put.as_slice(), [x, y] if (x - now[0]).hypot(y - now[1]) <= MILLIMETRES * f).then_some(system)
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Surface {
     pub name: String,
@@ -59,6 +99,7 @@ impl Surface {
 #[derive(Clone, Debug)]
 pub struct Axis {
     pub name: String,
+    pub id: Option<String>,
     pub start: f64,
     pub segs: Vec<Seg>,
     pub ground: Option<(String, Vec<(f64, f64)>)>,
@@ -136,6 +177,7 @@ pub struct Corridor {
 pub struct Model {
     pub name: String,
     pub crs: Option<Crs>,
+    pub supplied: Vec<Supplied>,
     pub height_references: super::heights::HeightReferences,
     pub ground_warning: Option<String>,
     pub left_out: Vec<String>,
@@ -146,6 +188,14 @@ pub struct Model {
 }
 
 impl Model {
+    fn supplied_part(&mut self, system: &str) -> &mut Supplied {
+        let i = self.supplied.iter().position(|part| part.system == system).unwrap_or_else(|| {
+            self.supplied.push(Supplied { system: system.to_owned(), points: 0, surfaces: Vec::new(), axes: Vec::new(), at: Vec::new() });
+            self.supplied.len() - 1
+        });
+        &mut self.supplied[i]
+    }
+
     pub fn is_empty(&self) -> bool {
         self.points.is_empty() && self.surfaces.is_empty() && self.axes.is_empty() && self.corridors.is_empty()
     }
@@ -274,6 +324,11 @@ pub fn gather_from(
             if point.height_drawing(f).is_some() {
                 model.height_references.include(e);
             }
+            if let Some(system) = system_while_unmoved(e, point.xy, f) {
+                let part = model.supplied_part(system);
+                part.points += 1;
+                part.at.push(ctx.metric_at(point.xy).metres());
+            }
             Some(e.common().handle)
         })
         .collect();
@@ -302,6 +357,7 @@ pub fn gather_from(
     let mut taken = HashSet::new();
     let mut surface_handles: Vec<Vec<Handle>> = Vec::new();
     let mut surface_axes: Vec<Option<Handle>> = Vec::new();
+    let mut surface_systems: Vec<Option<(&str, [XY; 2])>> = Vec::new();
     let mut unnamed = 0;
     for (status, _, handles, first) in &groups {
         let faces = handles.iter().filter_map(|h| doc.get_entity(*h)).flat_map(super::terrein::triangles_of).collect::<Vec<_>>();
@@ -324,6 +380,8 @@ pub fn gather_from(
                 delivered: data_value(first, super::levering::DELIVERED),
             },
         });
+        let [left, bottom, right, top] = tin.extent();
+        surface_systems.push(system_while_unmoved(first, [left, bottom], f).map(|system| (system, [[left, bottom], [right, top]])));
         surface_handles.push(handles.clone());
         let drawn_here = index.iter().any(|(_, _, drawn)| drawn.iter().any(|h| handles.contains(h)));
         surface_axes.push(data_value(first, "as_handle").filter(|_| drawn_here).and_then(|h| super::api::parse_handle(&h).ok()));
@@ -380,10 +438,17 @@ pub fn gather_from(
                 }
             }
         }
+        let segs = || al.segs.iter().map(|s| seg_to_project(ctx, s));
+        if let Some(system) = al.segs.first().and_then(|first| system_while_unmoved(e, first.at(0.0).0, f)) {
+            let part = model.supplied_part(system);
+            part.axes.push(name.clone());
+            part.at.extend(segs().flat_map(|s| [s.at(0.0).0, s.at(s.length()).0]));
+        }
         model.axes.push(Axis {
+            id: data_value(e, SOURCE_ID).filter(|_| name == raw),
             name,
             start: al.start,
-            segs: al.segs.iter().map(|s| seg_to_project(ctx, s)).collect(),
+            segs: segs().collect(),
             ground: profile,
             design: super::corridor::profile_of(doc, e.common().handle, &al.name),
         });
@@ -471,6 +536,11 @@ pub fn gather_from(
             if let Some(first) = surface_handles[i].first().and_then(|h| doc.get_entity(*h)) {
                 model.height_references.include(first);
             }
+            if let Some((system, corners)) = surface_systems[i] {
+                let part = model.supplied_part(system);
+                part.surfaces.push(s.name.clone());
+                part.at.extend(corners.map(|p| ctx.metric_at(p).metres()));
+            }
             new_index[i] = Some(keep.len());
             keep.push(s);
         }
@@ -481,6 +551,13 @@ pub fn gather_from(
     }
     if model.axes.iter().any(|a| a.design.is_some()) || model.corridors.iter().any(|c| !c.lines.is_empty()) {
         model.height_references.add(super::heights::HeightReference::as_ground());
+    }
+
+    if let Some(site) = &ctx.site {
+        model.supplied.retain(|part| !super::landxml::stands_in_the_project_system(part, site));
+        if !model.supplied.is_empty() {
+            model.crs = None;
+        }
     }
 
     Ok(model)
@@ -494,6 +571,7 @@ pub(crate) fn sample_model() -> Model {
     let len = al.length();
     Model {
         name: "Dordrecht & co".into(),
+        supplied: Vec::new(),
         crs: Some(Crs { code: "EPSG:28992".into(), epsg: Some(28992), name: "Amersfoort / RD New".into(), base: o }),
         height_references: super::heights::HeightReference::nap().into(),
         ground_warning: None,
@@ -513,6 +591,7 @@ pub(crate) fn sample_model() -> Model {
         }],
         axes: vec![Axis {
             name: "As 1".into(),
+            id: None,
             start: 100.0,
             segs: al.segs.clone(),
             ground: Some(("Terrein 1".into(), vec![(0.0, 0.6), (len / 2.0, 0.9), (len, 1.2)])),
