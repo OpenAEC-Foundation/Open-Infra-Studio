@@ -1008,9 +1008,18 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     let mut axis_handles: Vec<Option<Handle>> = Vec::new();
     for a in &x.alignments {
         let al = Alignment { name: a.name.clone(), start: a.start, segs: a.segs.iter().map(|s| map_segment(s, |p| ctx.drawn_at(Metric::from_metres(p)), ctx.f)).collect() };
-        let found = match &axes_doc {
-            Some(doc) => super::as_profiel::axis_to_revise(doc, &a.name, Some(ctx.opt.nlcs.status))?.0,
-            None => None,
+        use super::as_profiel::Supplied;
+        let found = match axes_doc.as_ref().map(|doc| super::as_profiel::axis_supplied(doc, &a.name, a.id.as_deref(), ctx.opt.nlcs.status)).transpose()? {
+            Some(Supplied::Again(h, standing)) => Some((h, standing)),
+            Some(Supplied::BesideNamesakes(standing)) => {
+                x.warnings.push(crate::lang::tr_format!(
+                    "de tekening had al een andere as {} ({standing}) met een ander of zonder oID: beide staan er nu in. Vervangt de nieuwe de oude, wis dan {standing}",
+                    "the drawing already had another alignment {} ({standing}), and the oIDs do not match: both are in it now. If the new one replaces the old one, erase {standing}",
+                    a.name
+                ));
+                None
+            }
+            Some(Supplied::New) | None => None,
         };
         let old = match &found {
             Some((h, _)) => crate::bridge::entities(&[*h])?.into_iter().flatten().next(),

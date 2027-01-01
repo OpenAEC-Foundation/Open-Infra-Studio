@@ -1589,18 +1589,46 @@ pub(super) fn axis_to_revise(doc: &CadDocument, name: &str, asked: Option<crate:
             ));
         }
     };
-    let mut axes: Vec<(Handle, Alignment)> = named.into_iter().filter(|(_, s, _)| *s == status).map(|(h, _, a)| (h, a)).collect();
+    let others = if asked.is_none() { statuses.into_iter().filter(|s| *s != status).collect() } else { Vec::new() };
+    let axes = named.into_iter().filter(|(_, s, _)| *s == status).map(|(h, _, a)| (h, a)).collect();
+    Ok((the_only_one(axes, name)?, status, others))
+}
+
+fn the_only_one(mut axes: Vec<(Handle, Alignment)>, name: &str) -> Result<Option<(Handle, Alignment)>, String> {
     if axes.len() > 1 {
         let n = axes.len();
-        let list = axes.iter().map(|a| super::api::handle_text(a.0)).collect::<Vec<_>>().join(", ");
+        let list = handles_of(&axes);
         return Err(crate::lang::tr(
             &format!("Er zijn al {n} assen '{name}' met deze status ({list}): welke herzien moet, is niet te weten. Wis de assen die niet meer gelden, of geef een andere NAAM=."),
             &format!("There are already {n} alignments '{name}' with this status ({list}): which one to revise cannot be known. Erase those that no longer hold, or give another NAAM=."),
         )
         .to_string());
     }
-    let others = if asked.is_none() { statuses.into_iter().filter(|s| *s != status).collect() } else { Vec::new() };
-    Ok((axes.pop(), status, others))
+    Ok(axes.pop())
+}
+
+fn handles_of(axes: &[(Handle, Alignment)]) -> String {
+    axes.iter().map(|a| super::api::handle_text(a.0)).collect::<Vec<_>>().join(", ")
+}
+
+pub(super) enum Supplied {
+    Again(Handle, Alignment),
+    New,
+    BesideNamesakes(String),
+}
+
+pub(super) fn axis_supplied(doc: &CadDocument, name: &str, id: Option<&str>, status: crate::nlcs::Status) -> Result<Supplied, String> {
+    let _held = crate::bridge::hold_writes();
+    let id_of = |h: Handle| super::data_value(doc.get_entity(h)?, super::uitwisseling::SOURCE_ID);
+    let namesakes: Vec<(Handle, Alignment)> = axes_named(doc, name).into_iter().filter(|(_, layer, _)| axis_status(layer) == Some(status)).map(|(h, _, a)| (h, a)).collect();
+    let standing = handles_of(&namesakes);
+    let (same, other): (Vec<_>, Vec<_>) = namesakes.into_iter().partition(|(h, _)| id_of(*h).as_deref() == id);
+    let without_id = || other.into_iter().filter(|(h, _)| id_of(*h).is_none()).collect();
+    Ok(match the_only_one(if same.is_empty() { without_id() } else { same }, name)? {
+        Some((h, axis)) => Supplied::Again(h, axis),
+        None if standing.is_empty() => Supplied::New,
+        None => Supplied::BesideNamesakes(standing),
+    })
 }
 
 fn axis_status(layer: &str) -> Option<crate::nlcs::Status> {
