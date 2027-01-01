@@ -104,23 +104,45 @@ impl Plan {
     }
 }
 
-fn limits(crit: &stability::Trial, sec: &Section) -> ([bool; 2], bool, String) {
-    let c = crit.circle;
-    let x = c.xc.clamp(crit.entry, crit.exit);
-    let bottom = c.zc - (c.r * c.r - (x - c.xc).powi(2)).max(0.0).sqrt();
-    let near = 2.0 * STEP;
-    let ends = [crit.entry - sec.surface[0][0] <= near, sec.surface.last().unwrap()[0] - crit.exit <= near];
-    let base = bottom - sec.base <= near;
-    let mut warning = String::new();
-    if ends.contains(&true) {
-        warning.push_str(tr("Het glijvlak komt tot aan of vlak bij het einde van de doorsnede. Maak de doorsnede langer, de factor kan lager zijn.\n",
-                            "The slip reaches or nearly reaches the end of the section. Lengthen the section, the factor may be lower.\n"));
+struct Limits {
+    ends: [bool; 2],
+    base: bool,
+}
+
+impl Limits {
+    fn of(crit: &stability::Trial, sec: &Section) -> Self {
+        let c = crit.circle;
+        let x = c.xc.clamp(crit.entry, crit.exit);
+        let bottom = c.zc - (c.r * c.r - (x - c.xc).powi(2)).max(0.0).sqrt();
+        let near = 2.0 * STEP;
+        Self {
+            ends: [crit.entry - sec.surface[0][0] <= near, sec.surface.last().unwrap()[0] - crit.exit <= near],
+            base: bottom - sec.base <= near,
+        }
     }
-    if base {
-        warning.push_str(tr("Het glijvlak komt tot aan of vlak bij de onderkant van de laatste laag. Controleer de diepere ondergrond, de factor kan lager zijn.\n",
-                            "The slip reaches or nearly reaches the base of the last layer. Check the deeper soil, the factor may be lower.\n"));
+
+    fn warning(&self) -> String {
+        let mut warning = String::new();
+        if self.ends.contains(&true) {
+            warning.push_str(tr("Het glijvlak komt tot aan of vlak bij het einde van de doorsnede. Maak de doorsnede langer, de factor kan lager zijn.\n",
+                                "The slip reaches or nearly reaches the end of the section. Lengthen the section, the factor may be lower.\n"));
+        }
+        if self.base {
+            warning.push_str(tr("Het glijvlak komt tot aan of vlak bij de onderkant van de laatste laag. Controleer de diepere ondergrond, de factor kan lager zijn.\n",
+                                "The slip reaches or nearly reaches the base of the last layer. Check the deeper soil, the factor may be lower.\n"));
+        }
+        warning
     }
-    (ends, base, warning)
+
+    fn drawn(&self) -> Option<&'static str> {
+        match (self.ends.contains(&true), self.base) {
+            (true, true) => Some(tr("Glijvlak tot aan of vlak bij het einde van de doorsnede en de onderkant van de laatste laag: F kan lager zijn.",
+                                    "Slip reaches or nearly reaches the section end and the base of the last layer: F may be lower.")),
+            (true, false) => Some(tr("Glijvlak tot aan of vlak bij het einde van de doorsnede: F kan lager zijn.", "Slip reaches or nearly reaches the section end: F may be lower.")),
+            (false, true) => Some(tr("Glijvlak tot aan of vlak bij de onderkant van de laatste laag: F kan lager zijn.", "Slip reaches or nearly reaches the base of the last layer: F may be lower.")),
+            (false, false) => None,
+        }
+    }
 }
 
 fn one_bank(surface: &[XY], water: &[XY], [x, z]: XY, direction: f64) -> String {
@@ -246,6 +268,8 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     let crit = main.critical.clone();
     let cut = stability::slices(&sec, &crit.circle, search.slices).ok_or("slices")?;
     let other_same = stability::factor(&cut, other_method).map(|r| r.0);
+    let limits = Limits::of(&crit, &sec);
+    let lift = if limits.drawn().is_some() { 4.5 * k } else { 0.0 };
     let x0 = surface[0][0];
     let x1 = surface[surface.len() - 1][0];
     let c = crit.circle;
@@ -255,7 +279,7 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     let hstep = nice_step(((ztop - zbot) / 8.0).max(0.5));
     let (zlo, zhi) = ((zbot / hstep).floor() * hstep, (ztop / hstep).ceil() * hstep);
     let head = 24.0 * k;
-    let size = [head + (x1 - x0) * f + 10.0 * k, (zhi - zlo) * f + 30.0 * k];
+    let size = [head + (x1 - x0) * f + 10.0 * k, (zhi - zlo) * f + 30.0 * k + lift];
     let area = {
         let b = plan.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, (_, p)| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])]);
         match &ctx.site {
@@ -355,10 +379,10 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     for g in &main.grid {
         out.put(&circle_l, [coloured(vec![[gx(g[0]) - 0.2 * k, gy(g[1])], [gx(g[0]) + 0.2 * k, gy(g[1])]], false, &circle_l, k, Some((150, 150, 150)), None)]);
     }
-    let f_text = tf!("F = {} ({})", "F = {} ({})", num(crit.f, 2), req.method.label());
+    let f_text = format!("{} ({})", factor(crit.f), req.method.label());
     out.put(&circle_t, [side_text(&ctx, [ce[0] + 2.0 * k, ce[1] + 2.0 * k], &f_text, 2.5, &circle_t, false)]);
-    let title = format!("{name}: F = {} ({})", num(crit.f, 2), req.method.label());
-    out.put(&frame_t, [side_text(&ctx, [fx0, fy1 + 20.0 * k], &title, 3.5, &frame_t, false)]);
+    let title = format!("{name}: {} ({})", factor(crit.f), req.method.label());
+    out.put(&frame_t, [side_text(&ctx, [fx0, fy1 + 20.0 * k + lift], &title, 3.5, &frame_t, false)]);
     let water_text = match &req.phreatic {
         Phreatic::Auto => tf!("freatisch vlak op het laagste maaiveld {} (aanname)", "phreatic level at the lowest ground {} (assumed)", nap(zmin, 2)),
         Phreatic::Level(z) => tf!("freatisch vlak {}", "phreatic level {}", nap(*z, 2)),
@@ -389,36 +413,47 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
             outer, command(left.shore, 1.0), command(right.shore, -1.0)
         );
     }
-    let (ends, base, mut boundary) = limits(&crit, &sec);
+    let mut boundary = limits.warning();
     let mut extend = req.extend;
-    if surface.len() == plan.len() {
-        for side in 0..2 {
-            if !ends[side] { continue; }
-            let mut tin = match &ground { Maaiveld::Tin(g) => Some(g.clone()), _ => None };
-            let available = path.beyond(side, ((500.0 - extend[side]).min(30.0) / STEP).floor() * STEP, f)
-                .take_while(|(_, p)| design.as_ref().and_then(|t| t.height(*p)).is_some() || tin.as_mut().and_then(|g| g.sample(*p)).is_some())
-                .count();
-            extend[side] += available as f64 * STEP;
+    for side in (0..2).filter(|side| limits.ends[*side]) {
+        let whole = surface[side * (surface.len() - 1)][0] == plan[side * (plan.len() - 1)].0;
+        let more = ((500.0 - extend[side]).min(30.0) / STEP).floor() * STEP;
+        let available = match &ground {
+            _ if !whole => 0.0,
+            Maaiveld::Tin(g) => {
+                let mut tin = g.clone();
+                path.beyond(side, more, f).take_while(|(_, p)| design.as_ref().and_then(|t| t.height(*p)).is_some() || tin.sample(*p).is_some()).count() as f64 * STEP
+            }
+            Maaiveld::Bron(_) | Maaiveld::Puntenwolk(_) => more,
+        };
+        extend[side] += available;
+        if available == 0.0 {
+            boundary.push_str(if side == 0 {
+                tr("Voor het begin van de doorsnede ligt geen maaiveld in de tekening. Voeg daar eerst hoogtes toe.\n", "The drawing has no ground before the start of the section. Add heights there first.\n")
+            } else {
+                tr("Na het einde van de doorsnede ligt geen maaiveld in de tekening. Voeg daar eerst hoogtes toe.\n", "The drawing has no ground past the end of the section. Add heights there first.\n")
+            });
         }
     }
     if extend != req.extend {
         let args = api::Args::of_a_line(opt.typed.as_deref().unwrap_or_default());
         let options = args.spelled_without(&["ID", "VERLENG", "LIJN", "AS", "STATION", "LINKS", "RECHTS", "PLAATS"]);
-        boundary.push_str(&tf!("Verleng over het beschikbare maaiveld met:\nCIV_SLOPE_STABILITY {place} {options} VERLENG={}:{}\n",
-                               "Extend across the available ground with:\nCIV_SLOPE_STABILITY {place} {options} VERLENG={}:{}\n", extend[0], extend[1]));
+        boundary.push_str(&tf!("Verleng de doorsnede met:\nCIV_SLOPE_STABILITY {place} {options} VERLENG={}:{}\n",
+                               "Lengthen the section with:\nCIV_SLOPE_STABILITY {place} {options} VERLENG={}:{}\n", extend[0], extend[1]));
     }
-    api::note("section_limits", serde_json::json!({"left": ends[0], "right": ends[1], "base": base, "extension": extend}));
+    api::note("section_limits", serde_json::json!({"left": limits.ends[0], "right": limits.ends[1], "base": limits.base, "extension": extend}));
     let other_text = match (other_same, other.as_ref()) {
-        (Some(o), Some(m)) => tf!("{} op deze cirkel {}, minimum {}", "{} on this circle {}, minimum {}", other_method.label(), num(o, 2), num(m.critical.f, 2)),
+        (Some(o), Some(m)) => tf!("{} op deze cirkel {}, minimum {}", "{} on this circle {}, minimum {}", other_method.label(), meaningful(o, 2), meaningful(m.critical.f, 2)),
         _ => String::new(),
     };
-    let notes = [
+    let mut notes = vec![
         format!("{} · {water_text} · {outer} · {}", sub.describe(), if on_design > 0 { tr("ontwerp- en bestaand maaiveld", "design and existing ground") } else { tr("bestaand maaiveld", "existing ground") }),
         format!("{} · {} {} · {} {}", other_text, cut.slices.len(), tr("lamellen", "slices"), main.tried, tr("cirkels", "circles")),
         disclaimer().to_string(),
     ];
+    notes.splice(0..0, limits.drawn().map(String::from));
     for (i, n) in notes.iter().enumerate() {
-        out.put(&frame_t, [side_text(&ctx, [fx0, fy1 + (14.0 - 4.5 * i as f64) * k], n, 1.8, &frame_t, false)]);
+        out.put(&frame_t, [side_text(&ctx, [fx0, fy1 + (14.0 - 4.5 * i as f64) * k + lift], n, 1.8, &frame_t, false)]);
     }
     let handles = rerun::replace_each(&name, vec![(own, out)])?;
     let mut codes = vec![String::new(); units.len()];
@@ -443,7 +478,7 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     api::note("circles_tried", main.tried);
     api::note("on_design_surface", on_design);
     api::note("place", serde_json::json!([at[0], at[1]]));
-    api::note("extent", serde_json::json!([fx0, fy0, fx1, fy1 + 24.0 * k]));
+    api::note("extent", serde_json::json!([fx0, fy0, fx1, fy1 + 24.0 * k + lift]));
     api::note("handles", handles.iter().map(|h| api::handle_text(*h)).collect::<Vec<_>>());
     api::note("disclaimer", disclaimer());
     if let Subsoil::Model(m) = &sub {
@@ -477,12 +512,16 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     ))
 }
 
-pub fn direction_factor(trial: &Option<stability::Trial>) -> String {
-    match trial {
-        None => tr("geen cirkel gevonden", "no circle found").into(),
-        Some(t) if t.f > 10.0 => tr("boven 10", "above 10").into(),
-        Some(t) => num(t.f, 3),
-    }
+fn direction_factor(trial: &Option<stability::Trial>) -> String {
+    trial.as_ref().map_or_else(|| tr("geen cirkel gevonden", "no circle found").into(), |t| meaningful(t.f, 3))
+}
+
+fn meaningful(f: f64, decimals: usize) -> String {
+    if f > 10.0 { tr("boven 10", "above 10").into() } else { num(f, decimals) }
+}
+
+fn factor(f: f64) -> String {
+    format!("F {}{}", if f > 10.0 { "" } else { "= " }, meaningful(f, 2))
 }
 
 fn interp(line: &[[f64; 2]], x: f64) -> f64 {

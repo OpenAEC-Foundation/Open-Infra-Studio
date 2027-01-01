@@ -219,9 +219,10 @@ CIV_SLOPE_STABILITY [LIJN=<handle> | AS=<handle> STATION=<m> [LINKS=] [RECHTS=]]
 
 If the governing slip comes within 0.50 m of either end or the base of
 the last layer, the reply warns before giving F. A longer or deeper section
-can yield a lower factor. Where the drawing has ground beyond the affected
-end, the reply offers up to 30 m more. `VERLENG=0:30` adds 30 m at the
-right along the end tangent without moving the drawn line or the origin of
+can yield a lower factor, and the drawn section repeats the warning. The
+reply offers the command with up to 30 m more, as far as the drawing has
+ground there. Without ground beyond that end it says so. `VERLENG=0:30`
+adds 30 m at the right along the end tangent without moving the drawn line or the origin of
 x. Distances are totals in metres (0 to 500 per end). The water line keeps
 its end levels beyond its outermost points. Check these levels and the soil
 before using the extended result.
