@@ -120,6 +120,8 @@ fn interrupted_in() -> Option<bridge::Target> {
 }
 
 fn tell_what_it_waits_for(just_interrupted: bool) {
+    static ONE_AFTER_THE_OTHER: Mutex<()> = Mutex::new(());
+    let in_turn = ONE_AFTER_THE_OTHER.lock().unwrap();
     let Some((own, front)) = interrupted_in().zip(bridge::in_front()) else { return };
     let here = own.opened() == front.opened();
     let waits_for = if own.is_closed() { its_drawing_is_closed().into() } else if here { another_command().into() } else { belongs_to(&own) };
@@ -134,6 +136,7 @@ fn tell_what_it_waits_for(just_interrupted: bool) {
             }
             this.comes_back = true;
         }
+        drop(in_turn);
         if here {
             let _ = bridge::run_unseen("REDRAW");
         }
