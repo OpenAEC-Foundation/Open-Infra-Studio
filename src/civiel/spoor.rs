@@ -696,8 +696,9 @@ pub fn turnout(opt: &super::CivielOptions, main_h: Option<Handle>, at: Spot, kin
     let numbered = |(_, e): &Drawn| number(e).is_some();
     let may_be = |turnout: &Drawn| name.as_deref().map_or_else(|| numbered(turnout), |name| has(&turnout.1, "wissel", name));
     let on_this_track = drawn_from("wissel", main_h);
+    let (numbered_by, number_here) = if stations.has_equations() { ("wisselbegin_m", format!("{along:.3}")) } else { ("wisselbegin_station", format!("{at_station:.3}")) };
     let same_choice = |((_, al), e): &Drawn| name.is_some()
-        || has(e, "wisselbegin_station", &format!("{at_station:.3}")) && has(e, "zijde", zijde) && ((al.at(0.0).1 - main_dir).cos() > 0.0) == forward;
+        || has(e, numbered_by, &number_here) && has(e, "zijde", zijde) && ((al.at(0.0).1 - main_dir).cos() > 0.0) == forward;
     let same_place = |((_, al), e): &Drawn| {
         let ((was, was_dir), (now, dir)) = (al.at(0.0), track.at(0.0));
         has(e, "zijde", zijde) && (was[0] - now[0]).hypot(was[1] - now[1]) <= SAME_PLACE_M * f && (was_dir - dir).cos() > 0.0
@@ -712,13 +713,16 @@ pub fn turnout(opt: &super::CivielOptions, main_h: Option<Handle>, at: Spot, kin
     let tp = ctx.layer("AM", "TANGENTPUNT", Element::G)?;
     let tp_t = ctx.layer("AM", "TANGENTPUNT", Element::T)?;
     let side = if left { crate::lang::tr("links", "left") } else { crate::lang::tr("rechts", "right") };
-    let data = vec![
+    let mut data = vec![
         ("wissel".to_string(), wname.clone()),
         ("type".to_string(), t.id.clone()),
         ("hoofdspoor".to_string(), main.name.clone()),
         ("wisselbegin_station".to_string(), format!("{at_station:.3}")),
         ("zijde".to_string(), zijde.to_string()),
     ];
+    if stations.has_equations() {
+        data.push((numbered_by.to_string(), number_here.clone()));
+    }
     let mut out = Out::default();
     as_profiel::draw_axis(&ctx, &track, &axis, &axis_t, true, &data, &mut out)?;
     let (_, dir) = main.at(s);

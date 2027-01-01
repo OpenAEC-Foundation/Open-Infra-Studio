@@ -50,12 +50,18 @@ pub struct Request {
 
 const STEP: f64 = 0.25;
 
+struct AtStation {
+    key: String,
+    typed: String,
+    down: bool,
+}
+
 struct Plan {
     points: Vec<(f64, XY)>,
     directions: XY,
     line: Handle,
     label: String,
-    station: Option<(f64, String)>,
+    station: Option<AtStation>,
 }
 
 impl Plan {
@@ -85,7 +91,7 @@ impl Plan {
                     (d, [p[0] + dir.sin() * d * f, p[1] - dir.cos() * d * f])
                 }).collect();
                 let label = format!("{} {}", if al.name.is_empty() { tr("as", "axis") } else { al.name.as_str() }, stations.shown(along));
-                Ok(Self { points, directions: [dir - std::f64::consts::FRAC_PI_2; 2], line, label, station: Some((stations.raw(along), again)) })
+                Ok(Self { points, directions: [dir - std::f64::consts::FRAC_PI_2; 2], line, label, station: Some(AtStation { key: if stations.has_equations() { format!("{along:.3} m") } else { format!("{:.3}", stations.raw(along)) }, typed: again, down: stations.counts_down(along) }) })
             }
         }
     }
@@ -187,7 +193,7 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     let (line, where_) = (drawn.line, &drawn.label);
     let handle = api::handle_text(line);
     let (mut along, place) = match (&req.place, &drawn.station) {
-        (Place::Axis { left, right, .. }, Some((raw, again))) => (format!("{handle} {raw:.3} {left:.3} {right:.3}"), format!("AS={handle} STATION={again} LINKS={left} RECHTS={right}")),
+        (Place::Axis { left, right, .. }, Some(AtStation { key, typed, .. })) => (format!("{handle} {key} {left:.3} {right:.3}"), format!("AS={handle} STATION={typed} LINKS={left} RECHTS={right}")),
         _ => (handle.clone(), format!("LIJN={handle}")),
     };
     if req.extend != [0.0; 2] {
@@ -419,6 +425,7 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
         let command = |shore, direction| format!("CIV_SLOPE_STABILITY {place} {options} FREATISCH={}", one_bank(&surface, &phreatic, shore, direction));
         let origin = match req.place {
             Place::Line(_) => tr("links is het begin van je lijn", "left is the start of your line"),
+            Place::Axis { .. } if drawn.station.as_ref().is_some_and(|at| at.down) => tr("kijk in de richting van aflopende kilometrering", "look in the direction of decreasing station"),
             Place::Axis { .. } => tr("kijk in de richting van oplopende kilometrering", "look in the direction of increasing station"),
         };
         warning = tf!(

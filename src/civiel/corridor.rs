@@ -458,6 +458,8 @@ struct RunSections {
     drawn_with: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     assembly: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    numbered_from: Option<f64>,
 }
 
 fn rounded(v: f64) -> f64 {
@@ -634,13 +636,18 @@ impl AsDrawn {
 
 impl RunSections {
     fn range(&self, stations: &Stationing, length: f64) -> BTreeMap<String, String> {
-        let typed = |v: &String| super::api::num(v).ok().filter(|_| stations.has_equations()).map_or_else(|| v.clone(), |raw| stations.typed((raw - stations.raw(0.0)).clamp(0.0, length)));
+        let by_place = stations.has_equations() || self.numbered_from.is_some();
+        let typed = |v: &String| self.place(stations, v).filter(|_| by_place).map_or_else(|| v.clone(), |s| stations.typed(s.clamp(0.0, length)));
         let kept: BTreeMap<String, String> = self.drawn_with.iter().filter(|(k, _)| RANGE_ARGS.contains(&k.as_str())).map(|(k, v)| (k.clone(), typed(v))).collect();
         if self.whole || !kept.is_empty() {
             return kept;
         }
         let (from, to) = self.span();
         [("VAN", from), ("TOT", to)].map(|(k, s)| (k.to_string(), stations.typed(s))).into()
+    }
+
+    fn place(&self, stations: &Stationing, written: &str) -> Option<f64> {
+        super::api::num(written).ok().map(|raw| raw - self.numbered_from.unwrap_or(stations.raw(0.0)))
     }
 
     fn command(&self, stations: &Stationing, length: f64) -> String {
@@ -650,7 +657,7 @@ impl RunSections {
 
     fn is_stretch(&self, stations: &Stationing, length: f64, asked: (f64, f64)) -> bool {
         let near = |(a, b): (f64, f64)| (a - asked.0).abs() < SAME_STATION_M && (b - asked.1).abs() < SAME_STATION_M;
-        let given = |key: &str| self.drawn_with.get(key).and_then(|v| super::api::num(v).ok()).map(|raw| raw - stations.raw(0.0));
+        let given = |key: &str| self.drawn_with.get(key).and_then(|v| self.place(stations, v));
         near(self.span()) || (!self.drawn_with.is_empty() && near(within(length, given("VAN"), given("TOT"))))
     }
 }
@@ -781,14 +788,13 @@ pub(super) fn standing_corridors(doc: &CadDocument) -> Result<Vec<Standing>, Str
     Ok(out)
 }
 
-fn list_name(name: &str, axis: Option<&str>, range: Option<(f64, f64)>) -> String {
+fn list_name(name: &str, axis: Option<&str>, range: Option<(String, String)>) -> String {
     let mut file = name.replace(' ', "_").to_lowercase();
     if let Some(hex) = axis {
         file.push_str(&format!("_{}", hex.to_lowercase()));
     }
     if let Some((from, to)) = range {
-        let short = |v: f64| format!("{v:.2}").trim_end_matches('0').trim_end_matches('.').to_string();
-        file.push_str(&format!("_{}-{}", short(from), short(to)));
+        file.push_str(&format!("_{from}-{to}"));
     }
     file
 }
@@ -1820,7 +1826,11 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         bout.put(&spec, solids.ditches.finish(&spec.name, colour(nlcs_id("GW", "WATERGANG_SLOOT_BODEM")), Some(&d)));
     }
     let whole = req.from.is_none() && req.to.is_none();
-    let range = if whole { String::new() } else { format!(" {}-{}", station(stationing.raw(lo)), station(stationing.raw(hi))) };
+    let range = match whole {
+        true => String::new(),
+        false if stationing.has_equations() => format!(" {lo:.3}-{hi:.3} m"),
+        false => format!(" {}-{}", station(stationing.raw(lo)), station(stationing.raw(hi))),
+    };
     let run = super::rerun::key("corridor", &format!("{corridor} {axis_hex}{range}"));
     let mut earlier = super::rerun::drawn(&run);
     let Neighbours { replaced, touching } = neighbours(&run, axis_h, lo, hi, &req.redraw)?;
@@ -1923,7 +1933,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         crate::bridge::index_add("corridor", &index_key(&corridor, axis_h), &handles[first_line..(first_line + lines_n).min(handles.len())], false);
         let rows = sections.iter().zip(&vols).map(|(sct, v)| [rounded(sct.s), rounded(v.0), rounded(v.1)]).collect();
         let first = handles.first().map(|h| super::api::handle_text(*h)).unwrap_or_default();
-        keep_sections(RunSections { run: run.clone(), corridor: corridor.clone(), axis: axis_hex.clone(), whole, first, rows, drawn_with: with_range_from_the_start(req.drawn_with, &stationing, asked), assembly: Some(super::profieltype::written(&req.found.assembly)) })?;
+        keep_sections(RunSections { run: run.clone(), corridor: corridor.clone(), axis: axis_hex.clone(), whole, first, rows, drawn_with: with_range_from_the_start(req.drawn_with, &stationing, asked), assembly: Some(super::profieltype::written(&req.found.assembly)), numbered_from: stationing.has_equations().then(|| stationing.raw(0.0)) })?;
         afgeleid::register(afgeleid::CORRIDOR, &stretch_name(&corridor, Some(&stationing), whole, (lo, hi)), handles.first(), &handles[..mesh_count.min(handles.len())], sources)?;
         Ok((handles, body_count, view_count))
     })?;
@@ -1949,7 +1959,9 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         ));
     }
     let file_of = |whole: bool, (from, to): (f64, f64)| {
-        list_name(&name, namesakes.then_some(axis_hex.as_str()), (!whole).then_some((al.start + from, al.start + to)))
+        let short = |v: f64| format!("{v:.2}").trim_end_matches('0').trim_end_matches('.').to_string();
+        let end = |s: f64| if stationing.has_equations() { stationing.typed(s) } else { short(al.start + s) };
+        list_name(&name, namesakes.then_some(axis_hex.as_str()), (!whole).then(|| (end(from), end(to))))
     };
     let file = file_of(whole, (lo, hi));
     let csv_path = crate::bridge::beside_drawing(&format!("corridor_{file}.csv"));
@@ -2168,7 +2180,7 @@ mod tests {
         assert_eq!(profile(200.0, 800.0).within_its_limits((0.0, 1000.0)), (200.0, 800.0));
         assert_eq!(profile(200.0, 800.0).within_its_limits((300.0, 900.0)), (300.0, 800.0));
         assert_eq!(profile(0.0, 1000.0).within_its_limits((0.0, 1000.0004)), (0.0, 1000.0004));
-        let run = |whole: bool, stations: &[f64]| RunSections { run: format!("{stations:?}"), corridor: "Corridor A".into(), axis: "8A".into(), whole, first: String::new(), rows: stations.iter().map(|s| [*s, 0.0, 10.0]).collect(), drawn_with: BTreeMap::new(), assembly: None };
+        let run = |whole: bool, stations: &[f64]| RunSections { run: format!("{stations:?}"), corridor: "Corridor A".into(), axis: "8A".into(), whole, first: String::new(), rows: stations.iter().map(|s| [*s, 0.0, 10.0]).collect(), drawn_with: BTreeMap::new(), assembly: None, numbered_from: None };
         let counted = |runs: Vec<RunSections>| counted_once(runs).map(|found| found.unwrap().1.into_iter().map(|row| row[0]).collect::<Vec<_>>());
         assert_eq!(counted(vec![run(true, &[200.0, 500.0, 800.0]), run(false, &[0.0, 100.0, 200.0])]), Ok(vec![0.0, 100.0, 200.0, 500.0, 800.0]));
         assert_eq!(counted(vec![run(true, &[0.0, 500.0, 1000.0]), run(false, &[0.0, 250.0, 400.0])]), Ok(vec![0.0, 500.0, 1000.0]));

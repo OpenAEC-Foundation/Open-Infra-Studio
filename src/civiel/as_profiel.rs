@@ -2875,7 +2875,18 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     let length = data_f64(frame, "lengte_m").ok_or_else(|| lacks("lengte_m"))?;
     let stations = Stationing::of_section(&doc, frame, place.f, place.start);
     let mut pts: Vec<(f64, f64)> = match drawn {
-        Ok(typed) => typed.into_iter().map(|(at, z)| Ok((stations.distance(at)?.clamp(0.0, length), z))).collect::<Result<_, String>>()?,
+        Ok(typed) => typed.into_iter().map(|(at, z)| {
+            let s = stations.distance(at)?;
+            if stations.has_equations() && s > length + 0.01 {
+                return Err(tr_format!(
+                    "station {} ligt voorbij het lengteprofiel, dat tot {} loopt: de as is langer geworden nadat het is getekend. Maak eerst het lengteprofiel opnieuw (CIV_LONG_PROFILE)",
+                    "station {} is past the long section, which runs to {}: the alignment became longer after it was drawn. Make the long section again first (CIV_LONG_PROFILE)",
+                    stations.shown(s),
+                    stations.shown(length)
+                ));
+            }
+            Ok((s.clamp(0.0, length), z))
+        }).collect::<Result<_, String>>()?,
         Err(drawn) => drawn.iter().map(|[x, y]| (((x - place.x_nul) / place.f).clamp(0.0, length), place.basis + (y - place.y_basis) / (place.v * place.f))).collect(),
     };
     pts.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -2889,7 +2900,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     let points = pvis.iter().map(|p| format!("{:.3}:{:.3}", p.s, p.z)).collect::<Vec<_>>().join(";");
     let records = with_one_length(points, format!("{}", opt.vertical_curve));
     let n = draw_design(&ctx, &doc, (&place, &stations), &of, &pvis, records, None)?.len();
-    super::api::note("pvi", pvis.iter().map(|p| stations.beside(serde_json::json!({"station": place.start + p.s, "hoogte": p.z, "boog_m": p.l}), &[("station", p.s)])).collect::<Vec<_>>());
+    super::api::note("pvi", pvis.iter().map(|p| stations.beside(serde_json::json!({"station": stations.raw(p.s), "hoogte": p.z, "boog_m": p.l}), &[("station", p.s)])).collect::<Vec<_>>());
     super::api::note("hellingen_pct", pvis.windows(2).map(|w| grade(&w[0], &w[1]) * 100.0).collect::<Vec<_>>());
     let grades: Vec<String> = pvis.windows(2).map(|w| format!("{:+.2} %", grade(&w[0], &w[1]) * 100.0).with_decimal_mark()).collect();
     Ok(tr_format!("Ontwerpprofiel {as_name}: {} PVI's, hellingen {} — {n} elementen.", "Design profile {as_name}: {} PVIs, grades {} — {n} elements.", pvis.len(), grades.join(" / ")))

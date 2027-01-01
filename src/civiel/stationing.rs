@@ -283,6 +283,11 @@ impl Stationing {
         self.rounds(step).into_iter().map(|(at, _)| at).rfind(|at| *at <= s + 1e-6 * self.unit).unwrap_or(s)
     }
 
+    pub fn counts_down(&self, s: f64) -> bool {
+        let regions = self.regions();
+        regions[Self::region_of(&regions, s)].down
+    }
+
     pub fn first_equation(&self) -> Option<f64> {
         self.equations.first().map(|equation| equation.s)
     }
@@ -340,10 +345,14 @@ pub fn not_used(name: &str) -> String {
     )
 }
 
-fn bends(segs: &[Seg]) -> Vec<[f64; 3]> {
-    segs.iter().map(|seg| {
+fn bends(segs: &[Seg]) -> Vec<[f64; 4]> {
+    let corners = segs.windows(2).map(|pair| {
+        let turned = pair[1].at(0.0).1 - pair[0].at(pair[0].length()).1;
+        turned.sin().atan2(turned.cos())
+    });
+    segs.iter().zip([0.0].into_iter().chain(corners)).map(|(seg, corner)| {
         let length = seg.length();
-        [length, seg.curvature(0.0) * length, seg.curvature(length) * length]
+        [length, seg.curvature(0.0) * length, seg.curvature(length) * length, corner]
     }).collect()
 }
 
@@ -369,7 +378,7 @@ pub fn records(al: &Alignment, drawn: &EntityType) -> Vec<(String, String)> {
     let equations = al.equations.list.iter().map(|one| format!("{}:{}:{}", one.s, one.ahead, if one.down { "down" } else { "up" })).collect::<Vec<_>>().join(";");
     let [from, to] = ends(&drawn);
     let corners = format!("{:.3};{:.4}:{:.4};{:.4}:{:.4}", al.start, from[0], from[1], to[0], to[1]);
-    let parts = bends(&drawn.segs).into_iter().map(|[length, begins, ends]| format!(";{length:.4}:{begins:.6}:{ends:.6}")).collect::<String>();
+    let parts = bends(&drawn.segs).into_iter().map(|[length, begins, ends, corner]| format!(";{length:.4}:{begins:.6}:{ends:.6}:{corner:.6}")).collect::<String>();
     vec![(EQUATIONS.into(), equations), (LINE.into(), corners + &parts)]
 }
 
@@ -401,7 +410,7 @@ fn is_line_of(text: &str, al: &Alignment) -> bool {
     !turned_round
         && (start - al.start).abs() < SAME_LENGTH
         && parts.len() == now.len()
-        && parts.iter().zip(&now).all(|(then, now)| then.len() == 3 && (then[0] - now[0]).abs() < SAME_LENGTH && (then[1] - now[1]).abs() < SAME_TURN && (then[2] - now[2]).abs() < SAME_TURN)
+        && parts.iter().zip(&now).all(|(then, now)| then.len() == 4 && (then[0] - now[0]).abs() < SAME_LENGTH && (1..4).all(|i| (then[i] - now[i]).abs() < SAME_TURN))
 }
 
 pub fn settle(al: &mut Alignment, before: Option<&Alignment>, unit: f64) -> String {
