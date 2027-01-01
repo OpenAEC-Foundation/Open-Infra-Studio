@@ -217,6 +217,10 @@ CIV_SLOPE_STABILITY [LIJN=<handle> | AS=<handle> STATION=<m> [LINKS=] [RECHTS=]]
   (`OPPERVLAK=AUTO`). It can also be made to follow only one of them.
 - **The soil.** It comes from the model every 0.5 m, as above.
 
+Where the section crosses a hole in the ground, it runs straight across. The
+reply starts with the distances and the drawn section repeats them, because F
+can be too high. A single missing sample of at most 0.25 m is left out.
+
 If the governing slip comes within 0.50 m of either end or the base of
 the last layer, the reply warns before giving F. A longer or deeper section
 can yield a lower factor, and the drawn section repeats the warning. The

@@ -277,7 +277,8 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     let cut = stability::slices(&sec, &crit.circle, search.slices).ok_or("slices")?;
     let other_same = stability::factor(&cut, other_method).map(|r| r.0);
     let limits = Limits::of(&crit, &sec);
-    let lift = if limits.drawn().is_some() { 4.5 * k } else { 0.0 };
+    let gap_warning = gap_warning(plan, &surface);
+    let lift = 4.5 * k * (usize::from(limits.drawn().is_some()) + usize::from(gap_warning.is_some())) as f64;
     let x0 = surface[0][0];
     let x1 = surface[surface.len() - 1][0];
     let c = crit.circle;
@@ -421,7 +422,7 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
             outer, command(left.shore, 1.0), command(right.shore, -1.0)
         );
     }
-    let mut boundary = limits.warning();
+    let mut boundary = gap_warning.iter().map(|gap| format!("{gap}\n")).collect::<String>() + &limits.warning();
     let mut extend = req.extend;
     let used = if let Maaiveld::Tin(g) = &ground { Some(g.clone()) } else { None };
     for side in (0..2).filter(|side| limits.ends[*side]) {
@@ -467,7 +468,7 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
         format!("{} · {} {} · {} {}", other_text, cut.slices.len(), tr("lamellen", "slices"), main.tried, tr("cirkels", "circles")),
         disclaimer().to_string(),
     ];
-    notes.splice(0..0, limits.drawn().map(String::from));
+    notes.splice(0..0, gap_warning.into_iter().chain(limits.drawn().map(String::from)));
     for (i, n) in notes.iter().enumerate() {
         out.put(&frame_t, [side_text(&ctx, [fx0, fy1 + (14.0 - 4.5 * i as f64) * k + lift], n, 1.8, &frame_t, false)]);
     }
@@ -527,6 +528,20 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
         tr("elementen", "entities"),
         disclaimer(),
         older
+    ))
+}
+
+fn gap_warning(plan: &[(f64, XY)], surface: &[XY]) -> Option<String> {
+    let step = plan.windows(2).map(|p| p[1].0 - p[0].0).fold(0.0, f64::max);
+    let gaps: Vec<XY> = surface.windows(2).map(|p| [p[0][0], p[1][0]]).filter(|[from, to]| to - from > 2.5 * step).collect();
+    if gaps.is_empty() {
+        return None;
+    }
+    api::note("ground_gaps", serde_json::json!(gaps));
+    let places = gaps.iter().map(|[from, to]| tf!("{} en {} m", "{} and {} m", num(*from, 1), num(*to, 1))).collect::<Vec<_>>().join(", ");
+    Some(tf!(
+        "Geen maaiveld tussen {places}. De doorsnede loopt daar recht overheen en de factor kan te hoog zijn.",
+        "No ground between {places}. The section runs straight across it there and the factor can be too high."
     ))
 }
 
