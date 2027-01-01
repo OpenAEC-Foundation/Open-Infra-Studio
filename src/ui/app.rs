@@ -3087,8 +3087,9 @@ impl App {
                         }
                     };
                     let source = if sheet { tekenblad::legend_source() } else { None };
-                    let of = |source: &str| if chosen { Ok(opt.clone()) } else { opt.clone().following(source) };
-                    let (opt, cadastre) = (of(basisdata::BGT_GROUP)?, of("BRK")?);
+                    let in_drawing = if chosen { None } else { Some(crate::discipline::Disciplines::in_the_drawing()?) };
+                    let of = |source: &str| in_drawing.as_ref().map_or_else(|| opt.clone(), |disciplines| opt.clone().as_in(disciplines, source));
+                    let (opt, cadastre) = (of(basisdata::BGT_GROUP), of("BRK"));
                     let done = bridge::with_import_undo(tr("Basisdata importeren", "Import reference data"), || {
                         let mut done = Vec::new();
                         if !bgt_data.is_empty() {

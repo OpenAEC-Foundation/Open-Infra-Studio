@@ -1820,7 +1820,7 @@ impl OpenInfra {
                 bridge::tell(host, &format!("[Open Infra] GWSW {} …", lang::tr("riolering ophalen", "sewers")));
                 bridge::spawn_command(move || {
                     let cols: Vec<&str> = gis::gwsw::COLLECTIONS.iter().map(|(c, _)| *c).collect();
-                    match basisdata::NlcsOptions::for_drawing(discipline::GWSW).and_then(|opt| riolering::import(&site, &cols, &opt, &|_| {})) {
+                    match riolering::import(&site, &cols, &|_| {}) {
                         Ok(m) => bridge::info(&m),
                         Err(e) => bridge::error(&format!("GWSW: {e}")),
                     }

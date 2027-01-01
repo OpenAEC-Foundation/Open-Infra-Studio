@@ -42,18 +42,24 @@ impl NlcsOptions {
     }
 
     pub(crate) fn following(self, source: &str) -> Result<Self, String> {
-        Ok(Self { discipline: discipline::in_the_drawing(source)?.into(), ..self })
+        Ok(self.as_in(&discipline::Disciplines::in_the_drawing()?, source))
+    }
+
+    pub(crate) fn as_in(self, disciplines: &discipline::Disciplines, source: &str) -> Self {
+        Self { discipline: disciplines.of_source(source).into(), ..self }
     }
 
     pub(crate) fn for_drawing(source: &str) -> Result<Self, String> {
-        let unit = target()?.unit_factor;
-        let mut options = Self::for_map();
-        let of_the_bgt = bgt_scale(bridge::elements_from(BGT_GROUP, active_bgt)?.iter(), unit);
-        let own = || Ok::<_, String>(if source == discipline::GWSW { bgt_scale(bridge::sewer_symbols()?.iter(), unit) } else { None });
-        if let Some(scale) = of_the_bgt.map_or_else(own, |scale| Ok(Some(scale)))? {
-            options.scale = scale;
+        Ok(Self::for_map().as_drawn(&bridge::own_elements()?.iter().collect::<Vec<_>>(), source, target()?.unit_factor))
+    }
+
+    pub(crate) fn as_drawn(mut self, drawn: &[&EntityType], source: &str, unit: f64) -> Self {
+        let scale_of = |ours: fn(&EntityType) -> bool| bgt_scale(drawn.iter().copied().filter(|e| ours(e)), unit);
+        let of_the_sewers = || if source == discipline::GWSW { scale_of(is_sewer_symbol) } else { None };
+        if let Some(scale) = scale_of(active_bgt).or_else(of_the_sewers) {
+            self.scale = scale;
         }
-        options.following(source)
+        self.as_in(&discipline::Disciplines::of(drawn.iter().copied()), source)
     }
 
     fn delivery(&self, area: Rect, asked: Vec<String>, position: crs::Position) -> bridge::Delivery {
@@ -237,14 +243,19 @@ struct BgtDrawn {
     unmapped: usize,
 }
 
+pub(crate) struct Before {
+    pub(crate) area: Rect,
+    pub(crate) status: Status,
+}
+
 pub(crate) fn bgt_place_with(
     site: &Site,
     data: &[(String, Vec<Feature>)],
     opt: &NlcsOptions,
-    within: &HashMap<BgtKey, Rect>,
+    before: &HashMap<BgtKey, Before>,
     finish: impl FnOnce(&mut bridge::ImportLayers, &std::collections::HashSet<BgtKey>) -> Result<(), String>,
 ) -> Result<String, String> {
-    let BgtDrawn { batch, prepared, unmapped } = bgt_draw(site, data, opt, within)?;
+    let BgtDrawn { batch, prepared, unmapped } = bgt_draw(site, data, opt, before)?;
     let (written, layers) = if batch.entities.is_empty() {
         (bridge::Refreshed::default(), 0)
     } else {
@@ -298,6 +309,10 @@ fn paper_symbol(name: &str) -> bool {
 
 pub(crate) fn active_bgt(e: &EntityType) -> bool {
     crate::object_data::value(e, "bron") == Some(BGT_GROUP) && !crate::bijwerken::is_retired(e)
+}
+
+fn is_sewer_symbol(e: &EntityType) -> bool {
+    matches!(e, EntityType::Insert(_)) && discipline::source_of(e) == Some(discipline::GWSW)
 }
 
 fn bgt_scale_index(e: &EntityType, f: f64) -> Option<usize> {
@@ -403,7 +418,7 @@ impl StreetNames {
     }
 }
 
-fn bgt_draw(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions, within: &HashMap<BgtKey, Rect>) -> Result<BgtDrawn, String> {
+fn bgt_draw(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions, before: &HashMap<BgtKey, Before>) -> Result<BgtDrawn, String> {
     let t = target()?;
     let f = t.unit_factor;
     let to_site = vector::data_to_site(site, "EPSG:28992", &[])?;
@@ -415,9 +430,11 @@ fn bgt_draw(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions, wit
     let mut names = StreetNames::none_yet(opt, f);
     for (collection, features) in data {
         for feat in features {
-            let before = batch.entities.len();
+            let drawn = batch.entities.len();
             let key = feat.props.get("lokaal_id").and_then(|v| v.as_str()).map(|id| (collection.clone(), id.to_owned()));
-            let area = opt.clip.then(|| key.as_ref().and_then(|key| within.get(key).copied()).unwrap_or(own_area));
+            let before = key.as_ref().and_then(|key| before.get(key));
+            let area = opt.clip.then(|| before.map_or(own_area, |before| before.area));
+            let status = before.map_or(opt.status, |before| before.status);
             let mut pairs: Vec<(&str, String)> = vec![("bron", "BGT".into()), ("objecttype", collection.clone())];
             for (k, v) in &feat.props {
                 if !bgt_skip(k) {
@@ -432,8 +449,8 @@ fn bgt_draw(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions, wit
                 }
                 let (Some(obj), Some((text, angle))) = (nlcs::bgt_label_object(collection), bgt::label(collection, feat)) else { continue };
                 let street = collection == STREET_NAMES;
-                let mm = if street { NEW_TEXT_MM } else { text_mm(opt.status) };
-                let spec = nlcs::text_layer(obj, opt.status, &opt.discipline, mm);
+                let mm = if street { NEW_TEXT_MM } else { text_mm(status) };
+                let spec = nlcs::text_layer(obj, status, &opt.discipline, mm);
                 let style = opt.text_style(mm);
                 let height = opt.paper(mm, f);
                 let (_, pts) = vector::feature_within(site, feat, &*to_site, f, area);
@@ -451,7 +468,7 @@ fn bgt_draw(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions, wit
                     })
                     .collect();
                 batch.push(&spec, ents);
-                if batch.entities.len() > before {
+                if batch.entities.len() > drawn {
                     prepared.extend(key);
                 }
                 continue;
@@ -466,16 +483,16 @@ fn bgt_draw(site: &Site, data: &[(String, Vec<Feature>)], opt: &NlcsOptions, wit
             let d = record(opt.object_data, pairs);
             let (lines, points) = vector::feature_within(site, feat, &*to_site, f, area);
             if !lines.is_empty() {
-                let spec = nlcs::layer(obj, opt.status, &opt.discipline, Element::G);
+                let spec = nlcs::layer(obj, status, &opt.discipline, Element::G);
                 batch.push(&spec, emit::polylines(&lines, &spec.name, ltscale, d.as_ref()));
             }
             if !points.is_empty() {
-                let spec = nlcs::layer(obj, opt.status, &opt.discipline, nlcs::element_for(obj, Element::S));
+                let spec = nlcs::layer(obj, status, &opt.discipline, nlcs::element_for(obj, Element::S));
                 let (block, scale) = bgt_symbol(mapping.and_then(|(_, symbol)| symbol), opt, f);
                 batch.symbols.insert(block);
                 batch.push(&spec, points.into_iter().map(|p| emit::symbol(p, block, scale, &spec.name, d.as_ref())).collect());
             }
-            if batch.entities.len() > before {
+            if batch.entities.len() > drawn {
                 prepared.extend(key);
             }
         }

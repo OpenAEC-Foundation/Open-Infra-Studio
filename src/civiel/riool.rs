@@ -5662,7 +5662,7 @@ pub fn import(opt: &super::CivielOptions, path: &std::path::Path) -> Result<Stri
     for (c, f) in &data {
         api::note(c, f.len());
     }
-    let msg = crate::riolering::place(&site, &data, &opt.nlcs.clone().following(crate::discipline::GWSW)?)?;
+    let msg = crate::riolering::place(&site, &data, |drawn| opt.nlcs.clone().as_in(&crate::discipline::Disciplines::of(drawn.iter().copied()), crate::discipline::GWSW))?;
     Ok(format!("{} ({})", msg, path.file_name().and_then(|n| n.to_str()).unwrap_or("")))
 }
 

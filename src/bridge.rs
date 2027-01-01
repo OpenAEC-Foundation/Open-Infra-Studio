@@ -1542,10 +1542,6 @@ pub(crate) fn own_elements() -> Result<Vec<EntityType>, String> {
     elements_marked(XDATA_APP, |entity| entity.common().extended_data.get_record(XDATA_APP).is_some())
 }
 
-pub(crate) fn sewer_symbols() -> Result<Vec<EntityType>, String> {
-    elements_marked("gwsw", |entity| matches!(entity, EntityType::Insert(_)) && crate::discipline::source_of(entity) == Some(crate::discipline::GWSW))
-}
-
 fn elements_marked(mark: &str, ours: impl Fn(&EntityType) -> bool) -> Result<Vec<EntityType>, String> {
     let in_model = serde_json::json!({ "xdata_app": XDATA_APP, "layout": "Model" });
     let mut found: Vec<EntityType> = match document_reader().as_ref().and_then(|reader| reader.payload()) {
@@ -2965,6 +2961,14 @@ pub(crate) fn locked_by_hand(label: &str, layers: &[String]) -> Result<Vec<Strin
 
 pub(crate) fn remove_drawn(label: &str, entities: &[(Handle, String)]) -> Result<Vec<Handle>, String> {
     remove_drawn_as(label, entities, true, Locks::Imported)
+}
+
+pub(crate) fn remove_imported(label: &str, entities: &[(Handle, String)]) -> Result<HashSet<Handle>, String> {
+    let removed: HashSet<Handle> = remove_drawn(label, entities)?.into_iter().collect();
+    if !removed.is_empty() {
+        IMPORTED.set(true);
+    }
+    Ok(removed)
 }
 
 pub(crate) fn take_back_drawn(label: &str, handles: &[Handle]) -> Result<(), String> {

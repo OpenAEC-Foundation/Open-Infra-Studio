@@ -1,5 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
+use std::collections::BTreeMap;
 
 use ocs_plugin_api::host::codec::EntityType;
 
@@ -10,7 +9,7 @@ pub(crate) const DESIGN: &str = "";
 pub(crate) const GWSW: &str = "GWSW";
 pub(crate) const HEIGHTS: &str = "AHN";
 
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub(crate) struct Disciplines(BTreeMap<String, BTreeMap<&'static str, usize>>);
 
 fn on_the_layer(name: &str) -> Option<&'static str> {
@@ -32,6 +31,11 @@ fn most_used<'a>(counts: impl Iterator<Item = (&'a &'static str, &'a usize)>) ->
 }
 
 impl Disciplines {
+    pub(crate) fn in_the_drawing() -> Result<Self, String> {
+        let only_the_usual = bridge::target().is_none() || bridge::all_layer_names()?.iter().filter_map(|name| on_the_layer(name)).all(|discipline| discipline == USUAL);
+        if only_the_usual { Ok(Self::default()) } else { Ok(Self::of(bridge::own_elements()?.iter())) }
+    }
+
     pub(crate) fn of<'a>(entities: impl Iterator<Item = &'a EntityType>) -> Self {
         let mut found = Self::default();
         for e in entities {
@@ -49,20 +53,5 @@ impl Disciplines {
 }
 
 pub(crate) fn in_the_drawing(source: &str) -> Result<&'static str, String> {
-    static READ: Mutex<Option<(u64, BTreeSet<&'static str>, Disciplines)>> = Mutex::new(None);
-    let Some(tab) = bridge::target().map(|target| target.tab_id) else { return Ok(USUAL) };
-    let on_layers: BTreeSet<&'static str> = bridge::all_layer_names()?.iter().filter_map(|name| on_the_layer(name)).collect();
-    if on_layers.iter().all(|discipline| *discipline == USUAL) {
-        return Ok(USUAL);
-    }
-    let known = READ.lock().unwrap().clone().filter(|(of, layers, _)| *of == tab && *layers == on_layers);
-    let disciplines = match known {
-        Some((_, _, disciplines)) => disciplines,
-        None => {
-            let disciplines = Disciplines::of(bridge::own_elements()?.iter());
-            *READ.lock().unwrap() = Some((tab, on_layers, disciplines.clone()));
-            disciplines
-        }
-    };
-    Ok(disciplines.of_source(source))
+    Ok(Disciplines::in_the_drawing()?.of_source(source))
 }
