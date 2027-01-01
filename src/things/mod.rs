@@ -124,10 +124,10 @@ pub fn dispatch(host: &mut dyn HostApi, cmd: &str) {
     };
     match verb.as_str() {
         "GIS_SOURCE" if text.split_whitespace().any(|w| w.eq_ignore_ascii_case("COVERING")) => return crate::sources::image::list_covering(target, site, reply),
-        "GIS_SOURCE" if a.str("FORM").is_some_and(crate::sources::heights::delivers) => return crate::sources::heights::place(target, site, reply, &a),
-        "GIS_SOURCE" if a.str("FORM").is_some_and(crate::sources::image::delivers) => return crate::sources::image::place(target, site, reply, &a),
-        "GIS_SOURCE" if a.str("FORM").is_some_and(crate::sources::points::delivers) => return crate::sources::points::place(target, site, reply, &a),
-        "GIS_SOURCE" => return source(target, site, reply, &a),
+        "GIS_SOURCE" if a.str("FORM").is_some_and(crate::sources::heights::delivers) => return crate::sources::heights::place(target, site, reply, &a, None),
+        "GIS_SOURCE" if a.str("FORM").is_some_and(crate::sources::image::delivers) => return crate::sources::image::place(target, site, reply, &a, None),
+        "GIS_SOURCE" if a.str("FORM").is_some_and(crate::sources::points::delivers) => return crate::sources::points::place(target, site, reply, &a, None),
+        "GIS_SOURCE" => return source(target, site, reply, &a, None),
         "GIS_ISSUE" => return issue::command(host, &a, target, site, reply),
         "GIS_UPDATE" if a.str("FORM").is_some_and(crate::sources::detail::delivers) => return crate::sources::detail::update(target, site, reply, &a),
         "GIS_UPDATE" if estimate(&a) => return bridge::with_command_context(target, site, reply, || bridge::error(tr("ESTIMATE= werkt bij GIS_UPDATE alleen voor grond, beelden en puntenwolken. Objecten worden bij GIS_UPDATE opgehaald om ze te vergelijken; zonder TAKE= verandert er niets in de tekening. Hoeveel objecten er bij de bron zijn, zegt GIS_SOURCE FORM=… ESTIMATE=yes.", "With GIS_UPDATE, ESTIMATE= works for ground, images and point clouds only. Objects are fetched by GIS_UPDATE to compare them; without TAKE= nothing changes in the drawing. How many objects the source has, GIS_SOURCE FORM=… ESTIMATE=yes tells."))),
@@ -225,11 +225,13 @@ pub(crate) fn area(a: &Args, site: &Site) -> Result<Area, String> {
     }
 }
 
-fn request(a: &Args, site: &Site) -> Result<place::Request, String> {
+fn request(a: &Args, site: &Site, saved: bool) -> Result<place::Request, String> {
     let named = a.str("FORM").ok_or_else(|| tr("FORM ontbreekt: een formulierbestand of de id van een bron (GIS_FORM_LIST noemt ze)", "FORM missing: a form file or the id of a source (GIS_FORM_LIST names them)").to_string())?;
     let file = Path::new(named);
     let mut said = Vec::new();
-    let form = if file.is_file() {
+    let form = if saved {
+        crate::sources::store::open_finished(named)?
+    } else if file.is_file() {
         let (form, unchecked) = crate::sources::store::pointed_at(file)?;
         said.extend(unchecked);
         form
@@ -350,7 +352,25 @@ fn look(target: Target, site: Option<Site>, reply: Option<Reply>, a: Args) {
     });
 }
 
-fn source(target: Target, site: Option<Site>, reply: Option<Reply>, a: &Args) {
+pub(crate) fn add_source(target: Target, site: Site, form: crate::sources::form::Form, resolution: Option<f64>) {
+    use crate::sources::{form::Delivery, window::Added};
+    let _following = match follow::caught_up() {
+        Ok(guard) => guard,
+        Err(e) => return bridge::error(&e),
+    };
+    let mut pairs = vec![("FORM", form.id.clone())];
+    if let Some(value) = resolution { pairs.push(("RESOLUTION", value.to_string())); }
+    let args = Args::of(&pairs);
+    let added = Some(Added::new(&form, site.drawing_rect(target.unit_factor)));
+    match form.delivery {
+        Delivery::Objects => source(target, Some(site), None, &args, added),
+        Delivery::Image => crate::sources::image::place(target, Some(site), None, &args, added),
+        Delivery::Heights => crate::sources::heights::place(target, Some(site), None, &args, added),
+        Delivery::Points => crate::sources::points::place(target, Some(site), None, &args, added),
+    }
+}
+
+fn source(target: Target, site: Option<Site>, reply: Option<Reply>, a: &Args, added: Option<crate::sources::window::Added>) {
     let Some(site) = site else {
         return bridge::with_command_context(target, None, reply, || {
             bridge::error(tr("Stel eerst de projectlocatie in (GIS_SITE): de bron wordt naar het stelsel van de tekening omgezet.", "Set the project location first (GIS_SITE): the source is transformed to the drawing's CRS."))
@@ -361,7 +381,7 @@ fn source(target: Target, site: Option<Site>, reply: Option<Reply>, a: &Args) {
     };
     let begun = Instant::now();
     let asked = bridge::with_command_context(target.clone(), Some(site.clone()), None, || {
-        let request = request(a, &site)?;
+        let request = request(a, &site, added.is_some())?;
         let mut setting = setting(&target, &site)?;
         if let Some(d) = a.str("DATUM") {
             setting.datum = crate::datum::Datum::declared(d);
@@ -388,18 +408,24 @@ fn source(target: Target, site: Option<Site>, reply: Option<Reply>, a: &Args) {
     }
     std::thread::spawn(move || {
         bridge::with_command_context(target.clone(), Some(site), reply, || {
+            if added.is_some() { crate::bridge::require_current_project(); }
             let outcome = place::prepare(request, setting, &stopped, &|m| bridge::post_info(&m)).map_err(String::from).and_then(|prepared| {
                 if stopped() {
                     return Err(place::cancelled_text());
                 }
                 let mut report = write(target.tab_id, prepared)?;
                 report["ms"] = json!(begun.elapsed().as_millis() as u64);
-                let says = place::says(&report);
+                let says = match &added {
+                    Some(added) if crate::sources::window::still_here() => added.drawn(report["placed"].as_u64(), &place::missing_from_the_drawing(&report)),
+                    Some(_) => String::new(),
+                    None => place::says(&report),
+                };
                 report["says"] = json!(says);
                 Ok((report, says))
             });
             drop(placing);
-            answer(outcome);
+            if added.is_some() && !crate::sources::window::still_here() { return; }
+            answer(outcome.map_err(|why| if added.is_some() { crate::sources::window::failed_drawing() } else { why }));
         });
     });
 }

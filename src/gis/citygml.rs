@@ -63,6 +63,7 @@ pub struct CityObject {
 
 #[derive(Clone, Debug, Default)]
 pub struct Whole {
+    pub measured_height_unit: Option<f64>,
     pub id: String,
     pub theme: Option<Theme>,
     pub attributes: serde_json::Map<String, serde_json::Value>,
@@ -225,9 +226,11 @@ fn text_of(o: Node, name: &str) -> Option<String> {
 
 fn surfaces_at(o: Node, polys: &[Node], lod: u8, fallback_dim: usize, latitude_first: Option<bool>) -> Result<Vec<(Part, Rings)>, String> {
     let mut surfaces = Vec::new();
+    let mut axes = std::collections::HashMap::new();
+    let mut north = |node: Node| *axes.entry(node.id()).or_insert_with(|| super::files::gml_axis_at(node, false));
     for p in polys.iter().filter(|p| lod_of(**p, o) == lod) {
         let mut rings = polygon(*p, fallback_dim)?;
-        if latitude_first.is_some_and(|first| super::files::gml_northing_first(*p, false).unwrap_or(first)) {
+        if latitude_first.is_some_and(|first| p.ancestors().find_map(&mut north).unwrap_or(first)) {
             for point in rings.iter_mut().flatten() { point.swap(0, 1); }
         }
         if !rings.is_empty() {
@@ -283,7 +286,10 @@ fn whole(o: Node, fallback_dim: usize, latitude_first: Option<bool>) -> Result<O
     let mut attributes = told_alike(o.children().filter(|c| local(c) == "consistsOfBuildingPart").filter_map(|c| c.first_element_child()).map(told).collect());
     attributes.extend(told(o));
     let id = o.attributes().find(|a| a.name() == "id").map(|a| a.value().to_string()).unwrap_or_default();
-    Ok(Some(Whole { id, theme: Some(theme_of(local(&o))), attributes, footprint, surfaces, told_of_surfaces: Vec::new() }))
+    let measured_height_unit = o.children().find(|c| local(c) == "measuredHeight")
+        .and_then(|c| super::units::stated(c.attribute("uom")?))
+        .and_then(|u| match u { super::units::Stated::Metres(m) => Some(m), _ => None });
+    Ok(Some(Whole { measured_height_unit, id, theme: Some(theme_of(local(&o))), attributes, footprint, surfaces, told_of_surfaces: Vec::new() }))
 }
 
 fn object(o: Node, fallback_dim: usize, latitude_first: Option<bool>) -> Result<Option<CityObject>, String> {

@@ -199,7 +199,7 @@ pub fn technique_of(address: &str) -> Option<&'static str> {
 }
 
 pub const KEY_NAME: &str = "token";
-const ACCEPTED: &str = "application/json, application/geo+json;q=0.9, text/html;q=0.5, */*;q=0.1";
+pub(super) const ACCEPTED: &str = "application/json, application/geo+json;q=0.9, text/html;q=0.5, */*;q=0.1";
 
 fn on_this_computer(path: PathBuf) -> Found {
     const HEAD: u64 = 1 << 16;
@@ -298,7 +298,7 @@ fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
     let fetched = match caller.get_start(&asked, &[("Accept", ACCEPTED)], 8 << 20) {
         Ok(fetched) => fetched,
         Err(error) if asks_for_a_key(&error) => return Found::NeedsKey { spot: known(address, Some(&Answer { json: &Json::Null, text: "" })), refusal: Some(error.in_plain_words()) },
-        Err(error) if matches!(error.status, Some(400 | 405 | 406 | 422 | 500 | 501)) => {
+        Err(error) if matches!(error.status, Some(400 | 405 | 406 | 422)) => {
             return by_capabilities(&caller, address).unwrap_or_else(|| refused(error));
         }
         Err(error) => return refused(error),
@@ -386,6 +386,9 @@ fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
     } else if let Some(shape) = shape {
         if let Some(found) = shape.rows(&whole, &fetched.url).ok().and_then(|rows| catalogue::index(address, shape, &rows)) {
             return Found::Recognised(found.into());
+        }
+        if shape == Shape::Csv {
+            return Found::Recognised(Spot { technique: "file", url: address.to_owned(), ..Spot::default() });
         }
     }
     Found::NotRecognised(shown(&caller, &fetched))

@@ -388,7 +388,7 @@ pub(crate) fn named_system(name: &str) -> Statement {
     let name = name.trim();
     let upper = name.to_ascii_uppercase();
     let code = match upper.as_str() {
-        "URN:ADV:CRS:DE_DHHN2016_NH" => Some("EPSG:7837".into()),
+        "URN:ADV:CRS:DE_DHHN2016_NH" | "DE_DHHN2016_NH" => Some("EPSG:7837".into()),
         _ if name.contains('[') => crs_from_wkt(name),
         _ => epsg_from_name(name)
             .or_else(|| crs::code_for_name(name))
@@ -1027,7 +1027,7 @@ fn gml_curve<'a, 'i>(root: roxmltree::Node<'a, 'i>, doc: &GmlDoc<'a, 'i, '_>) ->
     super::gml_curve::curve(root, &|n| gml_coords(n, doc.wfs_1_1), &resolve, doc.metres)
 }
 
-pub(super) fn gml_northing_first(node: roxmltree::Node, wfs_1_1: bool) -> Option<bool> {
+pub(super) fn gml_axis_at(n: roxmltree::Node, wfs_1_1: bool) -> Option<bool> {
     let order = |n: roxmltree::Node| {
         if let Some(labels) = n.attribute("axisLabels") {
             let labels = labels.to_ascii_lowercase();
@@ -1040,12 +1040,14 @@ pub(super) fn gml_northing_first(node: roxmltree::Node, wfs_1_1: bool) -> Option
         }
         n.attribute("srsName").map(|name| north_first(name, wfs_1_1))
     };
-    node.ancestors().find_map(|n| {
-        order(n).or_else(|| {
-            let bounds = n.children().find(|c| c.is_element() && c.tag_name().name() == "boundedBy")?;
-            bounds.children().find(|c| c.is_element() && c.tag_name().name() == "Envelope").and_then(order)
-        })
+    order(n).or_else(|| {
+        let bounds = n.children().find(|c| c.is_element() && c.tag_name().name() == "boundedBy")?;
+        bounds.children().find(|c| c.is_element() && c.tag_name().name() == "Envelope").and_then(order)
     })
+}
+
+pub(super) fn gml_northing_first(node: roxmltree::Node, wfs_1_1: bool) -> Option<bool> {
+    node.ancestors().find_map(|n| gml_axis_at(n, wfs_1_1))
 }
 
 fn gml_east_north(node: roxmltree::Node, wfs_1_1: bool, points: Vec<XY>) -> Vec<XY> {
@@ -1574,13 +1576,34 @@ pub fn csv(text: &str) -> Result<FileData, String> {
     csv_preferring(text, false, None)
 }
 
-pub fn csv_preferring(text: &str, projected: bool, columns: Option<&[String; 2]>) -> Result<FileData, String> {
+fn csv_table(text: &str, warnings: &mut Vec<String>) -> Result<(Vec<String>, impl Iterator<Item=(usize, Vec<String>)>), String> {
     let head = text.lines().find(|line| !line.trim().is_empty()).ok_or("CSV: empty file")?;
     let sep = [';', '\t', ','].into_iter().max_by_key(|s| head.matches(*s).count()).unwrap_or(',');
-    let mut warnings = Vec::new();
-    let mut records = csv_records(text, sep, &mut warnings).into_iter();
+    let mut records = csv_records(text, sep, warnings).into_iter();
     let (_, head) = records.next().ok_or("CSV: empty file")?;
     let cols: Vec<String> = head.into_iter().map(|c| c.trim().trim_start_matches('\u{feff}').to_string()).collect();
+    Ok((cols, records))
+}
+
+pub(crate) struct PointColumns {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<Option<f64>>>,
+    pub geographic: Option<(usize, usize)>,
+    pub projected: Option<(usize, usize)>,
+}
+
+pub(crate) fn point_columns(text: &str) -> Option<PointColumns> {
+    let (columns, records) = csv_table(text, &mut vec![]).ok()?;
+    if wkt_column(&columns).is_some() { return None; }
+    let geographic = coordinate_pair(&columns, LONGITUDE, LATITUDE);
+    let projected = coordinate_pair(&columns, EASTING, NORTHING);
+    let rows = records.take(100).map(|(_, row)| row.iter().map(|s| number(s).filter(|v| v.is_finite())).collect()).collect();
+    Some(PointColumns { columns, rows, geographic, projected })
+}
+
+pub fn csv_preferring(text: &str, projected: bool, columns: Option<&[String; 2]>) -> Result<FileData, String> {
+    let mut warnings = Vec::new();
+    let (cols, records) = csv_table(text, &mut warnings)?;
     let named = |name: &str| {
         let mut found = cols.iter().enumerate().filter(|(_, c)| c.eq_ignore_ascii_case(name));
         match (found.next(), found.next()) {
@@ -1597,9 +1620,17 @@ pub fn csv_preferring(text: &str, projected: bool, columns: Option<&[String; 2]>
     };
     let shape = wkt_column(&cols).filter(|_| columns.is_none());
     if pair.is_none() && shape.is_none() {
-        return Err(crate::lang::tr_format!(
-            "CSV: geen coördinaatkolommen in {}. Noem de kolommen x en y of geef bij het commando X=<kolom> Y=<kolom> CRS=EPSG:<code>.",
-            "CSV: no coordinate columns in {}. Rename the columns to x and y or add X=<column> Y=<column> CRS=EPSG:<code> to the command.", cols.join(", ")));
+        let rows: Vec<_> = records.take(24).collect();
+        let examples = cols.iter().enumerate().filter_map(|(i, name)| {
+            if !crate::sources::form::DraftColumn::default().selectable(name) {
+                return None;
+            }
+            let values = rows.iter().filter_map(|(_, row)| number(row.get(i)?)).filter(|n| n.is_finite())
+                .take(3).map(|v| v.to_string()).collect::<Vec<_>>();
+            (!values.is_empty()).then(|| format!("{name} ({})", values.join(", ")))
+        }).collect::<Vec<_>>();
+        let ask = crate::lang::tr("Dit is een tabel, maar ik kan de coördinaten niet vinden. In welke kolommen staan ze?", "This is a table, but I cannot find its coordinates. Which columns are they?");
+        return Err(format!("{ask} {} · X=<{}> Y=<{}> CRS=EPSG:<code>", examples.join(" · "), crate::lang::tr("kolom", "column"), crate::lang::tr("kolom", "column")));
     }
     let geographic = pair.is_some_and(|(_, _, g)| g);
     let mut beyond_degrees = false;

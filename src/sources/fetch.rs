@@ -106,7 +106,7 @@ struct Kept {
 }
 
 const LARGEST_KEPT_ANSWER: usize = 4 << 20;
-const MUCH: u64 = 100_000_000;
+pub(super) const MUCH: u64 = 100_000_000;
 const WORTH_TELLING: u64 = 1_000_000;
 
 impl Together {
@@ -326,6 +326,19 @@ impl Delivery {
         }
     }
 
+    pub fn rows_left_out(&self) -> Option<String> {
+        let nowhere = self.notes.iter().filter_map(|note| if let Note::WithoutPosition { rows, called, .. } = note { Some(LeftOutRows { rows: *rows, called: called.clone() }) } else { None }).reduce(LeftOutRows::and).unwrap_or_default();
+        let counted = |left: LeftOutRows, one: &str, more: &str| (left.rows > 0).then(|| {
+            let which = if left.called.is_empty() { String::new() } else { format!(" ({})", meaning::some_of(&left.called, left.rows as usize)) };
+            format!("{} {}{which}", left.rows, if left.rows == 1 { one } else { more })
+        });
+        let said: Vec<String> = [
+            counted(nowhere, tr("rij zonder bruikbare coördinaten", "row without usable coordinates"), tr("rijen zonder bruikbare coördinaten", "rows without usable coordinates")),
+            counted(self.outside.clone().unwrap_or_default(), tr("rij buiten het projectgebied", "row outside the project area"), tr("rijen buiten het projectgebied", "rows outside the project area")),
+        ].into_iter().flatten().collect();
+        (!said.is_empty()).then(|| format!("{}: {}.", tr("Niet in de tekening", "Not in the drawing"), said.join(", ")))
+    }
+
     pub fn two_shapes(&self) -> Option<String> {
         const NAMED: usize = 3;
         self.notes.iter().find_map(|note| match note {
@@ -442,6 +455,29 @@ pub struct Delivery {
     pub complete: bool,
     pub short: Vec<Short>,
     pub notes: Vec<Note>,
+    #[serde(skip)]
+    pub outside: Option<LeftOutRows>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LeftOutRows {
+    rows: u64,
+    called: Vec<String>,
+}
+
+impl LeftOutRows {
+    pub fn see(&mut self, called: impl FnOnce() -> Option<String>) {
+        self.rows += 1;
+        if self.called.len() < meaning::NAMED_AT_MOST {
+            self.called.extend(called());
+        }
+    }
+
+    pub fn and(mut self, more: LeftOutRows) -> LeftOutRows {
+        self.rows += more.rows;
+        self.called.extend(more.called);
+        self
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -463,6 +499,8 @@ pub struct Tally {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Offered {
+    #[serde(skip)]
+    pub city: Option<super::city::Measurements>,
     pub name: String,
     pub title: String,
     pub description: String,
@@ -625,6 +663,9 @@ pub trait Session {
     }
     fn left_out(&self) -> Vec<Short> {
         Vec::new()
+    }
+    fn outside(&self) -> Option<LeftOutRows> {
+        None
     }
     fn updated(&self) -> Option<String> {
         None
@@ -1309,7 +1350,7 @@ impl<'a> Server<'a> {
                 heard.answers().any = true;
             }
             attempt += 1;
-            if attempt == attempts || !worth_repeating(&error) || error.retry_after.is_some() {
+            if attempt == attempts || super::draft_copy::refused().is_some() || !worth_repeating(&error) || error.retry_after.is_some() {
                 let silent = error.unanswered && error.silence > LONGEST_SILENCE_WORTH_REPEATING;
                 let fault = Fault::from(error);
                 if let Some(host) = http::origin(url).filter(|_| silent) {
@@ -2359,6 +2400,10 @@ pub fn count(request: Request) -> Result<Counted, Fault> {
 }
 
 pub fn count_layers(form: &Form, layers: &[String], area: &Area, key: Option<&str>, cancelled: &dyn Fn() -> bool) -> Result<Counted, Fault> {
+    let draft = super::draft_copy::Draft::counting(form);
+    if let Some(n) = draft.as_ref().and_then(|draft| draft.count(layers, area)) {
+        return Ok(Counted { objects: Some(n), ..Counted::default() });
+    }
     let together = Together::of(layers);
     let mut total: Option<Counted> = None;
     for layer in layers {
@@ -2541,6 +2586,8 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         notes.push(Note::NothingHere { covers, beside, filtered, left_out, more });
         notes.extend(unseen.then_some(Note::EnclosingAreaUnseen));
     }
+    let read_once = boxes.len() == 1 && run.splits == 0 && run.short.is_empty();
+    let outside = session.outside().filter(|_| read_once).map(|outside| outside.and(LeftOutRows { rows: beside as u64, called: Vec::new() }));
     let asked = Asked {
         area: request.area,
         crs: area_crs,
@@ -2563,5 +2610,6 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         complete: run.short.is_empty(),
         short: run.short,
         notes,
+        outside,
     })
 }

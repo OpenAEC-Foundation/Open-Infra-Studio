@@ -213,7 +213,7 @@ fn closed_drawing_sender_refuses_and_does_not_forward_a_request() {
     assert!(sender.request(PluginRequest::PushInfo("probe".into())).is_err());
 }
 
-struct CommandContext { target: Option<Target>, site: Option<Site>, reply: Option<Reply> }
+struct CommandContext { target: Option<Target>, site: Option<Site>, reply: Option<Reply>, check_project: bool }
 thread_local! { static COMMAND_CONTEXT: std::cell::RefCell<Option<CommandContext>> = const { std::cell::RefCell::new(None) }; }
 thread_local! { static SELECTED_AT_THE_START: std::cell::RefCell<Option<Vec<Handle>>> = const { std::cell::RefCell::new(None) }; }
 thread_local! { static IMPORT_UNDO_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
@@ -246,7 +246,7 @@ fn with_context<R>(target: Option<Target>, site: Option<Site>, reply: Option<Rep
             }
         }
     }
-    let old = COMMAND_CONTEXT.with(|c| c.replace(Some(CommandContext { target, site, reply })));
+    let old = COMMAND_CONTEXT.with(|c| c.replace(Some(CommandContext { target, site, reply, check_project: false })));
     if old.is_none() {
         crate::read_back::starts();
     }
@@ -551,7 +551,7 @@ pub fn start_interactive(host: &mut dyn HostApi, command: Box<dyn InteractiveCom
         }
     }
     let tab = target.tab_id;
-    let context = CommandContext { target: Some(target), site: site(), reply: take_reply_id() };
+    let context = CommandContext { target: Some(target), site: site(), reply: take_reply_id(), check_project: false };
     host.start_interactive(Box::new(BoundInteractive { command, context, selected, _open: OpenCommand::on(tab) }));
 }
 
@@ -1047,9 +1047,44 @@ fn change_site(next: impl FnOnce(Option<Site>) -> Result<Site, String>) -> Resul
     })
 }
 
-fn site_in_the_drawing() -> Result<Option<Site>, String> {
+pub(crate) fn require_current_project() {
+    COMMAND_CONTEXT.with(|c| {
+        if let Some(context) = c.borrow_mut().as_mut() {
+            context.check_project = true;
+        }
+    });
+}
+
+fn check_project_before_writing() -> Result<(), String> {
+    if !COMMAND_CONTEXT.with(|c| c.borrow().as_ref().is_some_and(|c| c.check_project)) {
+        return Ok(());
+    }
+    let (active, location) = active_project()?;
+    if !target().is_some_and(|t| t.opened() == active.opened() && t.unit_factor == active.unit_factor) || location != site() {
+        return Err(crate::sources::window::changed_place().into());
+    }
+    Ok(())
+}
+
+pub(crate) fn active_project() -> Result<(Target, Option<Site>), String> {
+    let absent = || crate::lang::tr("Open een tekening.", "Open a drawing.").to_owned();
+    let target = shared().lock().unwrap().target.clone().ok_or_else(absent)?;
+    let active = || matches!(send_on(&target, PluginRequest::GetTabId), Ok(PluginResponse::TabId(id)) if id == target.tab_id);
+    if !active() { return Err(absent()); }
+    let site = with_command_context(target.clone(), None, None, fresh_site)?;
+    if !active() || !shared().lock().unwrap().target.as_ref().is_some_and(|t| t.opened() == target.opened()) {
+        return Err(absent());
+    }
+    Ok((target, site))
+}
+
+fn fresh_site() -> Result<Option<Site>, String> {
     let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
-    let stored = xrecords_fetch(&path, &[SITE_RECORD])?.remove(SITE_RECORD).flatten().and_then(stored_site);
+    Ok(xrecords_fetch(&path, &[SITE_RECORD])?.remove(SITE_RECORD).flatten().and_then(stored_site))
+}
+
+fn site_in_the_drawing() -> Result<Option<Site>, String> {
+    let stored = fresh_site()?;
     if let Some(site) = &stored {
         site_seen_by_this_command(site);
     }
@@ -3315,6 +3350,7 @@ fn with_layer_writes<R>(
 }
 
 fn begin_layer_undo(label: &str) -> Result<(), String> {
+    check_project_before_writing()?;
     undo_group_opened(request(PluginRequest::BeginUndoGroup { label: label.into() })?)
 }
 
@@ -3333,6 +3369,7 @@ impl<'a> UndoGroup<'a> {
     }
 
     fn joining(t: &'a Target, label: &str, change: Option<asking::Change>) -> Result<Self, String> {
+        check_project_before_writing()?;
         let label = label.into();
         undo_group_opened(request_on(t, match change {
             Some(asking::Change { tab, version }) => PluginRequest::BeginUndoGroupJoining { label, tab_id: tab, version },

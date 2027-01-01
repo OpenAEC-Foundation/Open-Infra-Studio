@@ -252,7 +252,8 @@ fn with_kinds_settled_here(form: &Form, path: PathBuf, finished: bool) -> Result
 
 pub(super) fn save(form: &Form, text: &str) -> Result<Saved, String> {
     let (mut saved, as_written) = with_kinds_settled_here(form, file(&form.id, true)?, true)?;
-    if saved.form.personal && !saved.form.draft_columns.is_empty() {
+    if saved.form.personal && (!saved.form.draft_columns.is_empty() || saved.form.draft_review.is_some()) {
+        saved.form.draft_review = None;
         saved.form.draft_columns.clear();
         saved.form.draft_sample = None;
         write(&saved.path, &saved.form)?;
@@ -291,13 +292,19 @@ pub(super) fn is_installed(path: &Path) -> bool {
 }
 
 pub(super) fn answer_draft(id: &str, claim: &str, value: &str) -> Result<(Form, PathBuf), String> {
-    let path = file(id, false)?;
-    let text = std::fs::read_to_string(&path).map_err(|_| format!("{id} · {}", tr("geen concept, begin met GIS_FORM_DRAFT", "no draft, start with GIS_FORM_DRAFT")))?;
-    let mut form = form_file::stored(&text, &kinds()).map_err(|e| e.to_string())?.read_at(&path);
-    if form.id != id { return Err(format!("{id} ≠ {}", form.id)); }
+    let (mut form, path) = draft_at(id)?;
     super::personal::answer(&mut form, claim, value)?;
+    form.draft_review = None;
     write(&path, &form)?;
     Ok((form, path))
+}
+
+pub(super) fn draft_at(id: &str) -> Result<(Form, PathBuf), String> {
+    let path = file(id, false)?;
+    let text = std::fs::read_to_string(&path).map_err(|_| format!("{id} · {}", tr("geen concept, begin met GIS_FORM_DRAFT", "no draft, start with GIS_FORM_DRAFT")))?;
+    let form = form_file::stored(&text, &kinds()).map_err(|e| e.to_string())?;
+    if form.id != id { return Err(format!("{id} ≠ {}", form.id)); }
+    Ok((form.read_at(&path), path))
 }
 
 pub(super) fn personal_draft(id: &str) -> Option<PathBuf> {
@@ -382,6 +389,7 @@ pub fn delete(id: &str) -> Result<(), String> {
             std::fs::remove_file(&path).map_err(|e| format!("{} · {e}", path.display()))?;
         }
     }
+    super::draft_copy::forget(id);
     reader::forget(id)?;
     let saved = keys();
     let used: BTreeSet<usize> = list().iter().filter(|kept| kept.key.is_some()).filter_map(|kept| open(&kept.id).ok()).filter_map(|(form, _)| best_for(&saved, &form)).collect();

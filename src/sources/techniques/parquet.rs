@@ -1107,6 +1107,7 @@ impl Technique for Reader {
             ..Field::default()
         });
         Ok(Offered {
+            city: None,
             objects_in: None,
             sheet: None,
             pixels: None,

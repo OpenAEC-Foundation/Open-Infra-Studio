@@ -9,7 +9,7 @@ use uuid::Uuid;
 use super::journal::{self, Cause, Change, Named};
 use super::ground::Ground;
 use super::kinds::{another_kind, without_revision, Kind, Kinds, Shape};
-use super::record::{self, Layer, Origin, Read, Record, Status, Target, Value};
+use super::record::{self, Layer, Origin, Read, Reason, Record, Status, Target, Value};
 use super::shape::{self, Geometry, Ring};
 use super::views::plan::{self, Placed};
 use super::views::spots::{self, Arrived, Standing};
@@ -439,13 +439,18 @@ pub(crate) fn datum_of(thing: &Thing) -> (Option<Datum>, bool) {
     (count.into_iter().max_by_key(|(_, n)| *n).map(|(d, _)| d), missing)
 }
 
-pub(crate) fn source_columns(form: &Form, layer: &str, feature: &Json) -> serde_json::Map<String, Json> {
-    let Some(fields) = form.meaning(layer).filter(|_| form.personal).and_then(|m| m.keep.as_ref()) else { return Default::default() };
-    fields.iter().map(|field| (field.clone(), feature["properties"][field].clone())).collect()
+const TELL_BEFORE_DRAWING: usize = 1000;
+
+pub(crate) fn source_columns(form: &Form, layer: &str, feature: &Json, thing: &Thing) -> serde_json::Map<String, Json> {
+    let Some(meaning) = form.meaning(layer).filter(|_| form.personal) else { return Default::default() };
+    let not_understood = meaning.properties.iter()
+        .filter(|(name, _)| matches!(thing.properties.get(*name), Some(Value::Unknown(Reason::Unmapped | Reason::Unreadable))))
+        .filter_map(|(_, source)| source.from.as_ref());
+    meaning.keep.iter().flatten().chain(not_understood).map(|field| (field.clone(), feature["properties"][field].clone())).collect()
 }
 
-pub(crate) fn origin_details(form: &Form, layer: &str, feature: &Json) -> serde_json::Map<String, Json> {
-    let columns = source_columns(form, layer, feature);
+pub(crate) fn origin_details(form: &Form, layer: &str, feature: &Json, thing: &Thing) -> serde_json::Map<String, Json> {
+    let columns = source_columns(form, layer, feature, thing);
     let mut more = serde_json::Map::new();
     let dates = columns.iter().filter_map(|(k, v)| Some((k.clone(), Json::String(record::source_date(k, v)?)))).collect::<serde_json::Map<_, _>>();
     if !dates.is_empty() { more.insert("column_dates".into(), Json::Object(dates)); }
@@ -553,7 +558,7 @@ fn ready(kind: &Kind, thing: &Thing, origin: Origin, stable: bool, setting: &Set
     let built = build(kind, id, &mut r, geometry, placed, &setting.looks, setting.unit_factor)?;
     layers.entry(built.layer.name.clone()).or_insert(built.layer);
     let body = thing.body.as_ref().map(|body| body.placed(&to, setting.unit_factor)).transpose()?;
-    let views = if setting.plan_view.1 {
+    let mut views = if setting.plan_view.1 {
         Vec::new()
     } else {
         plan::views(kind, &setting.looks, id, setting.plan_view.0, status_of(&r), &built.placed, body.as_ref(), &|n| r.value(kind, n))
@@ -564,6 +569,9 @@ fn ready(kind: &Kind, thing: &Thing, origin: Origin, stable: bool, setting: &Set
             })
             .collect()
     };
+    if let (Reach::Outside, Some(border)) = (reach, border) {
+        plan::label_inside(&mut views, id, &built.placed, border)?;
+    }
     Ok(Ready { id, stable, kind: kind.id(), record: r, shapes: built.shapes.into_iter().map(|(_, _, e)| e).collect(), views, original: String::new(), whole_row: 0, place: 0, in_other_revisions: Vec::new(), reach })
 }
 
@@ -608,6 +616,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
     let mut deliveries = Vec::new();
     let language = if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" };
     let called = request.form.called(language).to_owned();
+    let _draft = crate::sources::draft_copy::Draft::placing(&request.form);
     let together = fetch::Together::of(&request.layers);
     for layer in &request.layers {
         progress(format!("{called}: {}", tr("ophalen bij de leverancier…", "fetching from the supplier…")));
@@ -632,7 +641,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             "crs": delivery.crs,
         });
         let left_out: usize = delivery.notes.iter().map(|n| if let fetch::Note::FilteredHere { dropped, .. } = n { *dropped } else { 0 }).sum();
-        if let Some(nowhere) = delivery.without_position() {
+        if request.form.personal {
+            report["rows_left_out"] = json!(delivery.rows_left_out());
+        } else if let Some(nowhere) = delivery.without_position() {
             report["without_position"] = json!(nowhere);
         }
         if let Some(both) = delivery.two_shapes() {
@@ -691,6 +702,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         let outcome = meaning::objects(&request.form, layer, &request.form.kinds, &delivery.features)?;
         report["measured_series"] = json!(measured.lines());
         report["without_area"] = json!(outcome.left_without_area());
+        if request.form.personal {
+            report["left_unknown"] = json!(outcome.left_unknown(&request.form.kinds));
+        }
         *timings.entry("meaning_ms").or_default() += read.elapsed().as_millis() as u64;
         let placement = Placement::start();
         let transform = request.form.placing(layer, &placement, delivery.served(), &setting.site.crs)?;
@@ -733,7 +747,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             let feature = request.form.only_what_is_read(layer, delivered);
             let source = source_of(thing, &feature);
             let content = content(&request.form, layer, &feature);
-            let origin = Origin { form: form_id.clone(), layer: layer.clone(), delivery: id, row: things.len() as u32, content, source: source.clone(), version: thing.version.clone(), quality: thing.quality.clone(), more: origin_details(&request.form, layer, &feature) };
+            let origin = Origin { form: form_id.clone(), layer: layer.clone(), delivery: id, row: things.len() as u32, content, source: source.clone(), version: thing.version.clone(), quality: thing.quality.clone(), more: origin_details(&request.form, layer, &feature, thing) };
             let made = ready(kind, thing, origin, stable && thing.identifier.is_some(), &setting, &transform, Some(&border), &mut layers);
             placement.end_object(made.is_ok());
             match made {
@@ -1042,6 +1056,9 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     }
     p.timings.insert("dedup_ms", t0.elapsed().as_millis() as u64);
     let placed: usize = p.deliveries.iter().map(|d| d.things.len()).sum();
+    if placed >= TELL_BEFORE_DRAWING {
+        bridge::post_info(&format!("{placed} {}", tr("objecten worden nu in de tekening gezet; dat duurt even…", "objects are now being put into the drawing; this takes a moment…")));
+    }
     let already: usize = found.values().sum();
     let mut report = json!({
         "form": p.form.key(),
@@ -1314,6 +1331,14 @@ pub fn said_of_the_file(report: &Json) -> Vec<String> {
     distinct(["sheet_order", "earlier_companion", "code_page_assumed", "personal_descriptions", "without_position", "two_shapes", "told_twice", "heights_disagree", "not_listed", "filed_in_one_square", "columns_left_out"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())).chain(notes("without_area")).chain(notes("omitted_values")))
 }
 
+pub fn left_unknown(report: &Json) -> Vec<String> {
+    distinct(report["layers"].as_array().into_iter().flatten().flat_map(|l| l["left_unknown"].as_array().into_iter().flatten()).filter_map(Json::as_str))
+}
+
+pub fn missing_from_the_drawing(report: &Json) -> Vec<String> {
+    by_layer(report, "rows_left_out").into_iter().chain(refused(report)).chain(left_unknown(report)).collect()
+}
+
 pub fn measured_series(report: &Json) -> Vec<String> {
     distinct(report["layers"].as_array().into_iter().flatten().flat_map(|l| l["measured_series"].as_array().into_iter().flatten()).filter_map(Json::as_str))
 }
@@ -1439,7 +1464,7 @@ pub fn says(report: &Json) -> String {
     parts.extend(said_of_the_kinds(report));
     parts.extend(nothing_here(report));
     parts.extend(shows_only(report));
-    parts.extend(refused(report));
+    parts.extend(missing_from_the_drawing(report));
     parts.extend(left_out_for_being_empty(report));
     parts.extend(said_of_the_file(report));
     parts.extend(measured_series(report));

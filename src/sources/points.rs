@@ -441,7 +441,7 @@ fn is_covered(sheet: &Sheet, newer: &Newer, to_drawing: &dyn Fn([f64; 3]) -> Opt
     (0..PLACES * PLACES).all(covered)
 }
 
-pub(crate) fn place(target: bridge::Target, site: Option<Site>, reply: Option<crate::civiel::api::Reply>, a: &crate::civiel::api::Args) {
+pub(crate) fn place(target: bridge::Target, site: Option<Site>, reply: Option<crate::civiel::api::Reply>, a: &crate::civiel::api::Args, added: Option<super::window::Added>) {
     let refuse = |why: &str| bridge::with_command_context(target.clone(), site.clone(), reply.clone(), || bridge::error(why));
     let Some(here) = site.clone() else {
         return refuse(tr("Stel eerst de projectlocatie in (GIS_SITE).", "Set the project location first (GIS_SITE)."));
@@ -461,6 +461,7 @@ pub(crate) fn place(target: bridge::Target, site: Option<Site>, reply: Option<cr
     let target = target.clone();
     std::thread::spawn(move || {
         bridge::with_command_context(target, Some(here.clone()), reply, || {
+            if added.is_some() { crate::bridge::require_current_project(); }
             let outcome = if estimate {
                 wish.detail().map(|detail| {
                     crate::civiel::api::note("detail", json!(detail));
@@ -471,6 +472,8 @@ pub(crate) fn place(target: bridge::Target, site: Option<Site>, reply: Option<cr
             };
             drop(placing);
             match outcome {
+                Ok(_) if added.is_some() => crate::bridge::info(&added.unwrap().drawn(None, &[])),
+                Err(_) if added.is_some() => crate::bridge::error(&super::window::failed_drawing()),
                 Ok(says) => bridge::info(&says),
                 Err(why) => bridge::error(&why),
             }

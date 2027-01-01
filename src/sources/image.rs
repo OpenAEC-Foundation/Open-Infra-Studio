@@ -161,7 +161,7 @@ pub fn detail(form: &Form, site: &Site, area: &Area, asked: Option<f64>) -> Resu
     planned(&server(form, None, &|| false)?, &site.cut_to(area.within(&site.crs)?)?, asked)
 }
 
-fn planned(server: &Server, site: &Site, asked: Option<f64>) -> Result<Detail, String> {
+pub(super) fn planned(server: &Server, site: &Site, asked: Option<f64>) -> Result<Detail, String> {
     let pictures = techniques::find(&server.form.technique)?.pictures().ok_or_else(|| tr("geen beeldbron", "no image source").to_string())?;
     let unit = site.crs_unit_in_metres();
     let span = site.size_in_metres();
@@ -265,7 +265,7 @@ fn parts(site: &Site, resolution: f64) -> Result<Vec<Site>, String> {
     }).collect()
 }
 
-pub(crate) fn place(target: crate::bridge::Target, site: Option<Site>, reply: Option<crate::civiel::api::Reply>, a: &crate::civiel::api::Args) {
+pub(crate) fn place(target: crate::bridge::Target, site: Option<Site>, reply: Option<crate::civiel::api::Reply>, a: &crate::civiel::api::Args, added: Option<super::window::Added>) {
     let Some(site) = site else {
         return crate::bridge::with_command_context(target, None, reply, || {
             crate::bridge::error(tr("Stel eerst de projectlocatie in (GIS_SITE): het beeld wordt in het stelsel van de tekening gelegd.", "Set the project location first (GIS_SITE): the image is laid in the drawing's CRS."))
@@ -294,9 +294,12 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<Site>, reply: Op
     let estimate = crate::things::estimate(a);
     std::thread::spawn(move || {
         crate::bridge::with_command_context(target, Some(site.clone()), reply, || {
+            if added.is_some() { crate::bridge::require_current_project(); }
             let outcome = if estimate { seen(&wish, &site) } else { lay(&site, wish, &|m| crate::bridge::post_info(&m)) };
             drop(placing);
             match outcome {
+                Ok(_) if added.is_some() => crate::bridge::info(&added.unwrap().drawn(None, &[])),
+                Err(_) if added.is_some() => crate::bridge::error(&super::window::failed_drawing()),
                 Ok(says) => crate::bridge::info(&says),
                 Err(e) => crate::bridge::error(&e),
             }
@@ -528,7 +531,7 @@ fn box_of(id: &str) -> Option<[f64; 4]> {
     }
 }
 
-fn ours_on(images: &[PlacedImage], area: [f64; 4], w: u32, h: u32) -> Result<image::RgbaImage, String> {
+pub(super) fn ours_on(images: &[PlacedImage], area: [f64; 4], w: u32, h: u32) -> Result<image::RgbaImage, String> {
     let loaded: Vec<(&PlacedImage, image::RgbaImage)> = images.iter().map(|p| image::open(&p.path).map(|i| (p, i.to_rgba8())).map_err(|e| format!("{}: {e}", p.path.display()))).collect::<Result<_, _>>()?;
     let mut out = image::RgbaImage::new(w, h);
     let pitch = [(area[2] - area[0]) / f64::from(w), (area[3] - area[1]) / f64::from(h)];

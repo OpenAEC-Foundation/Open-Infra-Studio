@@ -867,6 +867,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
         let looked_at = (|| -> Result<Option<Group>, String> {
             let Some(form) = forms.remove(&(form_id.clone(), layer.clone())) else { return Ok(None) };
             let form = form?;
+            crate::sources::draft_copy::forget(&form.id);
             let meaning_of = form.meaning(layer).cloned().unwrap_or_default();
             let deliveries: BTreeSet<Uuid> = list.iter().filter_map(|&i| here.things[i].record.as_ref()?.origin.as_ref().map(|o| o.delivery)).collect();
             let headers: Vec<&originals::Header> = deliveries.iter().filter_map(|d| here.headers.get(d)).collect();
@@ -1066,6 +1067,9 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
             }
             notes.extend(outcome.without_start().into_iter().map(|(why, count)| format!("{form_id}: {}", why.says(count))));
             notes.extend(outcome.left_without_area().into_iter().map(|said| format!("{form_id}: {said}")));
+            if form.personal {
+                notes.extend(outcome.left_unknown(&form.kinds).into_iter().map(|said| format!("{form_id}: {said}")));
+            }
             let unplaced = without_position.iter().map(|id| (id.as_str(), tr("zonder positie", "without a position")));
             let unreadable: HashMap<&str, &str> = unplaced.chain(outcome.refused.iter().filter_map(|r| Some((r.identifier.as_deref()?, r.reason.as_str())))).collect();
             let left_ids: Vec<Option<String>> = left.iter().map(|f| meaning::identifier_of(&form, layer, f)).collect();
@@ -1157,7 +1161,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 let t = &here.things[old_list[*i].index];
                 let r = t.record.as_ref().ok_or("record")?;
                 let mut d = d.clone();
-                let mut columns = place::source_columns(&form, layer, &kept_features[outcome.things[*j].row]);
+                let mut columns = place::source_columns(&form, layer, &kept_features[outcome.things[*j].row], &outcome.things[*j]);
                 columns.retain(|name, value| !r.columns_left_out().any(|(left_out, bytes)| left_out == name && value.to_string().len() == bytes));
                 for (name, old) in r.source_columns() {
                     let new = columns.remove(name).unwrap_or_default();
@@ -1988,7 +1992,7 @@ fn origin_of(g: &Group, j: usize, delivery: Uuid, row: usize) -> Origin {
         source: t.identifier.clone().or_else(|| meaning::id(&g.features[t.row]["id"])),
         version: t.version.clone(),
         quality: t.quality.clone(),
-        more: place::origin_details(&g.form, &g.layer, &g.features[t.row]),
+        more: place::origin_details(&g.form, &g.layer, &g.features[t.row], t),
     }
 }
 
@@ -2118,7 +2122,7 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
         r.origin = Some(origin);
     } else if whole && !it.difference.columns.is_empty() {
         if let Some(origin) = &mut r.origin {
-            origin.more = place::origin_details(&g.form, &g.layer, &g.features[g.things[j].row]);
+            origin.more = place::origin_details(&g.form, &g.layer, &g.features[g.things[j].row], &g.things[j]);
         }
     }
     r.leave_out_columns_that_do_not_fit(id, &kind)?;

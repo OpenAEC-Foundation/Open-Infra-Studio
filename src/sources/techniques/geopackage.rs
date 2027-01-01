@@ -357,7 +357,7 @@ impl<'a> Package<'a> {
         if let (None, Some(said)) = (&self.server.form.crs, &table.unread) {
             return Err(Fault::Failed(files::unread_warning(&table.name, said)).into());
         }
-        let crs = self.server.form.crs.clone().or_else(|| table.crs.clone()).ok_or_else(|| Fault::Failed(file::names_no_crs(&table.name)))?;
+        let crs = self.server.form.crs.clone().or_else(|| table.crs.clone()).ok_or_else(|| Fault::Failed(file::names_no_crs(&table.name, self.server)))?;
         crate::gis::crs::ensure(&crs).map_err(Fault::Failed)?;
         Ok(RemoteLayer { server: self.server, url: self.url.clone(), book: self.book.clone(), table, crs, not_indexed: indexed.missing, nowhere: Nowhere::default() })
     }

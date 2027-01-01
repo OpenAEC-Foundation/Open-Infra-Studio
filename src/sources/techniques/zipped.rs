@@ -406,7 +406,7 @@ pub fn taken(server: &Server, url: &str, wanted: &str, readable: &dyn Fn(&str) -
     if let Some(kept) = Kept::read(&folder).filter(|_| server.has_file(&once)) {
         return Ok(Source::Zip(kept.taken(&folder, false, String::new())));
     }
-    let remote = if file::has_copy(&home) { None } else { Zip::remote(server, url)? };
+    let remote = if file::has_copy(&home) || crate::sources::draft_copy::size(url).is_some() { None } else { Zip::remote(server, url)? };
     let (zip, renewed) = match remote {
         Some(zip) => (zip, None),
         None => {

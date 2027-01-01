@@ -12,6 +12,7 @@ use super::reach::{self, agent_that_reaches, Nearness};
 use super::routes::Routes;
 use super::secret::Secret;
 use crate::lang::tr;
+use crate::sources::draft_copy;
 
 const USER_AGENT: &str = concat!(
     "OpenInfra/",
@@ -262,6 +263,7 @@ impl From<Error> for String {
     }
 }
 
+#[derive(Clone)]
 pub struct Downloaded {
     pub unchanged: bool,
     pub held_back: Option<u64>,
@@ -833,12 +835,15 @@ impl Caller {
     }
 
     fn follow(&self, url: &str, asking: Asking, send: impl Fn(Nearness, &str, Option<(&str, &str)>) -> Result<Response, ureq::Error>) -> Result<Response, Error> {
+        if let Some(error) = draft_copy::refused() {
+            return Err(error);
+        }
         if !self.may_retry() {
             return self.once(url, asking, &send);
         }
         for _ in 0..MOMENTS {
             match self.once(url, asking, &send) {
-                Err(error) if error.asks_for_a_moment().is_some() => error.asks_for_a_moment().into_iter().for_each(wait),
+                Err(error) if draft_copy::refused().is_none() && error.asks_for_a_moment().is_some() => error.asks_for_a_moment().into_iter().for_each(wait),
                 answer => return answer,
             }
         }
@@ -903,14 +908,16 @@ impl Caller {
         let silence = response.extensions().get::<Silence>().map_or(Duration::ZERO, |s| s.0);
         let mut body = Vec::new();
         let _ = response.body_mut().with_config().limit(u64::MAX).reader().take(EXPLANATION).read_to_end(&mut body);
-        Err(self.left_alone(&Asked::with(&response), Error { retry_after, silence, ..self.refused(status, &at, &String::from_utf8_lossy(&body)) }))
+        let error = self.left_alone(&Asked::with(&response), Error { retry_after, silence, ..self.refused(status, &at, &String::from_utf8_lossy(&body)) });
+        draft_copy::stop(&error);
+        Err(error)
     }
 
     fn read(&self, response: Response, most: Option<u64>) -> Result<Fetched, Error> {
-        self.read_within(response, most, None)
+        self.read_within(response, most, None, None)
     }
 
-    fn read_within(&self, mut response: Response, most: Option<u64>, allowance: Option<&AtomicU64>) -> Result<Fetched, Error> {
+    fn read_within(&self, mut response: Response, most: Option<u64>, allowance: Option<&AtomicU64>, preview: Option<&str>) -> Result<Fetched, Error> {
         use std::io::Read;
         let asked = Asked::with(&response);
         let status = response.status().as_u16();
@@ -918,6 +925,7 @@ impl Caller {
         let content_crs = said_in(&response, "content-crs").map(|v| v.trim().trim_matches(['<', '>']).to_owned());
         let retry_after = said_in(&response, "retry-after").and_then(|v| retry_after(&v, chrono::Utc::now()));
         let reached = self.reached(&response);
+        let length = response.body().content_length();
         let body = response.body_mut().with_config();
         let from = body.limit(if most.is_some() { u64::MAX } else { MAX_BODY }).reader();
         let mut listening = Listening { from: Rationed { from, allowance }, heard: Instant::now() };
@@ -927,7 +935,11 @@ impl Caller {
         if body.len() <= LARGEST_FIREWALL_PAGE && is_firewall_page(&String::from_utf8_lossy(&body)) {
             return Err(self.left_alone(&asked, self.refused(status, &reached, &decode_text(body))));
         }
-        Ok(Fetched { status, content_type, content_crs, body, url: reached, retry_after })
+        let answer = Fetched { status, content_type, content_crs, body, url: reached, retry_after };
+        if let Some(url) = preview.filter(|_| most == Some(answer.body.len() as u64)) {
+            draft_copy::finish_table(self, url, &answer, &mut listening, length).map_err(|error| error.to_string())?;
+        }
+        Ok(answer)
     }
 
     fn ask(&self, url: &str, headers: &[(&str, &str)]) -> Result<Response, Error> {
@@ -935,11 +947,11 @@ impl Caller {
     }
 
     pub fn get(&self, url: &str, headers: &[(&str, &str)]) -> Result<Fetched, Error> {
-        self.read(self.ask(url, headers)?, None)
+        draft_copy::answer(self, url, headers, None, || self.read(self.ask(url, headers)?, None))
     }
 
     pub fn get_within(&self, url: &str, headers: &[(&str, &str)], allowance: &AtomicU64) -> Result<Fetched, Error> {
-        self.read_within(self.ask(url, headers)?, None, Some(allowance))
+        self.read_within(self.ask(url, headers)?, None, Some(allowance), None)
     }
 
     pub fn post_form(&self, url: &str, form: &[(&str, String)]) -> Result<Fetched, Error> {
@@ -959,11 +971,13 @@ impl Caller {
     }
 
     pub fn get_start(&self, url: &str, headers: &[(&str, &str)], most: u64) -> Result<Fetched, Error> {
-        let response = self.call(url, Asking::Service, |up_to, at| {
-            let request = headers.iter().fold(default_agent(up_to).get(at).header("Accept-Language", "nl,en"), |r, (name, value)| r.header(*name, *value));
-            request.config().timeout_global(Some(FIRST_LOOK_LIMIT)).timeout_connect(Some(CONNECT_LIMIT)).build()
-        })?;
-        self.read(response, Some(most))
+        draft_copy::answer(self, url, headers, Some(most), || {
+            let response = self.call(url, Asking::Service, |up_to, at| {
+                let request = headers.iter().fold(default_agent(up_to).get(at).header("Accept-Language", "nl,en"), |r, (name, value)| r.header(*name, *value));
+                request.config().timeout_global(Some(FIRST_LOOK_LIMIT)).timeout_connect(Some(CONNECT_LIMIT)).build()
+            })?;
+            self.read_within(response, Some(most), None, Some(url))
+        })
     }
 
     pub fn get_text(&self, url: &str) -> Result<String, Error> {
@@ -1069,6 +1083,9 @@ impl Caller {
     }
 
     pub fn content_length(&self, url: &str) -> Result<u64, Error> {
+        if let Some(size) = draft_copy::size(url) {
+            return Ok(size);
+        }
         let response = self.call(url, Asking::AboutFile, |up_to, at| default_agent(up_to).head(at))?;
         said_in(&response, "content-length").and_then(|v| v.parse().ok()).ok_or_else(|| self.cleaned(Error::unanswered(url, crate::lang::tr("geen bestandsgrootte", "no file size"))))
     }
@@ -1086,6 +1103,9 @@ impl Caller {
                 }
             })
         };
+        if let Some(got) = draft_copy::download(self, url, to, most, wanted)? {
+            return Ok(got);
+        }
         let mut resp = asked(None)?;
         let status = resp.status().as_u16();
         let mut got = Downloaded {
@@ -1154,6 +1174,7 @@ impl Caller {
             }
         }
         file.flush().map_err(|e| format!("{}: {e}", to.display()))?;
+        draft_copy::remember(self, url, to, &got);
         Ok(got)
     }
 }

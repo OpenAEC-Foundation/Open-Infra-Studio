@@ -12,6 +12,7 @@ use crate::sources::form::{self, Check, Direction, Expectation, Form, LineStart,
 pub const STATUS: &str = "status";
 pub const POSITION: &str = "position";
 use crate::sources::city;
+use crate::sources::{draft, propose};
 use crate::things::body::Body;
 use crate::things::kinds::{Kind, Kinds, LineEnd, Property, Quantity, Shape, ValueType};
 use crate::things::units::Unit;
@@ -165,6 +166,22 @@ impl Refused {
 }
 
 impl Outcome {
+    pub fn left_unknown(&self, kinds: &Kinds) -> Vec<String> {
+        let Some(kind) = self.things.first().and_then(|thing| kinds.get(&thing.kind)) else { return Vec::new() };
+        self.unmapped.iter().chain(&self.unreadable).map(|(name, written)| {
+            let title = match name.as_str() {
+                "start" => tr("Begin van de lijn", "Start of the line").to_owned(),
+                name if kind.property(name).is_none() => tr("Status", "Status").to_owned(),
+                name => draft::property_name(kind, name),
+            };
+            let mut words: Vec<(&String, &usize)> = written.iter().collect();
+            words.sort_by(|a, b| b.1.cmp(a.1));
+            let words: Vec<String> = words.into_iter().map(|(word, count)| format!("«{word}» ×{count}")).collect();
+            let count: usize = written.values().sum();
+            format!("{title} {} {count} {}: {}.", tr("onbekend bij", "unknown for"), if count == 1 { tr("object", "object") } else { tr("objecten", "objects") }, some_of(&words, words.len()))
+        }).collect()
+    }
+
     pub fn left_without_area(&self) -> Vec<String> {
         let more = self.without_area.len().saturating_sub(NAMED_AT_MOST);
         let rest = (more > 0).then(|| format!("{} {more} {}", tr("En nog", "And"), tr("objecten waarvan een ring zonder oppervlak is weggelaten.", "more objects of which a ring without an area was left out.")));
@@ -764,7 +781,7 @@ fn joined(parts: &[Part]) -> Result<(Vec<Part>, Option<NoStart>), NoStart> {
     Ok((steps.into_iter().map(line).collect(), doubt))
 }
 
-fn status(meaning: &Meaning, unproven: &BTreeSet<String>, reader: &mut Reader, unmapped: &mut BTreeMap<String, BTreeMap<String, usize>>, on_layer: impl FnOnce() -> bool) -> Option<Status> {
+fn status(meaning: &Meaning, personal: bool, unproven: &BTreeSet<String>, reader: &mut Reader, unmapped: &mut BTreeMap<String, BTreeMap<String, usize>>, on_layer: impl FnOnce() -> bool) -> Option<Status> {
     let status = meaning.status.as_ref()?;
     if let StatusSource::All { all } = status {
         return (!unproven.contains(STATUS)).then_some(*all);
@@ -791,6 +808,9 @@ fn status(meaning: &Meaning, unproven: &BTreeSet<String>, reader: &mut Reader, u
         let word = text(reader.get(&rule.field))?;
         if let Some(found) = listed(&rule.map, &word) {
             return Some(*found);
+        }
+        if let Some(recognised) = propose::status(&word).filter(|_| personal) {
+            return Some(recognised);
         }
         if i + 1 == rules.len() {
             *unmapped.entry(status.claim(rule)).or_default().entry(word).or_default() += 1;
@@ -859,7 +879,7 @@ fn thing(meaning: &Meaning, personal: bool, unproven: &BTreeSet<String>, kinds: 
     }
     let identifier = identifier(meaning, unproven, |field| reader.get(field).clone());
     let version = meaning.version.as_ref().and_then(|f| text(reader.get(f)));
-    let status = status(meaning, unproven, &mut reader, unmapped, on_layer).unwrap_or(Status::Unknown);
+    let status = status(meaning, personal, unproven, &mut reader, unmapped, on_layer).unwrap_or(Status::Unknown);
     let mut properties = BTreeMap::new();
     for (name, source) in &meaning.properties {
         let end = kind.end_of(name);
@@ -874,7 +894,7 @@ fn thing(meaning: &Meaning, personal: bool, unproven: &BTreeSet<String>, kinds: 
             Some(next) => (next, convert(next, kind, name, &mut reader, level(next))),
             None => (source, first),
         };
-        let value = match found {
+        let mut value = match found {
             Value::Unknown(Reason::Sentinel) if unproven.contains(&format!("properties.{name}.missing")) => Value::Unknown(Reason::Unproven),
             said @ Value::Unknown(Reason::Absent | Reason::Sentinel | Reason::DeclaredEmpty) => said,
             _ if meaning.property_unproven(unproven, name) || (end.is_some() && start.is_none()) || !personal && meaning.definition_unproven(kind, unproven, name) => Value::Unknown(Reason::Unproven),
@@ -883,7 +903,11 @@ fn thing(meaning: &Meaning, personal: bool, unproven: &BTreeSet<String>, kinds: 
         if value == Value::Unknown(Reason::Unmapped) {
             let word = source.from.as_ref().and_then(|field| text(reader.get(field))).unwrap_or_default();
             let word = if source.uri_term { word.rsplit(['/', '#']).next().unwrap_or_default().to_owned() } else { word };
-            *unmapped.entry(name.clone()).or_default().entry(word).or_default() += 1;
+            let recognised = kind.property(name).filter(|property| personal && property.value_type() == ValueType::Term).and_then(|property| propose::term(&word, property));
+            value = recognised.map_or(value, Value::Text);
+            if value == Value::Unknown(Reason::Unmapped) {
+                *unmapped.entry(name.clone()).or_default().entry(word).or_default() += 1;
+            }
         }
         if value == Value::Unknown(Reason::Unreadable) {
             let written = as_the_supplier_wrote(source, &mut reader);

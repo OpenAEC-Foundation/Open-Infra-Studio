@@ -31,6 +31,8 @@ pub(super) fn prepare(form: &mut Form) {
     form.questions.retain(|q| {
         if !q.claim.starts_with("column.") && !q.claim.starts_with("properties.") { return true; }
         if !q.choices.iter().any(|c| c.source.is_some()) || q.choices.iter().any(|c| c.value == "z") { return true; }
+        if q.choices.iter().filter_map(|c| c.source.as_ref()?.from.as_ref())
+            .any(|field| form.draft_columns.get(field).is_some_and(|info| info.examples.is_empty() && !info.sensitive)) { return true; }
         count += 1;
         if count <= 6 { return true; }
         for c in &q.choices {
@@ -62,7 +64,7 @@ pub(super) fn refresh(form: &mut Form) {
     let used = super::personal::offered(form);
     let mut choices = Vec::new();
     for (field, info) in &form.draft_columns {
-        if used.contains(field) || !info.selectable(field) || !info.sensitive && info.reason.is_some() && info.examples.is_empty() { continue; }
+        if used.contains(field) || !info.selectable(field) { continue; }
         let mut option = choice("", field);
         if info.sensitive {
             option.samples.push(columns::caution().into());
@@ -86,7 +88,8 @@ pub(super) fn refresh(form: &mut Form) {
     choices.push(choice("none", tr("Geen andere kolommen", "No other columns")));
     let mut question = ask("extra", tr("Welke andere kolommen wil je bewaren?", "Which other columns do you want to keep?"), choices);
     question.multiple = true;
-    form.questions.push(question);
+    let index = form.questions.iter().position(|q| q.claim.starts_with("levels.") || q.claim.ends_with(".unit") || q.claim.ends_with(".datum") || q.claim.contains(".missing.")).unwrap_or(form.questions.len());
+    form.questions.insert(index, question);
 }
 
 pub(super) fn can_map(form: &Form, field: &str) -> bool {
@@ -113,7 +116,7 @@ fn properties(form: &Form, field: &str, info: &DraftColumn) -> Option<Question> 
         }
         if dates && !p.tells_a_date() && !name.ends_with("_year") && p.value_type() != ValueType::Date { continue; }
         let fits = match p.value_type() {
-            ValueType::Number => info.range.is_some() && columns::measures(p, values, None),
+            ValueType::Number => info.accepts_measure(field, name, p) && columns::measures(p, values, None),
             ValueType::Date => values.iter().all(|v| crate::things::moment::iso(v).is_some()),
             ValueType::Term => !info.codes.is_empty() && info.codes.len() <= 12,
             ValueType::Text if name == "number" => values.iter().all(|v| columns::code(v)),
@@ -136,6 +139,17 @@ fn properties(form: &Form, field: &str, info: &DraftColumn) -> Option<Question> 
 pub(super) fn answer(form: &mut Form, value: &str) -> Result<(), String> {
     let invalid = || tr("Kies kolomnummers uit de lijst, bijvoorbeeld 1,3-5, of none.", "Choose column numbers from the list, for example 1,3-5, or none.").to_owned();
     let index = form.questions.iter().position(|q| q.multiple && q.claim == "extra").ok_or_else(invalid)?;
+    if value == "map" {
+        let choices = form.questions[index].choices.iter().filter(|c| form.draft_columns.get(&c.label)
+            .is_some_and(|info| properties(form, &c.label, info).is_some())).cloned().collect::<Vec<_>>();
+        if choices.is_empty() {
+            return Err(tr("Geen van deze kolommen past bij een eigenschap. Kies de kolommen die je wilt bewaren.",
+                "None of these columns matches a property. Choose the columns you want to keep.").into());
+        }
+        form.questions.insert(index, ask("assign", tr("Voor welke kolom wil je een eigenschap kiezen?",
+            "Which column do you want to assign to a property?"), optional(choices)));
+        return Ok(());
+    }
     let q = form.questions.remove(index);
     let map = value.starts_with("map,");
     let mut selected = BTreeSet::new();
@@ -155,8 +169,8 @@ pub(super) fn answer(form: &mut Form, value: &str) -> Result<(), String> {
         let info = form.draft_columns.get(field).filter(|c| c.selectable(field)).ok_or_else(invalid)?;
         if map {
             let question = properties(form, field, info).ok_or_else(|| crate::lang::tr_format!(
-                "Geen passende eigenschap voor «{field}». Bewaar de kolom zonder map.",
-                "No matching property for «{field}». Keep the column without map."))?;
+                "Geen passende eigenschap voor «{field}». Bewaar de kolom als bronkolom.",
+                "No matching property for «{field}». Keep it as a source column."))?;
             form.questions.push(question);
         } else {
             kept.push(field.clone());
@@ -164,6 +178,7 @@ pub(super) fn answer(form: &mut Form, value: &str) -> Result<(), String> {
     }
     if !selected.is_empty() { return Err(invalid()); }
     if map {
+        form.questions.sort_by_key(|q| !q.claim.starts_with("column."));
         refresh(form);
     } else {
         form.meaning.as_mut().ok_or_else(invalid)?.keep = Some(kept);
