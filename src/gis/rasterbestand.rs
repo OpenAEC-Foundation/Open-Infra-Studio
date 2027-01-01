@@ -474,7 +474,7 @@ fn heights(site: &Site, grid: &Grid, (known, crs): (bool, &str), name: &str, gro
     let relief_layer = bridge::file_layer(group, &format!("{name} relief"))?;
     let mut ents = emit::images(site, &[PlacedImage::of(&shade, file, sbbox)], &relief_layer, f, 0);
     let interval = crate::civiel::nice_step(((hi - lo) / 20.0).max(0.01));
-    let levels = terrain::levels((lo, hi), interval);
+    let levels = terrain::levels((lo, hi), interval)?;
     let lines = terrain::contours(grid, &levels, 4.0 * grid.cell);
     let to = super::vector::data_to_site_in(&placement, site, crs, &[])?;
     let opt = crate::basisdata::NlcsOptions::default().following(crate::discipline::DESIGN)?;

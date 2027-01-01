@@ -1074,10 +1074,7 @@ pub fn contours(opt: &super::CivielOptions, which: Surface, progress: &dyn Fn(St
     let (lo, hi) = tin.range();
     let (lo, hi) = (lo / ctx.f, hi / ctx.f);
     let interval = opt.interval.max(0.01);
-    let levels = crate::gis::terrain::levels((lo, hi), interval);
-    if levels.len() > 2000 {
-        return Err(tr_format!("{} hoogtelijnen is te veel: kies een groter interval", "{} contours is too many: choose a larger interval", levels.len()));
-    }
+    let levels = crate::gis::terrain::levels((lo, hi), interval)?;
     progress(tr_format!("{} hoogtelijnen berekenen…", "Computing {} contours…", levels.len()));
     let minor = ctx.layer("OG", "HOOGTELIJN_MINOR", Element::G)?;
     let major = ctx.layer("OG", "HOOGTELIJN_MAJOR", Element::G)?;
