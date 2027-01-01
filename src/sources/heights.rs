@@ -1079,7 +1079,7 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<crate::gis::site
             drop(placing);
             match outcome {
                 Ok(_) if added.is_some() => crate::bridge::info(&added.unwrap().drawn(None, &[])),
-                Err(_) if added.is_some() => crate::bridge::error(&super::window::failed_drawing()),
+                Err(_) if added.is_some() => crate::bridge::error(&super::window::failed_drawing(None)),
                 Ok(says) => crate::bridge::info(&says),
                 Err(e) => crate::bridge::error(&e),
             }

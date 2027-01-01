@@ -52,15 +52,16 @@ fn facts(fields: &mut Vec<Control>, mut all: Vec<String>, page: usize) {
     }
 }
 
-fn not_taken_over(fields: &mut Vec<Control>, lost: &[String], unused: &[String]) {
+fn not_taken_over(fields: &mut Vec<Control>, lost: &[String], unused: &[String], further: usize) {
     if lost.is_empty() && unused.is_empty() {
         return;
     }
     fields.push(Control::StyledText { text: tr("Niet overgenomen", "Not taken over").into(), style: TextStyle::Strong, align_h: None });
     let warning = |text: String| Control::StyledText { text, style: TextStyle::Warning, align_h: None };
-    fields.extend(lost.iter().take(LOST_AT_MOST).cloned().map(warning));
-    if lost.len() > LOST_AT_MOST {
-        fields.push(warning(format!("+{}", lost.len() - LOST_AT_MOST)));
+    fields.extend(lost.iter().cloned().map(warning));
+    if further > 0 {
+        fields.push(button("omitted", &format!("{} ({further})", tr("Bekijk de rest", "See the rest"))));
+        return;
     }
     let title = tr("Niet gebruikt", "Not used");
     match unused {
@@ -281,7 +282,10 @@ impl Window {
                 text.push('\n');
                 text.push_str(&terms);
             }
-            let (summary, lost, omitted) = questions::details(s);
+            let (summary, mut lost, unused) = questions::details(s);
+            let mut omitted = lost.split_off(lost.len().min(LOST_AT_MOST));
+            let further = if omitted.is_empty() { 0 } else { omitted.len() + unused.len() };
+            omitted.extend(unused);
             if self.omitted {
                 fields.push(button("omitted", tr("Terug naar overzicht", "Back to summary")));
                 facts(&mut fields, omitted, self.page);
@@ -298,7 +302,14 @@ impl Window {
                     fields.push(label("size", picture::size(site, &self.resolution, best)));
                 }
                 facts(&mut fields, summary, self.page);
-                not_taken_over(&mut fields, &lost, &omitted);
+                not_taken_over(&mut fields, &lost, &omitted, further);
+            }
+            if let Some(size) = s.to_fetch() {
+                fields.push(Control::Checkbox {
+                    id: "large".into(),
+                    label: tr_format!("Voor het tekenen wordt {} opnieuw opgehaald. Toch doorgaan", "Drawing downloads {} again. Continue anyway", size),
+                    default: false,
+                });
             }
             let conflicts = personal::conflicting_units(form);
             if !conflicts.is_empty() {

@@ -974,7 +974,7 @@ impl Extract<'_> {
             let records = file.records(part.group, &part.rows, &columns)?;
             for (row, record) in part.rows.into_iter().zip(records) {
                 if self.seen.insert((part.file, part.group, row)) {
-                    self.nowhere.see(self.server, &json!({"properties": properties(&wanted, &record)}));
+                    self.nowhere.see(self.server, &json!({"properties": properties(&wanted, &record)}), None);
                 }
             }
             file.remote.pieces.make_room();
@@ -1007,7 +1007,7 @@ impl Extract<'_> {
                 if shape.value.is_null() {
                     unplaced += 1;
                     if self.seen.insert((part.file, part.group, *row)) {
-                        self.nowhere.see(self.server, &feature);
+                        self.nowhere.see(self.server, &feature, None);
                     }
                 } else {
                     features.push(feature);

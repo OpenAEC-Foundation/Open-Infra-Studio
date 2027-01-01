@@ -690,6 +690,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         }
         if !delivery.complete && !request.incomplete {
             report["placed"] = json!(0);
+            report["held_because"] = json!(tr("De levering is onvolledig.", "The delivery is incomplete."));
             report["held_back"] = json!(tr("De levering is onvolledig en is niet geplaatst. Geef INCOMPLETE=ja om haar toch te plaatsen; ze blijft dan gemarkeerd.", "The delivery is incomplete and was not placed. Give INCOMPLETE=yes to place it anyway; it then stays marked."));
             deliveries.push(Delivered { delivery: Uuid::new_v4(), header: Default::default(), things: Vec::new(), report });
             continue;
@@ -783,9 +784,11 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         if let Some(shortfall) = placement.shortfall(&setting.site.crs) {
             if !request.incomplete {
                 report["placed"] = json!(0);
-                report["held_back"] = json!(format!("{} {shortfall} {}",
-                    tr("Niet geplaatst, omdat het correctiegrid voor de juiste plek er niet is; anders staat deze levering straks naast wat later wel met het grid komt.", "Not placed, because the correction grid for the right position is not here; this delivery would otherwise stand beside what later does arrive with the grid."),
+                let because = format!("{} {shortfall}",
+                    tr("Niet geplaatst, omdat het correctiegrid voor de juiste plek er niet is; anders staat deze levering straks naast wat later wel met het grid komt.", "Not placed, because the correction grid for the right position is not here; this delivery would otherwise stand beside what later does arrive with the grid."));
+                report["held_back"] = json!(format!("{because} {}",
                     tr("Geef INCOMPLETE=ja om toch te plaatsen.", "Give INCOMPLETE=yes to place it anyway.")));
+                report["held_because"] = json!(because);
                 deliveries.push(Delivered { delivery: Uuid::new_v4(), header: Default::default(), things: Vec::new(), report });
                 continue;
             }
@@ -1333,6 +1336,11 @@ pub fn said_of_the_file(report: &Json) -> Vec<String> {
 
 pub fn left_unknown(report: &Json) -> Vec<String> {
     distinct(report["layers"].as_array().into_iter().flatten().flat_map(|l| l["left_unknown"].as_array().into_iter().flatten()).filter_map(Json::as_str))
+}
+
+pub fn held_because(report: &Json) -> Option<String> {
+    let why = distinct(report["layers"].as_array().into_iter().flatten().filter_map(|l| l["held_because"].as_str()));
+    (!why.is_empty()).then(|| why.join(" "))
 }
 
 pub fn missing_from_the_drawing(report: &Json) -> Vec<String> {

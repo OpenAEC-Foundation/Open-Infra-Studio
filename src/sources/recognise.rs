@@ -138,6 +138,22 @@ pub fn clean(text: &str) -> (Vec<String>, Option<String>) {
     (found, layer)
 }
 
+fn key_the_panel_can_send() -> &'static str {
+    tr("In dit adres staat een sleutel. Iedereen met je tekening zou die kunnen lezen, dus er is niets opgevraagd of toegevoegd. Haal de sleutel uit het adres en probeer het opnieuw. Vraagt de bron erom, vul hem dan in op het paneel Objecten.", "This address contains a key. Anyone with your drawing could read it, so nothing was requested or added. Take the key out of the address and try again. If the source asks for it, enter it in the Objects panel.")
+}
+
+fn key_only_in_the_address() -> &'static str {
+    tr("In dit adres staat een sleutel of wachtwoord. Iedereen met je tekening zou die kunnen lezen, dus er is niets opgevraagd of toegevoegd. Download het bestand zelf en kies het hier, of vraag de aanbieder om een adres zonder sleutel.", "This address contains a key or password. Anyone with your drawing could read it, so nothing was requested or added. Download the file yourself and choose it here, or ask the provider for an address without a key.")
+}
+
+pub(super) fn key_in_the_address(address: &str) -> Option<&'static str> {
+    http::lets_somebody_in(address).then(|| if http::lets_somebody_in(&http::without(address, KEY_NAME)) { key_only_in_the_address() } else { key_the_panel_can_send() })
+}
+
+pub(super) fn is_about_a_key_in_the_address(why: &str) -> bool {
+    [key_the_panel_can_send(), key_only_in_the_address()].contains(&why)
+}
+
 fn refused(error: http::Error) -> Found {
     match error.status {
         _ if error.withheld => Found::Elsewhere(error.in_plain_words()),
@@ -347,10 +363,7 @@ fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
             }
         }
         let safe = |url: &str| {
-            let plain = decoded(url);
-            let query = plain.split_once('?').map_or("", |(_, query)| query);
-            caller.to_be_kept(url) == url && http::without_the_signature(&plain) == plain
-                && !query.split('&').any(|pair| matches!(pair.split('=').next().unwrap_or("").to_ascii_lowercase().as_str(), "key" | "api_key" | "apikey" | "api-key" | "password" | "secret"))
+            caller.to_be_kept(url) == url && !http::lets_somebody_in(url)
         };
         let links = clean(&whole.replace("&amp;", "&")).0;
         let linked: Vec<Spot> = links.iter().filter(|link| !describes_the_standard(link) && safe(link)).filter_map(|a| known(a, None)).collect();

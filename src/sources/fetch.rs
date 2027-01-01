@@ -741,6 +741,7 @@ pub enum Fault {
     OnlyWhole(String),
     Failed(String),
     Large { source: String, bytes: u64 },
+    NoSystem { says: String, places: Vec<[f64; 2]> },
 }
 
 impl Fault {
@@ -749,7 +750,7 @@ impl Fault {
             Fault::Large { .. } => format!("{} {} LARGE=yes.", self.how_large().unwrap_or_default(), tr("Toch ophalen:", "To fetch it anyway:")),
             Fault::Cancelled => tr("Afgebroken.", "Cancelled.").to_owned(),
             Fault::Locked(says) => format!("{} {says}", tr("De leverancier laat je niet binnen: de sleutel ontbreekt of klopt niet.", "The supplier does not let you in: the key is missing or wrong.")).trim_end().to_owned(),
-            Fault::Answered { says, .. } | Fault::Refused(says) | Fault::Keyless(says) | Fault::Withheld(says) | Fault::Asks(says) | Fault::Page(says) | Fault::Unreachable(says) | Fault::Axes(says) | Fault::Renewed(says) | Fault::OnlyWhole(says) | Fault::Failed(says) => says,
+            Fault::Answered { says, .. } | Fault::Refused(says) | Fault::Keyless(says) | Fault::Withheld(says) | Fault::Asks(says) | Fault::Page(says) | Fault::Unreachable(says) | Fault::Axes(says) | Fault::Renewed(says) | Fault::OnlyWhole(says) | Fault::Failed(says) | Fault::NoSystem { says, .. } => says,
         }
     }
 
@@ -788,6 +789,7 @@ impl Fault {
             Fault::Renewed(says) => Fault::Renewed(change(&says)),
             Fault::OnlyWhole(says) => Fault::OnlyWhole(change(&says)),
             Fault::Failed(says) => Fault::Failed(change(&says)),
+            Fault::NoSystem { says, places } => Fault::NoSystem { says: change(&says), places },
         }
     }
 }
@@ -1012,6 +1014,7 @@ impl<'a> Server<'a> {
         if self.asks_before_much && bytes > MUCH {
             return Err(Fault::Large { source, bytes });
         }
+        super::draft_copy::note_much(bytes);
         if bytes >= WORTH_TELLING {
             self.tell(format!("{source}: {} {}…", megabytes(bytes), tr("op te halen", "to fetch")));
         }

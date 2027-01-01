@@ -740,7 +740,7 @@ enum Source {
     Package { path: PathBuf, table: String, geometry: String },
     Shapes { path: PathBuf, text: Text },
     Stream { path: PathBuf },
-    Whole { features: Vec<Json>, unread: u64 },
+    Whole { features: Vec<Json>, lines: Vec<usize>, unread: u64 },
 }
 
 struct Opened {
@@ -828,7 +828,7 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
             let other_themes = count - read.objects.len();
             let city = Some(city::Measurements::from_file(&read, datum));
             let features = city::features(read, city::Axes { crs: crs.as_deref(), north_first });
-            Ok(Opened { source: Source::Whole { features, unread }, crs, north_first, city, other_themes, description_withheld: false, descriptions_shortened: 0 })
+            Ok(Opened { source: Source::Whole { features, lines: Vec::new(), unread }, crs, north_first, city, other_themes, description_withheld: false, descriptions_shortened: 0 })
         }
         ("gml", _) => {
             let text = whole(&layer.path, size)?;
@@ -837,7 +837,7 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
             let code = system(stated.map(|reference| reference.code))?;
             let metres = { let code = code.clone(); move || code.as_deref().map_or(Ok(true), crs::in_metres) };
             let page = gml::read_columns(&text, &metres, server.shape(), server.repeats())?;
-            Ok(Opened { source: Source::Whole { features: page.features, unread: 0 }, crs: code, north_first, city: None, other_themes: 0, description_withheld: false, descriptions_shortened: 0 })
+            Ok(Opened { source: Source::Whole { features: page.features, lines: Vec::new(), unread: 0 }, crs: code, north_first, city: None, other_themes: 0, description_withheld: false, descriptions_shortened: 0 })
         }
         _ => {
             let mut data = match ext.as_str() {
@@ -860,7 +860,7 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
             let unread = data.skipped.saturating_sub(data.without_place.len()) as u64;
             let without_place = data.without_place.into_iter().map(|row| json!({"type": "Feature", "properties": row, "geometry": null}));
             let features = data.features.into_iter().map(feature_json).chain(without_place).collect();
-            Ok(Opened { description_withheld, descriptions_shortened, ..plain(Source::Whole { features, unread }, crs)? })
+            Ok(Opened { description_withheld, descriptions_shortened, ..plain(Source::Whole { features, lines: data.lines, unread }, crs)? })
         }
     }
 }
@@ -1082,19 +1082,38 @@ fn named_row(server: &Server, feature: &Json) -> (Option<String>, Json) {
 fn called_by_a_column(row: &Json) -> Option<String> {
     const NAMING: &[&str] = &["id", "nummer", "number", "numero", "nr", "no", "code", "naam", "name", "nom"];
     let names_the_row = |field: &str| tokens(field).iter().any(|word| NAMING.iter().any(|naming| word == naming || naming.len() > 3 && word.ends_with(naming)));
-    let mut filled: Vec<(&String, String)> = row["properties"].as_object()?.iter()
-        .filter(|(field, _)| !columns::private(&Field { name: field.to_string(), ..Field::default() }, std::slice::from_ref(row)))
-        .filter_map(|(field, value)| Some((field, meaning::text(value)?))).collect();
-    filled.sort_by_key(|(field, _)| !names_the_row(field));
-    filled.first().map(|(field, value)| format!("{field} {value}"))
+    row["properties"].as_object()?.iter()
+        .filter(|(field, _)| names_the_row(field) && !columns::private(&Field { name: field.to_string(), ..Field::default() }, std::slice::from_ref(row)))
+        .find_map(|(field, value)| Some(format!("{field} {}", meaning::text(value).filter(|value| is_a_code(value))?)))
+}
+
+fn is_a_code(value: &str) -> bool {
+    const MOST_DIGITS: usize = 8;
+    let digits = value.chars().filter(char::is_ascii_digit).count();
+    let words = value.split_whitespace().collect::<Vec<_>>();
+    let in_letters = words.windows(2).any(|pair| pair[0].ends_with(char::is_alphabetic) && pair[1].starts_with(char::is_alphabetic));
+    (1..=MOST_DIGITS).contains(&digits) && value.chars().count() <= 24 && !in_letters
+}
+
+pub(super) struct Row {
+    identifier: Option<String>,
+    called: Option<String>,
+}
+
+impl Row {
+    fn of(server: &Server, feature: &Json, line: Option<usize>) -> Row {
+        let (identifier, row) = named_row(server, feature);
+        let called = identifier.clone().or_else(|| called_by_a_column(&row)).or_else(|| Some(meaning::named_or_row(None, line? - 1)));
+        Row { identifier, called }
+    }
 }
 
 impl Nowhere {
-    pub fn see(&mut self, server: &Server, feature: &Json) {
-        let (identifier, row) = named_row(server, feature);
+    pub fn see(&mut self, server: &Server, feature: &Json, line: Option<usize>) {
+        let Row { identifier, called } = Row::of(server, feature, line);
         self.rows += 1;
         if self.first.len() < meaning::NAMED_AT_MOST {
-            self.first.extend(identifier.clone().or_else(|| called_by_a_column(&row)));
+            self.first.extend(called);
         }
         match identifier {
             Some(identifier) => {
@@ -1119,29 +1138,36 @@ enum Unused {
     Outside,
 }
 
-fn read(source: &Source, area: Option<[f64; 4]>, cancelled: &dyn Fn() -> bool, unused: &mut dyn FnMut(Unused, &Json), each: &mut dyn FnMut(Json) -> bool) -> Result<u64, Fault> {
+fn read(source: &Source, area: Option<[f64; 4]>, cancelled: &dyn Fn() -> bool, unused: &mut dyn FnMut(Unused, &Json, Option<usize>), each: &mut dyn FnMut(Json) -> bool) -> Result<u64, Fault> {
     let stopped = Cell::new(false);
     let going = || {
         stopped.set(stopped.get() || cancelled());
         !stopped.get()
     };
+    let mut seen = 0;
     let mut within = |feature: Json| {
         if !going() {
             return false;
         }
+        seen += 1;
+        let line = match source {
+            Source::Package { .. } => None,
+            Source::Whole { lines, .. } => lines.get(seen - 1).copied().or(Some(seen)),
+            _ => Some(seen),
+        };
         let bounds = bounds(&feature["geometry"]);
         if bounds.is_none() {
-            unused(Unused::Nowhere, &feature);
+            unused(Unused::Nowhere, &feature, line);
         }
         if area.is_none_or(|b| meets(bounds, b)) { return each(feature); }
-        if bounds.is_some() { unused(Unused::Outside, &feature); }
+        if bounds.is_some() { unused(Unused::Outside, &feature, line); }
         true
     };
     let read = match source {
         Source::Package { path, table, geometry } => package(path, table, geometry, area, &mut within).map(|()| 0),
         Source::Shapes { path, text } => shapes(path, text, &mut within).map(|()| 0),
         Source::Stream { path } => stream(path, &mut within).map(|()| 0),
-        Source::Whole { features, unread } => {
+        Source::Whole { features, unread, .. } => {
             for feature in features {
                 if !within(feature.clone()) {
                     break;
@@ -1342,10 +1368,23 @@ pub(super) fn names_no_crs(what: &str, server: &Server) -> String {
 }
 
 impl Opening<'_> {
-    fn crs(&self, server: &Server) -> Result<String, String> {
-        let code = self.form_crs.map(str::to_owned).or_else(|| self.opened.crs.clone()).ok_or_else(|| names_no_crs(self.copy.failed("prj").unwrap_or(&self.layer.name), server))?;
+    fn crs(&self, server: &Server) -> Result<String, Fault> {
+        let Some(code) = self.form_crs.map(str::to_owned).or_else(|| self.opened.crs.clone()) else {
+            let says = names_no_crs(self.copy.failed("prj").unwrap_or(&self.layer.name), server);
+            return Err(Fault::NoSystem { says, places: self.first_places(server)? });
+        };
         crs::ensure(&code)?;
         Ok(code)
+    }
+
+    fn first_places(&self, server: &Server) -> Result<Vec<[f64; 2]>, Fault> {
+        const ENOUGH: usize = 100;
+        let mut places = Vec::new();
+        read(&self.opened.source, None, &|| server.cancelled(), &mut |_, _, _| {}, &mut |feature| {
+            places.extend(bounds(&feature["geometry"]).map(|[x, y, _, _]| [x, y]));
+            places.len() < ENOUGH
+        })?;
+        Ok(places)
     }
 }
 
@@ -1952,7 +1991,7 @@ pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
     let code = opening.crs(server)?;
     let mut whole = Extent::of(&code, opening.opened.north_first);
     let (mut sample, mut count) = (Vec::new(), 0u64);
-    read(&opening.opened.source, None, &|| server.cancelled(), &mut |_, _| {}, &mut |feature| {
+    read(&opening.opened.source, None, &|| server.cancelled(), &mut |_, _, _| {}, &mut |feature| {
         count += 1;
         whole.take(&feature["geometry"]);
         if sample.len() < SAMPLED {
@@ -1989,7 +2028,7 @@ pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
 
 impl Download<'_> {
     fn each_place(&self, each: &mut dyn FnMut([f64; 4])) -> Result<(), Fault> {
-        read(&self.opening.opened.source, None, &|| self.server.cancelled(), &mut |_, _| {}, &mut |feature| {
+        read(&self.opening.opened.source, None, &|| self.server.cancelled(), &mut |_, _, _| {}, &mut |feature| {
             if let Some([a, b, c, d]) = bounds(&feature["geometry"]) {
                 each(if self.opening.opened.north_first { [b, a, d, c] } else { [a, b, c, d] });
             }
@@ -1998,7 +2037,7 @@ impl Download<'_> {
     }
 
     fn each_passing(&self, bbox: Option<[f64; 4]>, filters: &[&Filter], each: &mut dyn FnMut(Map<String, Json>)) -> Result<(), Fault> {
-        read(&self.opening.opened.source, bbox, &|| self.server.cancelled(), &mut |_, _| {}, &mut |mut feature| {
+        read(&self.opening.opened.source, bbox, &|| self.server.cancelled(), &mut |_, _, _| {}, &mut |mut feature| {
             let properties = self.server.flat(feature["properties"].as_object_mut().map(std::mem::take).unwrap_or_default());
             if filters.iter().all(|f| fetch::passes(f, properties.get(&f.field).unwrap_or(&Json::Null))) {
                 each(properties);
@@ -2024,12 +2063,9 @@ impl Session for Download<'_> {
     fn fetch_where(&mut self, bbox: [f64; 4], room: u64, filters: &[&Filter]) -> Part {
         let bbox = if self.opening.opened.north_first { [bbox[1], bbox[0], bbox[3], bbox[2]] } else { bbox };
         let (mut features, mut matched, mut nowhere, mut outside) = (Vec::new(), 0u64, Nowhere::default(), LeftOutRows::default());
-        let read = read(&self.opening.opened.source, Some(bbox), &|| self.server.cancelled(), &mut |unused, feature| match unused {
-            Unused::Nowhere => nowhere.see(self.server, feature),
-            Unused::Outside => outside.see(|| {
-                let (identifier, row) = named_row(self.server, feature);
-                identifier.or_else(|| called_by_a_column(&row))
-            }),
+        let read = read(&self.opening.opened.source, Some(bbox), &|| self.server.cancelled(), &mut |unused, feature, line| match unused {
+            Unused::Nowhere => nowhere.see(self.server, feature, line),
+            Unused::Outside => outside.see(|| Row::of(self.server, feature, line).called),
         }, &mut |mut feature| {
             if !filters.is_empty() {
                 let properties = self.server.flat(feature["properties"].as_object_mut().map(std::mem::take).unwrap_or_default());

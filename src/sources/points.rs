@@ -473,7 +473,7 @@ pub(crate) fn place(target: bridge::Target, site: Option<Site>, reply: Option<cr
             drop(placing);
             match outcome {
                 Ok(_) if added.is_some() => crate::bridge::info(&added.unwrap().drawn(None, &[])),
-                Err(_) if added.is_some() => crate::bridge::error(&super::window::failed_drawing()),
+                Err(_) if added.is_some() => crate::bridge::error(&super::window::failed_drawing(None)),
                 Ok(says) => bridge::info(&says),
                 Err(why) => bridge::error(&why),
             }

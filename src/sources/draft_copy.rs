@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::bridge::OpenedDrawing;
 use crate::gis::http::{self, Caller, Downloaded, Fetched};
 use super::fetch::Area;
 use super::form::Form;
@@ -31,6 +32,8 @@ impl Owner {
 
 struct Copy {
     owner: Owner,
+    drawing: Option<OpenedDrawing>,
+    finished: bool,
     started: Instant,
     answers: BTreeMap<String, Fetched>,
     files: BTreeMap<String, (Downloaded, File)>,
@@ -41,6 +44,7 @@ struct Reading {
     copy: Copy,
     folder: tempfile::TempDir,
     refused: Option<http::Error>,
+    much: Option<u64>,
 }
 
 thread_local! { static CURRENT: RefCell<Option<Reading>> = const { RefCell::new(None) }; }
@@ -56,47 +60,87 @@ pub fn forget(id: &str) {
     waiting().retain(|copy| !matches!(&copy.owner, Owner::Form(name, _) if name == id));
 }
 
+fn this_drawing() -> Option<OpenedDrawing> {
+    crate::bridge::target().map(|target| target.opened())
+}
+
+pub fn finish(id: &str) {
+    for copy in waiting().iter_mut().filter(|copy| matches!(&copy.owner, Owner::Form(name, _) if name == id)) {
+        copy.finished = true;
+    }
+}
+
+pub fn holds(form: &Form, bytes: u64) -> bool {
+    let (owner, drawing) = (Owner::of(form), this_drawing());
+    waiting().iter().any(|copy| copy.owner == owner && copy.drawing == drawing && copy.files.values().any(|(got, _)| got.size >= bytes))
+}
+
+pub fn note_much(bytes: u64) {
+    CURRENT.with_borrow_mut(|reading| {
+        if let Some(reading) = reading.as_mut().filter(|_| bytes > super::fetch::MUCH) {
+            reading.much = reading.much.max(Some(bytes));
+        }
+    });
+}
+
+pub fn much() -> Option<u64> {
+    CURRENT.with_borrow(|reading| reading.as_ref()?.much)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum For {
+    TheDraft,
+    WhatFollows { own_file: bool },
+}
+
 pub struct Draft {
     keep: bool,
 }
 
 impl Draft {
-    fn open(owner: Owner, start: bool, keep: bool) -> Option<Self> {
+    fn open(owner: Owner, wanted: For, keep: bool) -> Option<Self> {
         if CURRENT.with_borrow(Option::is_some) {
             return None;
         }
+        let drawing = this_drawing();
         let mut copies = waiting();
-        let copy = match copies.iter().position(|copy| copy.owner == owner) {
+        let usable = |copy: &Copy| copy.owner == owner && copy.drawing == drawing && (copy.finished || wanted == For::TheDraft);
+        let copy = match copies.iter().position(usable) {
             Some(i) => copies.remove(i)?,
-            None if start => Copy { owner, started: Instant::now(), answers: BTreeMap::new(), files: BTreeMap::new(), count: None },
-            None => return None,
+            None if wanted == (For::WhatFollows { own_file: false }) => return None,
+            None => Copy { owner, drawing, finished: false, started: Instant::now(), answers: BTreeMap::new(), files: BTreeMap::new(), count: None },
         };
         drop(copies);
         let folder = tempfile::tempdir().ok()?;
-        CURRENT.set(Some(Reading { copy, folder, refused: None }));
+        CURRENT.set(Some(Reading { copy, folder, refused: None, much: None }));
         Some(Self { keep })
     }
 
     pub fn starting(address: &str) -> Option<Self> {
-        Self::open(Owner::Address(short(address)), true, true)
+        Self::open(Owner::Address(short(address)), For::TheDraft, true)
     }
 
     pub fn continuing(form: &Form) -> Option<Self> {
-        Self::open(Owner::of(form), true, true)
+        Self::open(Owner::of(form), For::TheDraft, true)
+    }
+
+    fn following(form: &Form, keep: bool) -> Option<Self> {
+        Self::open(Owner::of(form), For::WhatFollows { own_file: form.personal && super::own_file::is_name(&form.url) }, keep)
     }
 
     pub fn counting(form: &Form) -> Option<Self> {
-        Self::open(Owner::of(form), form.personal && super::own_file::is_name(&form.url), true)
+        Self::following(form, true)
     }
 
     pub fn placing(form: &Form) -> Option<Self> {
-        Self::open(Owner::of(form), form.personal && super::own_file::is_name(&form.url), false)
+        Self::following(form, false)
     }
 
     pub fn named(&mut self, form: &Form, area: &Area, count: Option<u64>) {
         CURRENT.with_borrow_mut(|r| {
             let copy = &mut r.as_mut().unwrap().copy;
             copy.owner = Owner::of(form);
+            copy.finished = false;
             copy.count = form.layers.first().zip(count.filter(|_| form.key.is_none() && form.filter.is_empty() && form.layers.iter().all(|l| l.filter.is_empty()) && !super::own_file::is_name(&form.url))).map(|(layer, n)| (layer.name.clone(), area.clone(), n));
         });
     }
@@ -117,7 +161,7 @@ impl Drop for Draft {
             return;
         }
         let mut copies = waiting();
-        copies.retain(|old| old.owner != copy.owner);
+        copies.retain(|old| old.owner != copy.owner || old.drawing != copy.drawing);
         copies.truncate(MAX_DRAFTS - 1);
         copies.push_front(copy);
     }
@@ -142,13 +186,7 @@ pub fn stop(error: &http::Error) {
 }
 
 fn reusable(caller: &Caller, url: &str) -> bool {
-    if caller.has_key() || caller.reads_from_disk(url) || http::is_signed(url) {
-        return false;
-    }
-    let Ok(url) = url::Url::parse(url) else { return false };
-    url.username().is_empty() && url.password().is_none() && !url.query_pairs().any(|(key, _)| {
-        matches!(key.to_ascii_lowercase().as_str(), "key" | "token" | "apikey" | "api_key" | "api-key" | "password" | "pwd" | "secret" | "access_token" | "access_key" | "client_secret")
-    })
+    !caller.has_key() && !caller.reads_from_disk(url) && !http::lets_somebody_in(url)
 }
 
 pub fn answer(caller: &Caller, url: &str, headers: &[(&str, &str)], limit: Option<u64>, read: impl FnOnce() -> Result<Fetched, http::Error>) -> Result<Fetched, http::Error> {
@@ -203,14 +241,8 @@ pub fn size(url: &str) -> Option<u64> {
     })
 }
 
-pub fn download(caller: &Caller, url: &str, to: &Path, most: Option<u64>, wanted: &dyn Fn(u64) -> bool) -> Result<Option<Downloaded>, http::Error> {
-    let Some(size) = size(url) else { return Ok(None) };
-    if !reusable(caller, url) || most.is_some_and(|max| size > max) {
-        return Ok(None);
-    }
-    if !wanted(size) {
-        return Ok(Some(Downloaded { unchanged: false, held_back: Some(size), from: url.to_owned(), size, etag: None, modified: None, content_type: String::new() }));
-    }
+pub fn download(caller: &Caller, url: &str, to: &Path) -> Result<Option<Downloaded>, http::Error> {
+    let Some(size) = size(url).filter(|_| reusable(caller, url)) else { return Ok(None) };
     CURRENT.with_borrow_mut(|r| {
         let copy = &mut r.as_mut().unwrap().copy;
         let key = short(url);

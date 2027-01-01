@@ -19,6 +19,7 @@ pub struct FileData {
     pub warnings: Vec<String>,
     pub skipped: usize,
     pub without_place: Vec<serde_json::Map<String, serde_json::Value>>,
+    pub lines: Vec<usize>,
     pub source_crs: Option<String>,
     pub unread_crs: Option<Unresolved>,
 }
@@ -1636,6 +1637,7 @@ pub fn csv_preferring(text: &str, projected: bool, columns: Option<&[String; 2]>
     let mut beyond_degrees = false;
     let mut features = Vec::new();
     let mut without_place = Vec::new();
+    let (mut lines, mut lines_without_place) = (Vec::new(), Vec::new());
     for (line_number, vals) in records {
         let row = |used: &[usize]| cols.iter().enumerate().filter(|(i, _)| !used.contains(i)).filter_map(|(i, c)| Some((c.clone(), cell(vals.get(i)?)))).collect();
         let skip = |what: &str| format!("CSV: {} {line_number}: {what}; {}", crate::lang::tr("regel", "line"), crate::lang::tr("rij overgeslagen", "row skipped"));
@@ -1651,6 +1653,7 @@ pub fn csv_preferring(text: &str, projected: bool, columns: Option<&[String; 2]>
             }
             (Some((i, _)), _) => {
                 without_place.push(row(&[]));
+                lines_without_place.push(line_number);
                 warnings.push(skip(&format!("{} {}", crate::lang::tr("onleesbare WKT-geometrie in kolom", "unreadable WKT geometry in column"), cols[i])));
                 continue;
             }
@@ -1659,21 +1662,24 @@ pub fn csv_preferring(text: &str, projected: bool, columns: Option<&[String; 2]>
                     f.points.push(xy);
                     vec![ix, iy]
                 }
-                Err(error) => { without_place.push(row(&[])); warnings.push(error); continue; }
+                Err(error) => { without_place.push(row(&[])); lines_without_place.push(line_number); warnings.push(error); continue; }
             },
             (None, None) => {
                 without_place.push(row(&[]));
+                lines_without_place.push(line_number);
                 warnings.push(skip(crate::lang::tr("geen geometrie", "no geometry")));
                 continue;
             }
         };
         f.props = row(&used);
         features.push(f);
+        lines.push(line_number);
     }
+    lines.append(&mut lines_without_place);
     if geographic && beyond_degrees {
         warnings.push(format!("CSV: {}", crate::lang::tr("de WKT-geometrie ligt buiten lengte- en breedtegraden; het coördinatenstelsel is onbekend", "the WKT geometry lies outside longitude and latitude; the coordinate system is unknown")));
     }
-    Ok(FileData { format: "CSV", features, crs: (geographic && !beyond_degrees).then(|| "EPSG:4326".to_string()), warnings, skipped: without_place.len(), without_place, ..Default::default() })
+    Ok(FileData { format: "CSV", features, crs: (geographic && !beyond_degrees).then(|| "EPSG:4326".to_string()), warnings, skipped: without_place.len(), without_place, lines, ..Default::default() })
 }
 
 #[cfg(test)]

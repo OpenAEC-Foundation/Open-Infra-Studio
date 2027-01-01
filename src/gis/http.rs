@@ -909,7 +909,9 @@ impl Caller {
         let mut body = Vec::new();
         let _ = response.body_mut().with_config().limit(u64::MAX).reader().take(EXPLANATION).read_to_end(&mut body);
         let error = self.left_alone(&Asked::with(&response), Error { retry_after, silence, ..self.refused(status, &at, &String::from_utf8_lossy(&body)) });
-        draft_copy::stop(&error);
+        if Asked::with(&response).asking != Asking::AboutFile {
+            draft_copy::stop(&error);
+        }
         Err(error)
     }
 
@@ -1103,7 +1105,7 @@ impl Caller {
                 }
             })
         };
-        if let Some(got) = draft_copy::download(self, url, to, most, wanted)? {
+        if let Some(got) = draft_copy::download(self, url, to)? {
             return Ok(got);
         }
         let mut resp = asked(None)?;
@@ -1211,6 +1213,53 @@ fn signing_pairs(query: &str) -> impl Iterator<Item = (&str, &str)> {
 
 pub fn is_signed(url: &str) -> bool {
     url.split_once('?').is_some_and(|(_, query)| signing_pairs(query).any(|(_, value)| value.len() >= SHORTEST_SIGNATURE))
+}
+
+pub(crate) fn names_a_login(url: &str) -> bool {
+    let raw_authority = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url).split(['/', '?', '#']).next().unwrap_or("");
+    let authority = decode_url_component(raw_authority).unwrap_or_default();
+    if raw_authority.contains('@') || authority.contains('@') {
+        return true;
+    }
+    let host = authority.split(':').next().unwrap_or("").trim_end_matches('.').to_ascii_lowercase();
+    let Some((_, query)) = url.split_once('?') else { return false };
+    query.split(['&', ';']).any(|parameter| is_a_login(parameter.split('=').next().unwrap_or(""), &host))
+}
+
+fn is_a_login(parameter: &str, host: &str) -> bool {
+    let Some(decoded) = decode_url_component(parameter) else { return false };
+    let in_domain = |domain: &str| host == domain || host.strip_suffix(domain).is_some_and(|prefix| prefix.ends_with('.'));
+    let key: String = decoded.chars().filter(|&c| !matches!(c, '_' | '-')).map(|c| c.to_ascii_lowercase()).collect();
+    matches!(key.as_str(), "user" | "username" | "password" | "passwd" | "pwd" | "auth" | "authcfg" | "authorization"
+        | "authkey" | "appcode" | "jwt" | "sessionid" | "jsessionid" | "phpsessid" | "asp.netsessionid"
+        | "accesskey" | "rapidapikey" | "xrapidapikey" | "oauthtoken" | "oauthtokensecret" | "oauthsignature"
+        | "token" | "accesstoken" | "refreshtoken" | "idtoken" | "apikey" | "xapikey" | "subscriptionkey" | "secret" | "clientsecret"
+        | "signature" | "sig" | "awsaccesskeyid" | "xamzcredential" | "xamzsecuritytoken" | "xamzsignature" | "xgoogcredential" | "xgoogsignature")
+        || (key == "key" && host != "taginfo.openstreetmap.org") || (key == "appid" && in_domain("openweathermap.org"))
+}
+
+pub(crate) fn without(url: &str, parameter: &str) -> String {
+    let Some((path, query)) = url.split_once('?') else { return url.to_owned() };
+    let kept = query.split('&').filter(|pair| !pair.split('=').next().unwrap_or("").eq_ignore_ascii_case(parameter)).collect::<Vec<_>>();
+    format!("{path}?{}", kept.join("&"))
+}
+
+pub(crate) fn lets_somebody_in(url: &str) -> bool {
+    names_a_login(url) || is_signed(url)
+}
+
+fn decode_url_component(value: &str) -> Option<String> {
+    let mut bytes = value.bytes();
+    let mut out = Vec::with_capacity(value.len());
+    while let Some(b) = bytes.next() {
+        let b = if b == b'%' {
+            let hi = (bytes.next()? as char).to_digit(16)?;
+            let lo = (bytes.next()? as char).to_digit(16)?;
+            (hi * 16 + lo) as u8
+        } else { b };
+        out.push(b);
+    }
+    String::from_utf8(out).ok()
 }
 
 pub fn without_the_signature(url: &str) -> String {
@@ -1412,7 +1461,6 @@ pub fn with_params(base: &str, params: &[(&str, String)]) -> String {
 
 pub(crate) fn service_identity(url: &str) -> (String, Option<String>) {
     const EVERY_CALL: [&str; 12] = ["service", "version", "request", "typename", "typenames", "srsname", "bbox", "outputformat", "count", "maxfeatures", "startindex", "layers"];
-    const SECRET: [&str; 9] = ["key", "apikey", "api_key", "token", "access_token", "authkey", "auth", "user", "password"];
     let (path, query) = url.trim().split_once('?').unwrap_or((url.trim(), ""));
     let address = path.split_once("://").map_or(path, |(_, address)| address);
     let (host, path) = address.split_once('/').unwrap_or((address, ""));
@@ -1425,7 +1473,7 @@ pub(crate) fn service_identity(url: &str) -> (String, Option<String>) {
         let name = name.to_ascii_lowercase();
         if name == "map" {
             service.push_str(&code(value));
-        } else if !EVERY_CALL.contains(&name.as_str()) && !SECRET.contains(&name.as_str()) {
+        } else if !EVERY_CALL.contains(&name.as_str()) && !is_a_login(&name, &host) {
             narrowed.push(format!("{name}={value}"));
         }
     }

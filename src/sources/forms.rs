@@ -1151,6 +1151,7 @@ pub(super) fn save(reference: &str, confirm_units: bool) -> Result<Json, Failed>
         }
     }
     let saved = store::save(&form, &text).map_err(failed)?;
+    super::draft_copy::finish(&form.id);
     Ok(json!({
         "personal": form.personal, "notice": form.terms_note(),
         "form": form.id, "revision": saved.form.revision, "saved": saved.path.display().to_string(), "checked_by": form.check.as_ref().and_then(|check| check.by.as_ref()), "filled_by": form.filled_by, "reads_from": near::hosts(&form),
@@ -1567,7 +1568,11 @@ fn fetched(request: Request) -> Result<fetch::Delivery, Fault> {
 }
 
 pub(super) fn refused_at(spot: &recognise::Spot, fault: Fault) -> Failed {
-    let Fault::Locked(says) = fault else { return failed(fault) };
+    let says = match fault {
+        Fault::Locked(says) => says,
+        Fault::NoSystem { says, places } => return Failed { data: json!({"places": places}), ..failed(says) },
+        fault => return failed(fault),
+    };
     store::ask_for_key(&spot.url);
     needs_key(Some(spot.clone()), Some(says))
 }
@@ -2013,7 +2018,11 @@ pub(super) fn own_file_question() -> Question {
 }
 
 fn typed(address: &str, by_a_person: bool) -> Result<Nearness, Failed> {
-    let found = recognise::clean(address).0.iter().filter_map(|address| Nearness::of_the_host_in(address)).min().unwrap_or_default();
+    let addresses = recognise::clean(address).0;
+    if let Some(why) = addresses.iter().find_map(|address| recognise::key_in_the_address(address)) {
+        return Err(failed(why));
+    }
+    let found = addresses.iter().filter_map(|address| Nearness::of_the_host_in(address)).min().unwrap_or_default();
     if by_a_person || found == Nearness::Internet {
         return Ok(found);
     }
@@ -2119,7 +2128,7 @@ pub fn table_for_draft(address: &str, by_a_person: bool, cancelled: &dyn Fn() ->
     Ok((super::answers::Shape::of(&text) == Some(super::answers::Shape::Csv)).then_some(text))
 }
 
-pub fn resume_sample(form: &Form, area: Area, cancelled: &dyn Fn() -> bool) -> Result<fetch::Delivery, String> {
+pub fn resume_sample(form: &Form, area: Area, cancelled: &dyn Fn() -> bool) -> Result<(fetch::Delivery, Option<u64>), String> {
     let mut copy = super::draft_copy::Draft::continuing(form);
     let layer = &form.layers.first().ok_or_else(|| tr("Kies eerst een laag.", "Choose a layer first.").to_owned())?.name;
     let key = store::key_for(form).released();
@@ -2127,7 +2136,7 @@ pub fn resume_sample(form: &Form, area: Area, cancelled: &dyn Fn() -> bool) -> R
     if let Some(copy) = &mut copy {
         copy.named(form, &area, if delivery.complete { Some(delivery.features.len() as u64) } else { delivery.count });
     }
-    Ok(delivery)
+    Ok((delivery, super::draft_copy::much()))
 }
 
 #[derive(Default)]
@@ -2136,6 +2145,7 @@ pub(super) struct Preview {
     pub rows: Vec<Json>,
     pub crs: String,
     pub left_out: Option<String>,
+    pub much: Option<u64>,
 }
 
 pub(super) fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dyn Fn() -> bool, preview: Option<&mut Preview>) -> Result<Json, Failed> {
@@ -2192,6 +2202,9 @@ pub(super) fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, can
         (other, _) => return Err(failed(other.says())),
     };
     super::image_draft::select(args, &mut spot);
+    if let Some(why) = recognise::key_in_the_address(&spot.url) {
+        return Err(failed(why));
+    }
     if spot.technique == "arcgis_layer" && spot.url.to_ascii_lowercase().ends_with("/mapserver") && spot.layer.is_none() && args.str("KIND").is_none() && args.str("LAYER").is_none() {
         let mut candidate = draft::start(&spot, up_to);
         let unnamed = form::Layer::default();
@@ -2320,6 +2333,7 @@ pub(super) fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, can
         preview.crs = delivery.crs;
         preview.rows = sample;
         preview.left_out = left_out;
+        preview.much = super::draft_copy::much();
         return Ok(json!({"form": form.id, "sample":{"complete": whole}}));
     }
     let fields: Vec<Json> = described.fields.iter().filter(|f| form.draft_columns.get(&f.name).is_none_or(|c| c.selectable(&f.name))).map(|f| {

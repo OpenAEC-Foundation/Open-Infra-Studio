@@ -137,7 +137,7 @@ fn keys(hay: &[u8], last: bool, found: &mut BTreeSet<String>) {
             continue;
         }
         let url = String::from_utf8_lossy(&hay[start..end]);
-        if crate::gis::qgis::url_needs_auth(&url) {
+        if crate::gis::http::names_a_login(&url) {
             let host = url.split_once("://").map_or("", |(_, r)| r).split(['/', '?', '#']).next().unwrap_or("").rsplit('@').next().unwrap_or("").to_string();
             found.insert(host);
         }

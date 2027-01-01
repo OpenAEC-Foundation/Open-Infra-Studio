@@ -1,6 +1,10 @@
 use super::*;
 use crate::gis::crs::Transformer;
-use crate::sources::{draft, fetch::Area, forms, meaning, personal};
+use crate::sources::{
+    draft, draft_copy,
+    fetch::{self, Area},
+    forms, meaning, personal,
+};
 use ocs_plugin_api::dialog::SketchItem;
 use serde_json::Value as Json;
 
@@ -11,6 +15,7 @@ pub(super) struct Sample {
     pub complete: bool,
     pub total: Option<u64>,
     pub left_out: Option<String>,
+    pub much: Option<u64>,
     pub visible: usize,
     pub picture: Option<picture::Picture>,
     pub lines: Vec<SketchItem>,
@@ -110,7 +115,7 @@ fn space_for_label(rings: &[Vec<[f64; 2]>], [x, y]: [f64; 2], scale: f64) -> f32
 }
 
 pub(super) fn outlines(preview: forms::Preview, site: &Site) -> Result<Sample, String> {
-    let forms::Preview { rows, crs, total, left_out } = preview;
+    let forms::Preview { rows, crs, total, left_out, much } = preview;
     let to = Transformer::new(&crs, &site.crs)?;
     let [w, s, e, n] = site.bbox();
     let scale = (229. / (e - w)).min(169. / (n - s));
@@ -201,7 +206,7 @@ pub(super) fn outlines(preview: forms::Preview, site: &Site) -> Result<Sample, S
         closed: true,
         color: Some([220, 85, 24]),
     });
-    Ok(Sample { picture: None, complete: false, count: rows.len(), total, left_out, visible, rows, crs, lines, places })
+    Ok(Sample { picture: None, complete: false, count: rows.len(), total, left_out, much, visible, rows, crs, lines, places })
 }
 
 pub(super) struct Session {
@@ -220,6 +225,11 @@ fn hide_private_samples(form: &Form, rows: &mut [Json]) {
 }
 
 impl Session {
+    pub fn to_fetch(&self) -> Option<String> {
+        let bytes = self.sample.much.filter(|&bytes| !draft_copy::holds(&self.form, bytes))?;
+        Some(fetch::megabytes(bytes))
+    }
+
     pub fn read(args: &Args, resume: Option<String>, site: &Site, cancelled: &dyn Fn() -> bool) -> Result<Self, Failure> {
         let area = Area { crs: site.crs.clone(), bbox: site.bbox() };
         let mut preview = forms::Preview::default();
@@ -227,20 +237,23 @@ impl Session {
         let form = if let Some(id) = resume {
             let (form, _) = store::draft_at(&id)?;
             if form.delivery == Delivery::Objects {
-                let delivery = forms::resume_sample(&form, area, cancelled)?;
+                let (delivery, much) = forms::resume_sample(&form, area, cancelled)?;
                 complete = delivery.complete;
-                preview = forms::Preview { left_out: delivery.rows_left_out(), total: delivery.count, rows: delivery.features, crs: delivery.crs };
+                preview = forms::Preview { left_out: delivery.rows_left_out(), total: delivery.count, rows: delivery.features, crs: delivery.crs, much };
             }
             form
         } else {
             store::no_key_in(args)?;
-            if args.str("X").is_none() {
+            if args.str("CRS").is_none() {
                 let table = forms::table_for_draft(args.str("ADDRESS").unwrap_or_default(), true, cancelled)?;
                 if let Some(points) = table.as_deref().and_then(|text| Coordinates::read(text, &area)) {
                     return Err(Failure::Coordinates(points));
                 }
             }
-            let info = forms::draft_form(args, Some(area), true, cancelled, Some(&mut preview))?;
+            let info = forms::draft_form(args, Some(area.clone()), true, cancelled, Some(&mut preview)).map_err(|why| {
+                let places = serde_json::from_value::<Vec<[f64; 2]>>(why.data["places"].clone());
+                places.map_or_else(|_| Failure::from(why), |places| Failure::Coordinates(Coordinates::of_places(&places, &area)))
+            })?;
             complete = info["sample"]["complete"].as_bool().unwrap_or(false);
             store::draft_at(info["form"].as_str().ok_or_else(|| "Source".to_owned())?)?.0
         };

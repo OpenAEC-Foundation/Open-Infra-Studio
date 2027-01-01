@@ -352,7 +352,7 @@ fn look(target: Target, site: Option<Site>, reply: Option<Reply>, a: Args) {
     });
 }
 
-pub(crate) fn add_source(target: Target, site: Site, form: crate::sources::form::Form, resolution: Option<f64>) {
+pub(crate) fn add_source(target: Target, site: Site, form: crate::sources::form::Form, resolution: Option<f64>, large: bool) {
     use crate::sources::{form::Delivery, window::Added};
     let _following = match follow::caught_up() {
         Ok(guard) => guard,
@@ -360,6 +360,7 @@ pub(crate) fn add_source(target: Target, site: Site, form: crate::sources::form:
     };
     let mut pairs = vec![("FORM", form.id.clone())];
     if let Some(value) = resolution { pairs.push(("RESOLUTION", value.to_string())); }
+    if large { pairs.push(("LARGE", "yes".into())); }
     let args = Args::of(&pairs);
     let added = Some(Added::new(&form, site.drawing_rect(target.unit_factor)));
     match form.delivery {
@@ -409,14 +410,20 @@ fn source(target: Target, site: Option<Site>, reply: Option<Reply>, a: &Args, ad
     std::thread::spawn(move || {
         bridge::with_command_context(target.clone(), Some(site), reply, || {
             if added.is_some() { crate::bridge::require_current_project(); }
-            let outcome = place::prepare(request, setting, &stopped, &|m| bridge::post_info(&m)).map_err(String::from).and_then(|prepared| {
+            let mut how_large = None;
+            let outcome = place::prepare(request, setting, &stopped, &|m| bridge::post_info(&m)).map_err(|fault| {
+                how_large = fault.how_large();
+                String::from(fault)
+            }).and_then(|prepared| {
                 if stopped() {
                     return Err(place::cancelled_text());
                 }
                 let mut report = write(target.tab_id, prepared)?;
                 report["ms"] = json!(begun.elapsed().as_millis() as u64);
+                let held_because = place::held_because(&report);
                 let says = match &added {
-                    Some(added) if crate::sources::window::still_here() => added.drawn(report["placed"].as_u64(), &place::missing_from_the_drawing(&report)),
+                    Some(_) if held_because.is_some() && crate::sources::window::still_here() => crate::sources::window::failed_drawing(held_because),
+                    Some(added) if crate::sources::window::still_here() => added.drawn(report["placed"].as_u64(), &[place::missing_from_the_drawing(&report), place::said_of_the_file(&report)].concat()),
                     Some(_) => String::new(),
                     None => place::says(&report),
                 };
@@ -425,7 +432,7 @@ fn source(target: Target, site: Option<Site>, reply: Option<Reply>, a: &Args, ad
             });
             drop(placing);
             if added.is_some() && !crate::sources::window::still_here() { return; }
-            answer(outcome.map_err(|why| if added.is_some() { crate::sources::window::failed_drawing() } else { why }));
+            answer(outcome.map_err(|why| if added.is_some() { crate::sources::window::failed_drawing(how_large) } else { why }));
         });
     });
 }

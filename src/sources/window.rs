@@ -14,7 +14,7 @@ use super::coordinates::Coordinates;
 use super::{
     draft,
     form::{Delivery, Form},
-    forms, personal, store,
+    forms, personal, recognise, store,
 };
 use crate::{bridge, civiel::api::Args, gis::site::Site, lang::tr};
 use ocs_plugin_api::dialog::{
@@ -87,6 +87,7 @@ struct Window {
     typed: String,
     resolution: String,
     draw: Option<Form>,
+    large: bool,
     omitted: bool,
     page: usize,
 }
@@ -122,6 +123,7 @@ pub fn open(host: &mut dyn HostApi) {
             typed: String::new(),
             resolution: String::new(),
             draw: None,
+            large: false,
             omitted: false,
             page: 0,
         }),
@@ -463,6 +465,13 @@ impl Window {
             if !confirmed && !personal::conflicting_units(&s.form).is_empty() {
                 return Ok(notice(tr("Controleer de eenheden.", "Check the units.")));
             }
+            if let Some(size) = s.to_fetch() {
+                match values.get("large") {
+                    Some(Value::Bool(true)) => self.large = true,
+                    Some(_) => return Ok(notice(format!("{} {size}.", tr("Bevestig eerst het ophalen van", "First confirm downloading")))),
+                    None => return Ok(self.replace()),
+                }
+            }
             s.change(self.selected, &self.typed, &self.name, false)?;
             forms::save(&s.form.id, confirmed).map_err(|why| why.message)?;
             self.draw = Some(store::open_finished(&s.form.id)?);
@@ -480,6 +489,9 @@ fn speaks_of_a_command(why: &str) -> bool {
 }
 
 fn problem(why: &str) -> String {
+    if recognise::is_about_a_key_in_the_address(why) {
+        return why.into();
+    }
     if why.contains("KIND=") {
         return tr("Ga terug en kies wat je wilt tekenen.", "Go back and choose what you want to draw.").into();
     }
@@ -554,7 +566,10 @@ impl Input {
         }
         if let Some(points) = &self.coordinates {
             if let Some((x, y)) = points.pair() {
-                pairs.extend([("X", x.name.clone()), ("Y", y.name.clone()), ("CRS", points.crs())]);
+                pairs.push(("CRS", points.crs()));
+                if points.in_a_table {
+                    pairs.extend([("X", x.name.clone()), ("Y", y.name.clone())]);
+                }
             }
         }
         if let Some((name, _)) = self.layers.get(self.layer) {
@@ -593,7 +608,7 @@ impl InteractiveCommand for Window {
                                 "De bron is opgeslagen. We tekenen nu de gegevens in het projectgebied…",
                                 "Source saved. Drawing the data in the project area…",
                             ));
-                            crate::things::add_source(target, site, form, resolution)
+                            crate::things::add_source(target, site, form, resolution, self.large)
                         });
                     }
                     _ => bridge::error(changed_place()),
@@ -637,7 +652,14 @@ pub(crate) fn still_here() -> bool {
     bridge::target().zip(bridge::site()).is_some_and(|(target, site)| current(&target, &site))
 }
 
-pub(crate) fn failed_drawing() -> String {
+pub(crate) fn failed_drawing(waits_for_a_yes: Option<String>) -> String {
+    if let Some(why) = waits_for_a_yes {
+        return format!(
+            "{} {why} {}",
+            tr("De bron is opgeslagen, maar nog niet getekend.", "Source saved, but not drawn yet."),
+            tr("Kies hem in het paneel Objecten om hem toch te tekenen.", "Choose it in the Objects panel to draw it anyway.")
+        );
+    }
     tr(
         "De bron is opgeslagen, maar tekenen is niet gelukt. Controleer het projectgebied en de bron.",
         "Source saved, but drawing failed. Check the project area and source.",

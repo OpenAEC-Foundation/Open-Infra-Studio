@@ -18,6 +18,7 @@ pub(super) struct Coordinates {
     pub system: usize,
     pub other: String,
     pub recognised: bool,
+    pub in_a_table: bool,
 }
 
 impl Coordinates {
@@ -36,6 +37,17 @@ impl Coordinates {
             columns.push(Column { name: name.clone(), samples });
             indices.push(i);
         }
+        Some(Self::placed(columns, &indices, table.geographic, table.projected, area))
+    }
+
+    pub fn of_places(places: &[[f64; 2]], area: &Area) -> Self {
+        let column = |name: &str, at: usize| Column { name: name.into(), samples: places.iter().map(|place| Some(place[at])).collect() };
+        let found = Self::placed(vec![column("X", 0), column("Y", 1)], &[0, 1], None, None, area);
+        let system = if found.x != usize::MAX { 0 } else { usize::from(found.systems.len() > 1 && places.iter().any(|[x, y]| x.abs() > 180. || y.abs() > 90.)) };
+        Self { x: 0, y: 1, system, in_a_table: false, ..found }
+    }
+
+    fn placed(columns: Vec<Column>, indices: &[usize], geographic: Option<(usize, usize)>, projected: Option<(usize, usize)>, area: &Area) -> Self {
         let mut systems = vec!["EPSG:4326".to_owned(), area.crs.clone()];
         systems.dedup();
         let mut best = (0, 0, 0);
@@ -51,9 +63,9 @@ impl Coordinates {
                     }
                     let pair = Some((indices[x], indices[y]));
                     let named = (system == 0
-                        && (pair == table.geographic
+                        && (pair == geographic
                             || matches!(a.name.to_lowercase().as_str(), "laenge" | "länge") && b.name.eq_ignore_ascii_case("breite")))
-                        || system == 1 && pair == table.projected;
+                        || system == 1 && pair == projected;
                     let mut inside = 0;
                     let mut near = 0;
                     for (left, right) in a.samples.iter().zip(&b.samples).take(24) {
@@ -76,7 +88,7 @@ impl Coordinates {
         if system != 0 {
             systems.swap(0, system);
         }
-        Some(Self { columns, x, y, systems, system: 0, other: String::new(), recognised: table.geographic.is_some() || table.projected.is_some() })
+        Self { columns, x, y, systems, system: 0, other: String::new(), recognised: geographic.is_some() || projected.is_some(), in_a_table: true }
     }
 
     pub fn crs(&self) -> String {

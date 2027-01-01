@@ -20,8 +20,8 @@ pub(super) fn map(points: &Coordinates, site: &Site) -> (Vec<SketchItem>, String
     let items = sample::outlines(forms::Preview { rows, crs: site.crs.clone(), ..Default::default() }, site).map(|s| s.lines).unwrap_or_default();
     let note = if count == 0 {
         tr(
-            "Geen voorbeeldpunten in het projectgebied. Controleer de kolommen en het stelsel.",
-            "No sample points in the project area. Check the columns and coordinate system.",
+            "Geen voorbeeldpunten in het projectgebied. Controleer de keuze hierboven.",
+            "No sample points in the project area. Check the choices above.",
         )
         .into()
     } else {
@@ -46,9 +46,20 @@ pub(super) fn layout(d: DialogDef, points: &Coordinates, site: &Site) -> DialogD
             .collect(),
         default_index: selected.wrapping_add(1),
     };
-    let mut fields = vec![
-        pick("X", tr("X of lengtegraad", "X or longitude"), points.x),
-        pick("Y", tr("Y of breedtegraad", "Y or latitude"), points.y),
+    let (title, mut fields) = if points.in_a_table {
+        let fields = vec![
+            pick("X", tr("X of lengtegraad", "X or longitude"), points.x),
+            pick("Y", tr("Y of breedtegraad", "Y or latitude"), points.y),
+        ];
+        (tr("Waar liggen de punten?", "Where are the points?"), fields)
+    } else {
+        let why = tr(
+            "Dit bestand zegt niet in welk coördinatenstelsel het staat. Kies het stelsel dat de aanbieder gebruikt.",
+            "This file does not say which coordinate system it uses. Choose the system the provider uses.",
+        );
+        (tr("In welk stelsel staat dit bestand?", "Which system does this file use?"), vec![muted(why)])
+    };
+    fields.push(
         Control::Choice {
             id: "system".into(),
             label: tr("Coördinatenstelsel", "Coordinate system").into(),
@@ -66,11 +77,11 @@ pub(super) fn layout(d: DialogDef, points: &Coordinates, site: &Site) -> DialogD
                 .collect(),
             default_index: points.system,
         },
-    ];
+    );
     if points.system == points.systems.len() {
         fields.push(text("CRS", "EPSG", &points.other));
     }
-    d.with_control(Control::row(vec![button("back", tr("Terug", "Back")), heading(tr("Waar liggen de punten?", "Where are the points?"))]))
+    d.with_control(Control::row(vec![button("back", tr("Terug", "Back")), heading(title)]))
         .with_control(project(site))
         .with_row(
             DialogRow::new(vec![half(vec![Control::Sketch { id: "site".into(), width: 272., height: 202., items }]), half(fields)])
