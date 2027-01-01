@@ -448,7 +448,7 @@ fn find(code: &str) -> Option<(&'static str, &'static Crs)> {
         .or_else(|| is_web_mercator(&code).then(|| t.crs("EPSG:3857")).flatten())
 }
 
-pub(crate) fn explicit_code(value: &str) -> Option<String> {
+pub fn explicit_code(value: &str) -> Option<String> {
     let number = match value.split_once(':') {
         Some((_, number)) if is_code(value) => number,
         _ => value,

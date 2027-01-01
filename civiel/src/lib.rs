@@ -1,3 +1,5 @@
+mod terrain;
+
 use std::sync::{Mutex, OnceLock};
 
 use ocs_plugin_api::dialog::{DialogControl, DialogDef, DialogResponse, DialogValue};
@@ -154,7 +156,7 @@ fn terrain_tools() -> Vec<RibbonItem> {
     use open_infra::lang::{dutch, tr};
     let mut tools = vec![
         large("CIV_TIN", tr("TIN maken", "Create TIN"), I_TIN),
-        file_tool("CIV_PUNTENWOLK_BESTAND", tr("TIN uit puntenwolk", "TIN from point cloud"), I_CLOUD_TIN, false),
+        file_tool("CIV_PUNTENWOLK_BESTAND", terrain::title(), I_CLOUD_TIN, false),
     ];
     if dutch() {
         tools.push(small("CIV_MESH", tr("3D-mesh", "3D mesh"), I_MESH));
@@ -320,7 +322,7 @@ impl CadModule for CivielModule {
                             ("CIV_BGT3D", tr("BGT naar 3D", "BGT to 3D"), I_BGT3D),
                             ("CIV_KLIC3D", tr("KLIC in 3D", "KLIC in 3D"), I_KLIC3D),
                             ("CIV_CPT3D", tr("Sonderingen 3D (BRO)", "CPTs in 3D (BRO)"), I_CPT),
-                            ("CIV_POINT_CLOUD_TIN", tr("TIN uit AHN-punten", "TIN from AHN points"), I_CLOUD_TIN),
+                            ("CIV_POINT_CLOUD_TIN", tr("Terrein uit AHN-punten", "Terrain from AHN points"), I_CLOUD_TIN),
                         ],
                         default: "CIV_BAG3D",
                     }],
@@ -1566,6 +1568,11 @@ fn run(host: &mut dyn HostApi, cmd: &str, args: &Args, id: Option<api::Reply>) -
             let source = source.with_roles(args.str("ROLLEN"), args.str("CODETABEL"))?;
             job(host, tr("TIN maken", "Create TIN"), id, move |p| terrein::create(&o, source, large, &choice, p));
         }
+        "CIV_CONTOURS" if !scripted => terrain::contours(host, base)?,
+        "CIV_POINT_CLOUD_TIN" if !scripted => terrain::open(host, base, None)?,
+        "CIV_POINT_CLOUD_FILE" if id.is_none() && cmd.contains(api::CHOSEN_FILE) => {
+            terrain::open(host, base, args.words.first().cloned())?;
+        }
         "CIV_CONTOURS" | "CIV_ELEVATION_ANALYSIS" => {
             let o = opt(&["OPPERVLAK"])?;
             let which = match args.str("OPPERVLAK").map(|s| s.to_ascii_uppercase()) {
@@ -2230,12 +2237,12 @@ fn run(host: &mut dyn HostApi, cmd: &str, args: &Args, id: Option<api::Reply>) -
         "CIV_HELP" if args.words.first().is_some_and(|w| w.eq_ignore_ascii_case("GEOTECHNIEK") || w.eq_ignore_ascii_case("GEOTECHNICS")) => bridge::tell(host, geotechnics_help()),
         "CIV_HELP" => {
             bridge::tell(host, open_infra::lang::tr(
-                "[Open Infra — Civiel] Puntenwolk: CIV_TIN BRON=PUNTENWOLK [BESTAND=las/laz/e57/ply/pts/xyz] [EPSG:code] [EDITIE=AHN5|AHN4] [GEBIED=x,y;x,y] [KLASSEN=2;9|AUTO] [CEL=0.5] [TOL=0.10] [MAX=200000] [GAT=2] [HELLING=0.3] [VENSTER=18]; \
-                 GEBIED knipt het terrein langs de omtrek. KLASSEN=2;9 gebruikt alleen 2 en 9. AUTO kiest het grondfilter. Zonder KLASSEN neemt het grondfilter over als klasse 2 ontbreekt. \
+                "[Open Infra — Civiel] Puntenwolk: CIV_TIN BRON=PUNTENWOLK [BESTAND=las/laz/e57/ply/pts/xyz] [EPSG:code] [EDITIE=AHN5|AHN4] [GEBIED=x,y;x,y] [KLASSEN=2;9|AUTO] [CEL=0.5] [TOL=0.10] [MAX=200000] [GAT=<meter>] [HELLING=0.3] [VENSTER=18]; \
+                 GEBIED knipt het terrein langs de omtrek. Zonder GAT bepaalt de puntafstand de opening (minstens 2 m). GAT=0 vult alle openingen. KLASSEN=2;9 gebruikt alleen 2 en 9. AUTO kiest het grondfilter. Zonder KLASSEN neemt het grondfilter over als klasse 2 ontbreekt. \
                  CIV_LONG_PROFILE / CIV_CROSS_SECTIONS AS= BRON=PUNTENWOLK [STROOK=1] [BESTAND=] [KLASSEN=]; CIV_PROFILES_UPDATE [CONTROLE] (profielen van een gewijzigde as of maaiveld opnieuw); \
                  CIV_MESH [GEBIED=x,y;x,y] [BESTAND=] [ZMIN=] [ZMAX=] [KLASSEN=] [VOXEL=] [GAT=1] [MAX=400000] [SOORT=kunstwerk|brug|viaduct|tunnel|sluis|steiger|pijler|landhoofd|kademuur] [ZIJDE=BOVEN|MIDDEN|x,y,z] [NAAM=].",
-                "[Open Infra — Civil] Point clouds: CIV_TIN BRON=PUNTENWOLK [BESTAND=las/laz/e57/ply/pts/xyz] [EPSG:code] [EDITIE=AHN5|AHN4] [GEBIED=x,y;x,y] [KLASSEN=2;9|AUTO] [CEL=0.5] [TOL=0.10] [MAX=200000] [GAT=2] [HELLING=0.3] [VENSTER=18]; \
-                 GEBIED cuts the terrain at the boundary. KLASSEN=2;9 uses only 2 and 9. AUTO runs the ground filter. Omit KLASSEN to use the filter when class 2 is missing. \
+                "[Open Infra — Civil] Point clouds: CIV_TIN BRON=PUNTENWOLK [BESTAND=las/laz/e57/ply/pts/xyz] [EPSG:code] [EDITIE=AHN5|AHN4] [GEBIED=x,y;x,y] [KLASSEN=2;9|AUTO] [CEL=0.5] [TOL=0.10] [MAX=200000] [GAT=<metres>] [HELLING=0.3] [VENSTER=18]; \
+                 GEBIED cuts the terrain at the boundary. Without GAT, point spacing determines the gap (at least 2 m). GAT=0 fills all gaps. KLASSEN=2;9 uses only 2 and 9. AUTO runs the ground filter. Omit KLASSEN to use the filter when class 2 is missing. \
                  CIV_LONG_PROFILE / CIV_CROSS_SECTIONS AS= BRON=PUNTENWOLK [STROOK=1] [BESTAND=] [KLASSEN=]; \
                  CIV_MESH [GEBIED=x,y;x,y] [BESTAND=] [ZMIN=] [ZMAX=] [KLASSEN=] [VOXEL=] [GAT=1] [MAX=400000] [SOORT=kunstwerk|brug|viaduct|tunnel|sluis|steiger|pijler|landhoofd|kademuur] [ZIJDE=BOVEN|MIDDEN|x,y,z] [NAAM=].",
             ));
