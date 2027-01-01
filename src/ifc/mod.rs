@@ -1346,7 +1346,7 @@ impl<'a, W: Write> Exporter<'a, W> {
             let Some(al) = Alignment::from_entity(e) else { continue };
             let design = if al.name.is_empty() { Ok(None) } else { crate::civiel::corridor::profile_of(doc, e.common().handle, &al.name) };
             let pvis = design.unwrap_or_else(|why| {
-                report.left_out.push(why);
+                report.left_out.push(crate::panel::view::capital(&why));
                 None
             });
             report.left_out.extend(crate::civiel::spoor::why_its_cant_is_left_out(e));

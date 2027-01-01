@@ -2446,11 +2446,12 @@ pub(super) fn design_of(e: &EntityType) -> Result<Vec<Pvi>, String> {
     let text = super::data_value(e, DESIGN_POINTS);
     let pieces = crate::object_data::pieces::pieces_left_of(e, DESIGN_POINTS);
     let unusable = |why: String| {
+        let line = super::api::handle_text(e.common().handle);
+        let axis = super::data_value(e, "as_handle").map(|h| format!(" AS={h}")).unwrap_or_default();
         Err(tr_format!(
-            "het ontwerpprofiel van {} ({}) is niet gebruikt: {why}. Maak het opnieuw met CIV_DESIGN_PROFILE en geef alle punten in PVI= of met een getekende ontwerplijn",
-            "the design profile of {} ({}) was not used: {why}. Make it again with CIV_DESIGN_PROFILE and give all points in PVI= or with a drawn design line",
-            super::data_value(e, "as").unwrap_or_default(),
-            super::api::handle_text(e.common().handle)
+            "het ontwerpprofiel van {} ({line}) is niet gebruikt: {why}. Maak het opnieuw met alle punten: CIV_DESIGN_PROFILE{axis} PVI=…, of neem de lijn over zoals hij in zijn lengteprofiel getekend is: CIV_DESIGN_PROFILE{axis} LIJN={line} BOOG=0",
+            "the design profile of {} ({line}) was not used: {why}. Make it again with all points: CIV_DESIGN_PROFILE{axis} PVI=…, or take over the line as it is drawn in its long section: CIV_DESIGN_PROFILE{axis} LIJN={line} BOOG=0",
+            super::data_value(e, "as").unwrap_or_default()
         ))
     };
     if pieces > 0 {
