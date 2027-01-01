@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value as Json};
 
 use super::located::Locator;
+use super::placemark;
 use super::geopackage::{Package, RemoteLayer, Stop, Table};
 use crate::gis::{citygml, cityjson};
 use crate::gis::crs::{self, Transformer};
@@ -746,6 +747,7 @@ struct Opened {
     heights: Option<String>,
     other_themes: usize,
     description_withheld: bool,
+    descriptions_shortened: usize,
 }
 
 fn whole(path: &Path, size: u64) -> Result<String, String> {
@@ -768,7 +770,7 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
         Some(code) => Ok(Some(code.to_owned())),
         None => statement.map_err(|said| files::unread_warning(&layer.name, &said)),
     };
-    let plain = |source, crs: Option<String>| Ok(Opened { source, crs, north_first: false, heights: None, other_themes: 0, description_withheld: false });
+    let plain = |source, crs: Option<String>| Ok(Opened { source, crs, north_first: false, heights: None, other_themes: 0, description_withheld: false, descriptions_shortened: 0 });
     match (ext.as_str(), &layer.table) {
         ("gpkg", Some(table)) => {
             let db = rusqlite::Connection::open_with_flags(&layer.path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| format!("GeoPackage: {e}"))?;
@@ -822,7 +824,7 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
             }
             let other_themes = count - read.objects.len();
             let features = city::features(read, city::Axes { crs: crs.as_deref(), north_first });
-            Ok(Opened { source: Source::Whole { features, unread }, crs, north_first, heights, other_themes, description_withheld: false })
+            Ok(Opened { source: Source::Whole { features, unread }, crs, north_first, heights, other_themes, description_withheld: false, descriptions_shortened: 0 })
         }
         ("gml", _) => {
             let text = whole(&layer.path, size)?;
@@ -831,7 +833,7 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
             let code = system(stated.map(|reference| reference.code))?;
             let metres = { let code = code.clone(); move || code.as_deref().map_or(Ok(true), crs::in_metres) };
             let page = gml::read_columns(&text, &metres, server.shape(), server.repeats())?;
-            Ok(Opened { source: Source::Whole { features: page.features, unread: 0 }, crs: code, north_first, heights: None, other_themes: 0, description_withheld: false })
+            Ok(Opened { source: Source::Whole { features: page.features, unread: 0 }, crs: code, north_first, heights: None, other_themes: 0, description_withheld: false, descriptions_shortened: 0 })
         }
         _ => {
             let mut data = match ext.as_str() {
@@ -842,16 +844,19 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
                 other => return Err(format!(".{other} · {}", tr("dit soort bestand lezen we niet", "we do not read this kind of file"))),
             };
             let mut description_withheld = false;
+            let mut descriptions_shortened = 0;
             if matches!(ext.as_str(), "kml" | "kmz") {
                 for feature in &mut data.features {
-                    description_withheld |= super::placemark::expand_or_withhold(&mut feature.props);
+                    let told = placemark::expand_or_withhold(&mut feature.props);
+                    description_withheld |= told == placemark::Told::Nothing;
+                    descriptions_shortened += usize::from(told != placemark::Told::AsGiven);
                 }
             }
             let crs = data.crs.clone().or(data.source_crs.clone());
             let unread = data.skipped.saturating_sub(data.without_place.len()) as u64;
             let without_place = data.without_place.into_iter().map(|row| json!({"type": "Feature", "properties": row, "geometry": null}));
             let features = data.features.into_iter().map(feature_json).chain(without_place).collect();
-            Ok(Opened { description_withheld, ..plain(Source::Whole { features, unread }, crs)? })
+            Ok(Opened { description_withheld, descriptions_shortened, ..plain(Source::Whole { features, unread }, crs)? })
         }
     }
 }
@@ -2023,6 +2028,9 @@ impl Session for Download<'_> {
         });
         let dropped = self.opening.opened.other_themes;
         let other_themes = (dropped > 0).then(|| Note::FilteredHere { field: "CityObject type".into(), dropped });
-        std::iter::once(copy.note()).chain(other_themes).chain(disagree).chain(copy.earlier()).chain(assumed.map(|says| Note::CodePageAssumed { says })).chain(nowhere).collect()
+        let objects = self.opening.opened.descriptions_shortened;
+        let reads_the_description = || self.server.form.meaning(&self.server.layer.name).is_some_and(|meaning| meaning.fields_read().contains("description"));
+        let personal = (objects > 0 && reads_the_description()).then_some(Note::PersonalDescriptions { objects });
+        std::iter::once(copy.note()).chain(other_themes).chain(personal).chain(disagree).chain(copy.earlier()).chain(assumed.map(|says| Note::CodePageAssumed { says })).chain(nowhere).collect()
     }
 }

@@ -207,6 +207,7 @@ pub enum Note {
     HeightsDisagree { form: String, file: String },
     FiledInOneSquare { looked_metres: f64, absent: Vec<String>, too_many: bool, older: Vec<String> },
     CodePageAssumed { says: String },
+    PersonalDescriptions { objects: usize },
     EarlierCompanion { says: String },
     SheetOrder { says: String },
 }
@@ -398,6 +399,14 @@ impl Delivery {
             Note::EarlierCompanion { says } => Some(says.clone()),
             _ => None,
         })
+    }
+
+    pub fn personal_descriptions(&self) -> Option<String> {
+        let objects = self.notes.iter().find_map(|note| if let Note::PersonalDescriptions { objects } = note { Some(objects) } else { None })?;
+        Some(tr_format!(
+            "Dit formulier leest de kolom «description». Bij {objects} van de objecten in het bestand staan daarin gegevens van een eigenaar of contactpersoon. Die tekst is achtergehouden; wat het formulier eruit haalt, blijft leeg.",
+            "This form reads the column «description». For {objects} of the objects in the file it holds owner or contact details. That text was withheld; what the form takes from it stays empty."
+        ))
     }
 
     pub fn code_page_assumed(&self) -> Option<String> {

@@ -10,6 +10,7 @@ use crate::sources::{columns, fetch::Field};
 struct Row {
     cells: Vec<String>,
     heading_cells: usize,
+    heads_a_column: bool,
     in_cell: bool,
     merges_columns: bool,
     merges_rows: bool,
@@ -42,6 +43,10 @@ fn is_personal(text: &str) -> bool {
     columns::private(&Field { name: text.to_owned(), ..Field::default() }, &[])
 }
 
+fn heads_a_column(tag: &Tag) -> bool {
+    tag.attrs.iter().any(|a| &*a.name.local == "scope" && matches!(a.value.trim().to_ascii_lowercase().as_str(), "col" | "colgroup"))
+}
+
 fn merges(tag: &Tag, attribute: &str) -> bool {
     tag.attrs.iter().any(|a| &*a.name.local == attribute && a.value.trim() != "1")
 }
@@ -72,7 +77,7 @@ impl Reading {
                 }
                 self.unreadable |= row.merges_columns || name.is_empty();
                 let personal = is_personal(name);
-                let names_columns = table.in_heading || row.heading_cells == 2;
+                let names_columns = table.in_heading || row.heads_a_column || row.heading_cells == 2;
                 let only_a_name = name.split_once(':').is_none_or(|(_, detail)| detail.trim().is_empty());
                 let emptied_address = personal && columns::contains_address(&Value::from(value.as_str()));
                 self.personal_column |= personal;
@@ -92,6 +97,7 @@ impl Reading {
         let row = table.row.get_or_insert_default();
         row.cells.push(String::new());
         row.heading_cells += usize::from(&*tag.name == "th");
+        row.heads_a_column |= heads_a_column(tag);
         row.in_cell = true;
         row.merges_columns |= merges(tag, "colspan");
         row.merges_rows |= merges(tag, "rowspan");
@@ -107,7 +113,7 @@ impl Reading {
         }
     }
 
-    fn finish(mut self) -> Result<(Vec<(String, String)>, String), Unread> {
+    fn finish(mut self) -> Result<Pairs, Unread> {
         self.finish_line_outside();
         self.unreadable |= !self.open.is_empty() || self.tables_with_pairs != 1;
         while !self.open.is_empty() {
@@ -121,14 +127,27 @@ impl Reading {
         } else if self.unreadable {
             Err(Unread::Harmless)
         } else {
-            Ok((self.pairs, plain(&self.description)))
+            Ok(Pairs { rows: self.pairs, personal: self.personal_column, text_around: plain(&self.description) })
         }
     }
+}
+
+struct Pairs {
+    rows: Vec<(String, String)>,
+    personal: bool,
+    text_around: String,
 }
 
 enum Unread {
     Personal,
     Harmless,
+}
+
+#[derive(PartialEq)]
+pub(super) enum Told {
+    AsGiven,
+    WithoutTheTable,
+    Nothing,
 }
 
 #[derive(Default)]
@@ -188,10 +207,10 @@ impl TokenSink for Description {
     }
 }
 
-pub(super) fn expand_or_withhold(properties: &mut Map<String, Value>) -> bool {
-    let Some(text) = properties.get("description").and_then(Value::as_str) else { return false };
+pub(super) fn expand_or_withhold(properties: &mut Map<String, Value>) -> Told {
+    let Some(text) = properties.get("description").and_then(Value::as_str) else { return Told::AsGiven };
     if !text.to_ascii_lowercase().contains("<table") {
-        return false;
+        return Told::AsGiven;
     }
     let input = BufferQueue::default();
     input.push_back(text.into());
@@ -199,27 +218,30 @@ pub(super) fn expand_or_withhold(properties: &mut Map<String, Value>) -> bool {
     let _ = tokenizer.feed(&input);
     tokenizer.end();
     match tokenizer.sink.0.into_inner().finish() {
-        Ok((pairs, description)) => {
-            expand(properties, pairs, description);
-            false
+        Ok(pairs) => {
+            let told = if pairs.personal { Told::WithoutTheTable } else { Told::AsGiven };
+            expand(properties, pairs);
+            told
         }
         Err(Unread::Personal) => {
             properties.insert("description".into(), Value::Null);
-            true
+            Told::Nothing
         }
-        Err(Unread::Harmless) => false,
+        Err(Unread::Harmless) => Told::AsGiven,
     }
 }
 
-fn expand(properties: &mut Map<String, Value>, pairs: Vec<(String, String)>, description: String) {
-    if description.is_empty() {
-        properties.remove("description");
-    } else {
-        properties.insert("description".into(), Value::String(description));
+fn expand(properties: &mut Map<String, Value>, pairs: Pairs) {
+    if pairs.personal {
+        if pairs.text_around.is_empty() {
+            properties.remove("description");
+        } else {
+            properties.insert("description".into(), Value::String(pairs.text_around));
+        }
     }
-    let existing: BTreeSet<_> = properties.keys().map(|name| name.to_lowercase()).collect();
-    for (name, value) in pairs {
-        if !existing.contains(&name.to_lowercase()) {
+    let existing: BTreeSet<_> = properties.keys().filter(|name| *name != "description").map(|name| name.to_lowercase()).collect();
+    for (name, value) in pairs.rows {
+        if !existing.contains(&name.to_lowercase()) && !properties.contains_key(&name) {
             let personal = is_personal(&name);
             properties.insert(name, if personal { Value::Null } else { Value::String(value) });
         }

@@ -129,7 +129,7 @@ fn offered(form: &Form, area: Area, key: Option<&str>, together: &Together, apar
         if !without_geometry.is_empty() {
             lines.push((TextStyle::Warning, at(format!("{} {} {}", without_geometry.len(), tr("objecten van de leverancier hebben geen geometrie en komen niet in de tekening:", "of the supplier's objects have no geometry and do not come into the drawing:"), meaning::some_of(&without_geometry, without_geometry.len())))));
         }
-        lines.extend(delivery.without_position().into_iter().chain(outcome.left_without_area()).map(|said| (TextStyle::Warning, at(said))));
+        lines.extend(delivery.without_position().into_iter().chain(delivery.personal_descriptions()).chain(outcome.left_without_area()).map(|said| (TextStyle::Warning, at(said))));
         for field in &outcome.absent_fields {
             green = false;
             lines.push((TextStyle::Danger, at(outcome.without(field))));
