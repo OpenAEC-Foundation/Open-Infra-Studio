@@ -270,7 +270,13 @@ fn told_alike(parts: Vec<serde_json::Map<String, serde_json::Value>>) -> serde_j
 }
 
 fn whole(o: Node, fallback_dim: usize, latitude_first: Option<bool>) -> Result<Option<Whole>, String> {
-    let polys = polygons_of(o);
+    let mut polys = polygons_of(o);
+    let belongs_to = |p: &Node, name: &str| p.ancestors().take_while(|a| *a != o).any(|a| local(&a) == name);
+    let owner = |p: &Node| p.ancestors().find(|a| *a == o || local(a) == "BuildingPart").map(|a| a.id());
+    let footprints: std::collections::HashSet<_> = polys.iter().filter(|p| belongs_to(p, "lod0FootPrint")).map(owner).collect();
+    if !footprints.is_empty() {
+        polys.retain(|p| !belongs_to(p, "lod0RoofEdge") || !footprints.contains(&owner(p)));
+    }
     let Some(top) = polys.iter().map(|p| lod_of(*p, o)).max() else { return Ok(None) };
     let footprint = surfaces_at(o, &polys, 0, fallback_dim, latitude_first)?.into_iter().map(|(_, rings)| rings).collect();
     let surfaces = if top == 0 { Vec::new() } else { surfaces_at(o, &polys, top, fallback_dim, latitude_first)? };

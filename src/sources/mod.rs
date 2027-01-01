@@ -16,6 +16,7 @@ pub mod heights;
 pub mod image;
 mod image_draft;
 pub(crate) mod personal;
+mod remaining;
 mod columns;
 pub mod kind_help;
 pub mod measure;

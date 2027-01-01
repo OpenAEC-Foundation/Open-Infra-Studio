@@ -623,22 +623,22 @@ pub fn point_cloud(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -> 
         "{} puntenwolk: {} punten uit {} tegel(s), gekoppeld als {}.", "{} point cloud: {} points from {} tile(s), attached as {}.",
         edition,
         xyz.len(),
-        cloud.tiles,
+        cloud.answers.given(),
         file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
     );
-    for note in cloud.editions.older_than(c.edition).map(str::to_owned).into_iter().chain(missing_note(cloud.missing_tiles)).chain([spacing_note(c.spacing.max(0.05), cloud.spacing)]) {
+    if let Some(older) = cloud.answers.older_edition(&cloud.editions) {
+        msg = format!("{older} {msg}");
+    }
+    for note in cloud.answers.left_empty().into_iter().chain([spacing_note(c.spacing.max(0.05), cloud.spacing)]) {
         msg.push(' ');
         msg.push_str(&note);
     }
-    Ok(attached.tell(msg))
-}
-
-fn missing_note(n: usize) -> Option<String> {
-    (n > 0).then(|| crate::lang::tr_format!(
-        "{} AHN-tegel(s) ontbreken (zee of buiten de editie) en zijn overgeslagen.",
-        "{} AHN tile(s) are missing (sea or outside the edition) and were skipped.",
-        n,
-    ))
+    let mut result = attached.tell(msg);
+    if let Some(note) = cloud.noise_note() {
+        result.push(' ');
+        result.push_str(&note);
+    }
+    Ok(result)
 }
 
 fn spacing_note(requested: f64, used: f64) -> String {
@@ -666,17 +666,6 @@ pub fn millions(n: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn missing_tiles_are_named_in_the_summary() {
-        assert_eq!(missing_note(0), None);
-        let note = missing_note(2).unwrap();
-        assert_eq!(note, crate::lang::tr_format!(
-            "{} AHN-tegel(s) ontbreken (zee of buiten de editie) en zijn overgeslagen.",
-            "{} AHN tile(s) are missing (sea or outside the edition) and were skipped.",
-            2,
-        ));
-    }
 
     #[test]
     fn the_cloud_summary_names_its_spacing() {

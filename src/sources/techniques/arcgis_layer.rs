@@ -150,7 +150,7 @@ fn numeric(kind: &str) -> bool {
     matches!(kind, "esriFieldTypeDouble" | "esriFieldTypeSingle" | "esriFieldTypeInteger" | "esriFieldTypeSmallInteger" | "esriFieldTypeBigInteger" | "esriFieldTypeOID")
 }
 
-fn wkid_of(layer: &Json) -> Option<u32> {
+pub(crate) fn wkid_of(layer: &Json) -> Option<u32> {
     let wkid = [&layer["sourceSpatialReference"], &layer["extent"]["spatialReference"], &layer["spatialReference"]].into_iter()
         .find_map(|sr| sr["latestWkid"].as_u64().or_else(|| sr["wkid"].as_u64()))?;
     match wkid {

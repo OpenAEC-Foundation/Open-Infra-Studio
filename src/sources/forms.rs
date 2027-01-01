@@ -1108,6 +1108,10 @@ fn other_kinds(form: &Form) -> String {
 }
 
 fn answer_draft(id: &str, args: &Args) -> Result<Json, Failed> {
+    if !args.words.is_empty() {
+        return Err(failed(tr("Gebruik komma's tussen kolomnummers, bijvoorbeeld 3,5,8. Zet een antwoord met spaties tussen dubbele aanhalingstekens.",
+            "Separate column numbers with commas, for example 3,5,8. Put an answer with spaces in double quotes.")));
+    }
     let (Some(claim), Some(value)) = (args.str("QUESTION"), args.str("ANSWER")) else {
         return Err(failed(format!("GIS_FORM_SAVE FORM={id} QUESTION=… ANSWER=…")));
     };
@@ -1483,6 +1487,20 @@ pub(super) fn with_a_key_once_refused<T>(spot: &recognise::Spot, form: &mut Form
     Ok(answer)
 }
 
+pub(super) fn column_sample(form: &Form, sample: &Sample, field: &str) -> Result<(Field, Vec<Json>), String> {
+    let source = Form { meaning: None, ..form.clone() };
+    let layer = source.layers.first().ok_or_else(|| tr("Kies eerst een laag.", "Choose a layer first.").to_owned())?;
+    let area = Area { bbox: sample.area, crs: sample.crs.clone() };
+    let key = store::key_at(&source.url);
+    let server = Server::new(&source, layer, key.as_deref(), &|| false).within(Some(area.clone()));
+    let described = server.describe().map_err(|f| f.says())?;
+    let column = described.fields.into_iter().find(|f| f.name == field).unwrap_or_else(|| Field { name: field.into(), ..Field::default() });
+    let delivery = fetched(Request { form: &source, layer: &layer.name, together: &Together::default(), area,
+        key: key.as_deref(), most: Some(SAMPLE), large: true, cancelled: &|| false, progress: &|_| {} }).map_err(|f| f.says())?;
+    if let Some(why) = delivery.nothing_here() { return Err(why.to_string()); }
+    Ok((column, delivery.features))
+}
+
 fn fetched(request: Request) -> Result<fetch::Delivery, Fault> {
     let delivery = fetch::fetch(request)?;
     let locked = delivery.short.iter().find_map(|short| match short {
@@ -1602,7 +1620,7 @@ fn listed(listing: &Listing, search: Option<&str>) -> Json {
 }
 
 pub(super) fn question(claim: impl Into<String>, ask: impl Into<String>, seen: Vec<Evidence>) -> Question {
-    Question { claim: claim.into(), ask: ask.into(), seen, choices: Vec::new() }
+    Question { multiple: false, claim: claim.into(), ask: ask.into(), seen, choices: Vec::new() }
 }
 
 const LISTED: usize = 40;
@@ -1671,9 +1689,13 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
             }
         }
         fields.retain(|field| {
-            let private = super::columns::private(field);
-            if private && d.form.personal {
-                d.form.draft_columns.insert(field.name.clone(), form::DraftColumn { private, ..Default::default() });
+            let private = super::columns::private(field, &d.sample);
+            if d.form.personal {
+                let excluded = if private { Some(form::DraftColumn { private, ..Default::default() }) } else { super::columns::keep_only(field, &d.sample) };
+                if let Some(info) = excluded {
+                    d.form.draft_columns.insert(field.name.clone(), info);
+                    return false;
+                }
             }
             !private
         });
@@ -1723,7 +1745,7 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
             continue;
         };
         let Some(field) = fields.iter().find(|f| f.name == found.field) else { continue };
-        if number && d.sample.iter().map(|row| &row["properties"][&field.name]).filter(|v| !meaning::blank(v)).any(|v| meaning::number(v).is_none()) {
+        if number && !d.sample.iter().any(|row| meaning::figures(&row["properties"][&field.name]).is_some()) {
             continue;
         }
         let mut source = PropertySource { from: Some(field.name.clone()), ..PropertySource::default() };
@@ -1823,7 +1845,8 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
             tr("Zet start op first_vertex, last_vertex of {field, map}, met de woorden van de leverancier. Meet het ook: liggen de beginwaarden bij het eerste punt van de lijn? Zonder start blijven waarden bij een eind onbekend.", "Set start to first_vertex, last_vertex or {field, map}, with the supplier's words. Measure it too: do the start values sit at the line's first vertex? Without start, values at an end stay unknown.")),
             sentences(&d.described.said, &["direction", "flow", "upstream", "downstream", "digiti", "stroom", "richting", "amont", "aval", "sens"]).into_iter().map(|s| Evidence::words(s, "layer")).collect()));
     }
-    match propose::identifier(&fields, &d.sample, d.described.identifier.as_deref()) {
+    let declared = d.described.identifier.as_deref().filter(|&name| fields.iter().any(|f| f.name == name));
+    match propose::identifier(&fields, &d.sample, declared) {
         Some(found) => {
             if let Some(field) = fields.iter().find(|f| f.name == found.field) {
                 meaning.evidence.insert("identifier".into(), field_evidence(field));
@@ -1831,7 +1854,7 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
             meaning.identifier = vec![found.field];
         }
         None if fetch::numbered(&d.sample) => {
-            let named = d.described.identifier.as_deref().unwrap_or(form::OWN_ID);
+            let named = declared.unwrap_or(form::OWN_ID);
             meaning.evidence.insert("identifier".into(), Evidence::words(named, format!("field {named}")));
             meaning.identifier = vec![form::OWN_ID.into()];
         }
@@ -2041,11 +2064,10 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
     let dataset = dataset.or_else(|| portals::holding(&caller, address));
     let (spot, mut form) = started(spot, up_to, cancelled)?;
     form.crs = args.str("CRS").map(str::to_owned);
-    form.csv_columns = match (args.str("X"), args.str("Y")) {
-        (None, None) => None,
-        (Some(x), Some(y)) if !x.eq_ignore_ascii_case(y) && form.technique == "file" => Some([x.to_owned(), y.to_owned()]),
-        _ => return Err(failed(tr("Geef twee verschillende CSV-kolommen met X=… Y=…", "Give two different CSV columns with X=… Y=…"))),
-    };
+    form.csv_columns = crate::gis::files::csv_columns(args.str("X"), args.str("Y")).map_err(failed)?;
+    if form.csv_columns.is_some() && form.technique != "file" {
+        return Err(failed(tr("X= en Y= zijn voor een CSV-bestand.", "X= and Y= are for a CSV file.")));
+    }
     form.filled_by = by.map(str::to_owned);
     form.personal = by.is_none();
     let given = args.str("AREA").map(|text| Area::given(text, here.as_ref())).transpose().map_err(failed)?;
@@ -2288,12 +2310,27 @@ fn told_of_the_form(verb: &str, data: &Json) -> String {
             for q in data["questions"].as_array().into_iter().flatten() {
                 let Some(ask) = q["ask"].as_str() else { continue };
                 lines.push(format!("{} · {ask}", q["claim"].as_str().unwrap_or_default()));
+                if q["multiple"] == true {
+                    lines.push(tr("Kies nummers of reeksen zoals 3,5,8-12. Kies none voor geen kolommen. Met map,3 kies je een eigenschap voor kolom 3.",
+                        "Choose numbers or ranges such as 3,5,8-12. Choose none for no columns. Use map,3 to assign a property to column 3.").into());
+                }
+                let mut row = String::new();
                 for choice in q["choices"].as_array().into_iter().flatten() {
                     let value = choice["value"].as_str().unwrap_or_default();
                     let name = choice["label"].as_str().filter(|s| *s != value).map(|name| format!(" · {name}")).unwrap_or_default();
                     let samples = choice["samples"].as_array().into_iter().flatten().filter_map(Json::as_str).collect::<Vec<_>>().join(", ");
-                    lines.push(format!("  ANSWER={}{name}  {samples}", crate::civiel::api::quoted(value)).trim_end().to_owned());
+                    if q["multiple"] == true && value.parse::<usize>().is_ok() {
+                        let item = format!("{value}{name}  {samples}");
+                        if !row.is_empty() && row.chars().count() + item.chars().count() > 90 {
+                            lines.push(std::mem::take(&mut row));
+                        }
+                        row.push_str(if row.is_empty() { "  " } else { "   |   " });
+                        row.push_str(item.trim_end());
+                    } else {
+                        lines.push(format!("  ANSWER={}{name}  {samples}", crate::civiel::api::quoted(value)).trim_end().to_owned());
+                    }
                 }
+                if !row.is_empty() { lines.push(row); }
             }
             lines.push(text("next"));
             lines.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")

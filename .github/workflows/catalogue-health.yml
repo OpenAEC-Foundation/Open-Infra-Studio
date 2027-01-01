@@ -1,6 +1,5 @@
 name: kaartcatalogus
 
-# Live diensten worden uitsluitend wekelijks en op verzoek benaderd.
 on:
   schedule:
     - cron: "23 4 * * 3"
@@ -8,33 +7,46 @@ on:
 
 permissions:
   contents: read
+  actions: read
+  issues: write
 
 concurrency:
-  group: kaartcatalogus-${{ github.ref }}
+  group: kaartcatalogus
   cancel-in-progress: false
 
 jobs:
-  controle:
+  sources:
+    if: github.ref == 'refs/heads/main' && vars.OIS_WEEKLY_SOURCES == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
-      - name: Controleer openbare kaartdiensten
-        run: python3 tools/check_map_services.py
-      - name: Bewaar JSON en Markdown
-        if: always()
-        uses: actions/upload-artifact@v4
+          persist-credentials: false
+      - run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: test
+          cache-bin: false
+      - name: Ask each supplied source once
+        run: cargo test --locked -p open-infra --lib -- --ignored --exact gis::http::weekly::weekly_sources
+        env:
+          SOURCES: all
+          OIS_THINGS: 1
+      - name: Compare with the last saved check
+        run: python3 tools/check_map_services.py --compare >> "$GITHUB_STEP_SUMMARY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@v4
         with:
           name: kaartcatalogus-rapport
-          path: target/catalogue-health/
+          path: |
+            target/catalogue-health/rapport.md
+            target/catalogue-health/history.json
           if-no-files-found: error
           retention-days: 90
-      - name: Toon rapport bij de uitvoering
-        if: always()
-        run: |
-          if test -f target/catalogue-health/rapport.md; then
-            cat target/catalogue-health/rapport.md >> "$GITHUB_STEP_SUMMARY"
-          fi
+          overwrite: true
+      - name: Update the issue after saving the results
+        run: python3 tools/check_map_services.py --publish
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -147,7 +147,7 @@ pub struct Error {
     pub retry_after: Option<u64>,
     pub silence: Duration,
     said: String,
-    without_markup: Option<String>,
+    markup: bool,
 }
 
 impl Error {
@@ -160,7 +160,7 @@ impl Error {
     }
 
     fn unanswered(url: &str, why: impl std::fmt::Display) -> Error {
-        Error { status: None, withheld: false, firewall: false, unanswered: true, unasked: false, asks: false, nothing_there: false, without_markup: None, retry_after: None, silence: Duration::ZERO, said: format!("{}: {why}", host_of(url)) }
+        Error { status: None, withheld: false, firewall: false, unanswered: true, unasked: false, asks: false, nothing_there: false, markup: false, retry_after: None, silence: Duration::ZERO, said: format!("{}: {why}", host_of(url)) }
     }
 
     fn unanswered_by_the_proxy(proxy: String) -> Error {
@@ -179,9 +179,10 @@ impl Error {
             "" => answer.clone(),
             detail => format!("{answer} — {detail}"),
         };
-        let start = |text: &str| text.chars().take(160).collect::<String>();
+        let body = body.trim_start_matches('\u{feff}').trim_start();
         let explained = service_error(body);
-        let markup = explained.is_none() && body.trim_start().starts_with('<');
+        let markup = explained.is_none() && body.starts_with('<');
+        let detail = explained.unwrap_or_else(|| if markup { page_text(body) } else { body.chars().take(160).collect() });
         Error {
             status: Some(status),
             withheld: false,
@@ -192,17 +193,17 @@ impl Error {
             nothing_there: false,
             retry_after: None,
             silence: Duration::ZERO,
-            without_markup: markup.then(|| if overloaded { answer.clone() } else { says(start(&without_tags(body))) }),
-            said: says(explained.unwrap_or_else(|| if overloaded && markup { String::new() } else { start(body) })),
+            markup: markup && !["api key", "api-key", "apikey"].iter().any(|key| detail.to_ascii_lowercase().contains(key)),
+            said: if overloaded && markup { answer } else { says(detail) },
         }
     }
 
     pub fn told(self, change: impl Fn(&str) -> String) -> Error {
-        Error { said: change(&self.said), without_markup: self.without_markup.as_deref().map(&change), ..self }
+        Error { said: change(&self.said), ..self }
     }
 
     pub fn in_plain_words(self) -> String {
-        self.without_markup.unwrap_or(self.said)
+        self.said
     }
 
     pub fn is_locked(&self) -> bool {
@@ -210,7 +211,7 @@ impl Error {
     }
 
     pub fn is_closed_page(&self) -> bool {
-        self.firewall || self.status == Some(403) && self.without_markup.is_some()
+        self.firewall || self.status == Some(403) && self.markup
     }
 
     pub fn is_refused(&self) -> bool {
@@ -245,7 +246,7 @@ impl std::error::Error for Error {}
 
 impl From<String> for Error {
     fn from(said: String) -> Error {
-        Error { status: None, withheld: false, firewall: false, unanswered: false, unasked: false, asks: false, nothing_there: false, without_markup: None, retry_after: None, silence: Duration::ZERO, said }
+        Error { status: None, withheld: false, firewall: false, unanswered: false, unasked: false, asks: false, nothing_there: false, markup: false, retry_after: None, silence: Duration::ZERO, said }
     }
 }
 
@@ -448,7 +449,7 @@ impl Place {
         Ok(Place { path: folder.join(name), within: Some(folder.canonicalize()?) })
     }
 
-    fn companion(&self, ending: &std::ffi::OsStr) -> std::io::Result<Place> {
+    pub(crate) fn companion(&self, ending: &std::ffi::OsStr) -> std::io::Result<Place> {
         let within = self.within.clone().map_or_else(|| self.path.parent().unwrap_or(Path::new("")).canonicalize(), Ok)?;
         Ok(Place { path: self.path.with_extension(ending), within: Some(within) })
     }
@@ -969,12 +970,19 @@ impl Caller {
     }
 
     pub fn standing(&self, url: &str) -> Result<Standing, Error> {
-        let about = |response: &Response| Standing { address: self.reached(response), ..Standing::told_by(response) };
         let headers_only = self.call(url, Asking::AboutFile, |up_to, at| default_agent(up_to).head(at).header("Accept-Encoding", "identity"));
-        if let Some(told) = headers_only.ok().map(|response| about(&response)).filter(|told| told.size.is_some_and(|size| size > 0)) {
+        if let Some(told) = headers_only.ok().map(|response| self.told_by(&response)).filter(|told| told.size.is_some_and(|size| size > 0)) {
             return Ok(told);
         }
-        self.call(url, Asking::File, |up_to, at| default_agent(up_to).get(at).header("Range", "bytes=0-0").header("Accept-Encoding", "identity")).map(|response| about(&response))
+        self.standing_by_its_first_byte(url)
+    }
+
+    pub fn standing_by_its_first_byte(&self, url: &str) -> Result<Standing, Error> {
+        self.call(url, Asking::File, |up_to, at| default_agent(up_to).get(at).header("Range", "bytes=0-0").header("Accept-Encoding", "identity")).map(|response| self.told_by(&response))
+    }
+
+    fn told_by(&self, response: &Response) -> Standing {
+        Standing { address: self.reached(response), ..Standing::told_by(response) }
     }
 
     pub fn parts(&self, url: &str, spans: &[std::ops::Range<u64>], of: &Standing, wanted: &dyn Fn() -> bool) -> Result<Ranged, Error> {
@@ -1311,13 +1319,20 @@ fn without_tags(html: &str) -> String {
         let tag = &rest[open..];
         let lower: String = tag.chars().take(8).collect::<String>().to_ascii_lowercase();
         let end = ["<style", "<script"].iter().find(|t| lower.starts_with(*t)).map_or(">", |t| if *t == "<style" { "</style>" } else { "</script>" });
-        rest = tag.find(end).map_or("", |i| &tag[i + end.len()..]);
+        let close = if end == ">" { tag.find('>') } else { tag.as_bytes().windows(end.len()).position(|s| s.eq_ignore_ascii_case(end.as_bytes())) };
+        rest = close.map_or("", |i| &tag[i + end.len()..]);
     }
     words.push_str(rest);
-    words.split_whitespace().collect::<Vec<_>>().join(" ")
+    let decoded: String = words.split_inclusive(';').map(|piece| quick_xml::escape::unescape(piece).unwrap_or_else(|_| piece.into())).collect();
+    decoded.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn page_text(text: &str) -> String {
+    without_tags(text).chars().take(160).collect()
 }
 
 pub fn service_error(text: &str) -> Option<String> {
+    if text.trim_start().starts_with(['{', '[']) { return None }
     for tag in ["<ServiceException>", "<ServiceException ", ":ServiceException>", ":ServiceException ", ":ExceptionText>", "<ExceptionText>", ":rejectionReason>"] {
         let Some(open) = text.find(tag) else { continue };
         let Some(start) = text[open..].find('>').map(|i| open + i + 1) else { continue };
@@ -1325,7 +1340,7 @@ pub fn service_error(text: &str) -> Option<String> {
         let msg = text[start..end].replace("<![CDATA[", "").replace("]]>", "");
         let msg = msg.trim();
         if !msg.is_empty() {
-            return Some(msg.to_string());
+            return Some(if super::web::is_page(msg) { page_text(msg) } else { msg.to_string() });
         }
     }
     None
@@ -1440,3 +1455,6 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+#[path = "../../tests/support/weekly.rs"]
+mod weekly;

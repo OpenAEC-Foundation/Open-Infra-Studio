@@ -107,8 +107,8 @@ fn arc_points(c: XY, r: f64, a0: f64, sweep: f64, step: f64) -> Vec<XY> {
     (0..=n).map(|i| a0 + sweep * i as f64 / n as f64).map(|a| [c[0] + r * a.cos(), c[1] + r * a.sin()]).collect()
 }
 
-pub fn patch(points: &[P3], rings: &[Vec<XY>]) -> Result<Vec<[P3; 3]>, String> {
-    let tin = Tin::build(points, 0.0)?;
+pub fn patch(points: &[P3], rings: &[Vec<XY>], units_per_metre: f64) -> Result<Vec<[P3; 3]>, String> {
+    let tin = Tin::build(points, 0.0, units_per_metre)?;
     Ok(tin
         .triangles
         .iter()
@@ -627,7 +627,7 @@ pub fn junction(opt: &super::CivielOptions, req: JunctionRequest, progress: &dyn
             d += grid;
         }
     }
-    let tris = patch(&pts, std::slice::from_ref(&plan.boundary))?;
+    let tris = patch(&pts, std::slice::from_ref(&plan.boundary), f)?;
     if tris.is_empty() {
         return Err(tr("het kruispuntvlak is leeg", "the junction surface is empty").into());
     }
@@ -1093,7 +1093,7 @@ pub fn roundabout(opt: &super::CivielOptions, req: RoundaboutRequest, progress: 
     let inner: Vec<XY> = arc_points(c, dims.r_in * f, 0.0, TAU, 0.5 * f);
     let mut rings_poly = vec![plan.outline.clone(), inner[..inner.len() - 1].to_vec()];
     rings_poly.extend(plan.splitters.iter().cloned());
-    let tris = patch(&pts, &rings_poly)?;
+    let tris = patch(&pts, &rings_poly, f)?;
     let name = req.name.unwrap_or_else(|| format!("{} {}", tr("Rotonde", "Roundabout"), roads.iter().map(|r| axis_label(&r.al)).collect::<Vec<_>>().join(" / ")));
     let arms_of = roads.iter().map(|r| r.al.name.clone()).collect::<Vec<_>>().join(";");
     let paved = |object: &str| -> Result<ExtendedDataRecord, String> {
@@ -1307,7 +1307,7 @@ mod tests {
         let r: Vec<f64> = plan.corners.iter().flatten().map(|c| c.r).collect();
         assert_eq!(r, [6.0, 10.0, 10.0, 10.0]);
         let pts: Vec<P3> = plan.boundary.iter().map(|p| [p[0], p[1], 0.0]).collect();
-        let tris = patch(&pts, std::slice::from_ref(&plan.boundary)).unwrap();
+        let tris = patch(&pts, std::slice::from_ref(&plan.boundary), 1.0).unwrap();
         assert!(!tris.is_empty());
     }
 

@@ -29,10 +29,10 @@ fn quarters([west, south, east, north]: [f64; 4]) -> [[f64; 4]; 4] {
     [[west, south, x, y], [x, south, east, y], [west, y, x, north], [x, y, east, north]]
 }
 
-fn first_page(base: &str, collection: &str, [west, south, east, north]: [f64; 4], filter: Option<&str>) -> String {
+pub(crate) fn first_page(base: &str, collection: &str, [west, south, east, north]: [f64; 4], filter: Option<&str>, limit: usize) -> String {
     let crs = http::encode(RD_NEW);
     let mut url = format!(
-        "{}/collections/{collection}/items?f=json&limit={PAGE}&bbox={west},{south},{east},{north}&bbox-crs={crs}&crs={crs}",
+        "{}/collections/{collection}/items?f=json&limit={limit}&bbox={west},{south},{east},{north}&bbox-crs={crs}&crs={crs}",
         base.trim_end_matches('/'),
     );
     if let Some(f) = filter {
@@ -63,7 +63,7 @@ fn follow_up(job: Job, next: String) -> Vec<Job> {
 pub fn fetch_collections(base: &str, collections: &[&str], area: [f64; 4], filter: Option<&str>, progress: &dyn Fn(String)) -> Result<Vec<(String, Vec<Feature>)>, String> {
     let read = |job: &Job| match &job.next_page {
         Some(url) => read_page(url),
-        None => read_page(&first_page(base, collections[job.collection], job.area, filter.filter(|_| !job.second_attempt))),
+        None => read_page(&first_page(base, collections[job.collection], job.area, filter.filter(|_| !job.second_attempt), PAGE)),
     };
     let mut found: Vec<BTreeMap<u64, Feature>> = collections.iter().map(|_| BTreeMap::new()).collect();
     let whole_area = (0..collections.len()).map(|collection| Job { collection, area, next_page: None, second_attempt: false }).collect();

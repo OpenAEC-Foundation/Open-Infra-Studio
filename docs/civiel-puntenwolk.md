@@ -16,7 +16,7 @@ Civiel → **Puntenwolk** (Point cloud):
 
 | Button | Command | What it does |
 |---|---|---|
-| **TIN uit AHN-punten** (only with the Dutch modules on) | `CIV_POINT_CLOUD_TIN` | A TIN from the AHN5 ground points of the project area, or of the selected closed polyline. |
+| **TIN uit AHN-punten** (only with the Dutch modules on) | `CIV_POINT_CLOUD_TIN` | A TIN from the ground points of the newest AHN edition available for the project area, or of the selected closed polyline. |
 | **TIN uit puntenwolk** | `CIV_POINT_CLOUD_FILE <file>` | A file dialog; a TIN from the ground of the file. |
 | **3D-mesh** | `CIV_MESH` | A closed 3D mesh of the points inside the selected closed polyline. |
 
@@ -34,25 +34,41 @@ CIV_TIN BRON=PUNTENWOLK [BESTAND=<las/laz/e57/ply/pts/xyz>] [EPSG:code] [EDITIE=
 |---|---|---|
 | `BESTAND` | (AHN) | A point cloud file. Without it, the AHN COPC tiles of Het Waterschapshuis. |
 | `EPSG:code` | what the file states | The coordinate system of the file, when what it states is missing or wrong. The project's own code takes the numbers as they stand. |
-| `EDITIE` | AHN5 | AHN edition; a tile that AHN5 lacks comes from AHN4. The source and the credit name the edition the points come from: `AHN5`, `AHN4`, or `AHN4+AHN5` where the points come from both. |
-| `GEBIED` | selection, else the project area (AHN) or the whole file | Two corners or a polygon in project coordinates. A selected closed polyline (or circle) does the same. |
-| `KLASSEN` | `2;9` | ASPRS classes taken as ground: 2 ground and 9 water, as AHN classifies them. `AUTO` runs the ground filter whatever the classes say. |
+| `EDITIE` | the newest available | `AHN5` or `AHN4` reads only that edition. Without the point cloud, for example with `BRON=AHN`, the command refuses `EDITIE` and gives the line that does work. If the server refuses or lacks a tile that the area or the strip touches, the command stops and draws nothing. With `NIEUWSTE` or without `EDITIE` each tile comes from AHN5, or from AHN4 where the server does not give AHN5, and the reply starts by saying so. The source and the credit name the edition the points come from: `AHN5`, `AHN4`, or `AHN4+AHN5` where the points come from both. The server answers HTTP 403 both when it refuses and when a tile is not there. |
+| `GEBIED` | selection, else the project area (AHN) or the whole file | Enter two opposite corners or a polygon in project coordinates. You can also select a closed polyline or circle before starting the command. The terrain is cut along that outline. |
+| `KLASSEN` | Ground and water, with automatic filtering if ground is missing | A numeric list uses only those ASPRS classes. `AUTO` runs the ground filter. |
 | `CEL` | 0.5 m | Thinning cell: one point per cell. |
 | `TOL` | 0.10 m | Vertical tolerance of the TIN: every kept ground point lies within it. |
-| `MAX` | 200,000 | Most triangles. |
+| `MAX` | 200,000 | Maximum number of triangles in the finished terrain. The command only thins the terrain further if the cut exceeds this limit. It tells you when that happens. |
 | `GAT` | 2 m | A triangle with a part farther than this from any ground point is left out, so buildings and other gaps stay holes (at least three cells). `GAT=0` keeps every triangle. |
 | `HELLING`, `VENSTER` | 0.3, 18 m | Ground filter: slope still ground, largest window (see below). |
 
+### Choosing points and a boundary
+
+To use only measured ground and water, enter the following command with the path to your scan.
+
+```
+CIV_TIN BESTAND="survey.laz" KLASSEN=2;9 GEBIED=0,0;20,0;20,8;8,8;8,20;0,20
+```
+
+The command reports how many points it read per class. If the file contains water (9) and unclassified returns (1) but no ground (2), only water contributes. If none of the requested classes supplies usable points, the command leaves the drawing unchanged. Choose another class or use `KLASSEN=AUTO` to estimate the ground from the scan.
+
+If you omit `KLASSEN`, the command uses ground (2) and water (9). When it finds no ground points, it automatically runs the ground filter on the lowest returns and says so in the result. A typed list never triggers that fallback.
+
+The six corners above make an L. The terrain follows the inward corner even when a triangle crosses it. To reach a boundary between measurements, the command reads nearby points up to `GAT` or three cells away, whichever is greater. It interpolates each new edge height on the triangle it cuts. At least three usable points must lie inside or on the outline. Outside points count only as support and do not determine whether the ground filter runs. The result reports incomplete coverage where the data ends or a gap remains. A circle or curved polyline is approximated by short straight edges. A low `MAX` can make these edges longer. If the outline alone needs more triangles than the limit allows, raise `MAX` or simplify the outline.
+
 ### How it works
 
-1. **Streaming.** AHN is read as COPC over HTTP range requests, tile by tile (1 km tiles), and only the octree nodes inside the area's box are downloaded, at a level of detail of half the cell. A local COPC file is read the same way. Other files are read in one pass. No step holds the whole cloud: points go straight into the cell grid.
+1. **Streaming.** AHN is read as COPC over HTTP range requests, tile by tile (1 km tiles), and only the octree nodes inside the area's box and its support margin are downloaded, at a level of detail of half the cell. A local COPC file is read the same way. Other files are read in one pass. No step holds the whole cloud: points go straight into the cell grid.
 2. **Classes.** Noise (ASPRS 7 and 18) is never used. Points of the wanted classes compete for their cell.
-3. **Thinning per cell.** Each cell keeps the measured point nearest its centre. It also keeps the lowest point of any class, for the ground filter. When the grid would hold more than 2 million cells, its cell doubles (four cells become one). The area also sets the start cell, so a city fits in memory: for 25 km² the cell becomes about 3.5 m.
-4. **Ground filter when needed.** A cloud without class 2 points (or `KLASSEN=AUTO`) goes through SMRF (below) on the lowest points.
+3. **Thinning per cell.** Each cell keeps the measured point nearest its centre. It also keeps the lowest point of any class when the ground filter may run. When the grid would hold more than 2 million cells, its cell doubles (four cells become one). The area also sets the start cell, so a city fits in memory: for 25 km² the cell becomes about 3.5 m.
+4. **Ground filter when needed.** SMRF runs on the lowest points when you give `KLASSEN=AUTO` or when you omit `KLASSEN` and class 2 is absent.
 5. **Thinning by error.** Greedy insertion after Garland & Heckbert (1995): start from the convex hull and an 8 × 8 sample, triangulate (Delaunay), and insert in every triangle the point that lies farthest from it vertically. This repeats until every point lies within `TOL`, or `MAX` is reached (the largest remaining error is then reported). Flat ground keeps few points; curbs, ditches and embankments keep many.
-6. **Output.** The TIN is drawn like any terrain: one or more MESH entities on `B-…-OG-TRIANGULATIE-G` (or `N-` with `STATUS=N`), the outline on `OG-GRENS`, object data and the object index. Contours (`CIV_CONTOURS`), elevation analysis (`CIV_ELEVATION_ANALYSIS`), earthwork (`CIV_VOLUME`) and profiles read it like any other TIN.
+6. **Cut and draw.** The command keeps the part of each triangle inside the chosen outline. The resulting TIN is drawn like any terrain: one or more MESH entities on `B-…-OG-TRIANGULATIE-G` (or `N-` with `STATUS=N`), the outline on `OG-GRENS`, object data and the object index. Contours (`CIV_CONTOURS`), elevation analysis (`CIV_ELEVATION_ANALYSIS`), earthwork (`CIV_VOLUME`) and profiles read it like any other TIN.
 
 The answer (`ID=`) holds `driehoeken`, `punten`, `laag`, `hoogte_min`, `hoogte_max`, `bron`, `crs`, `punten_gelezen`, `punten_grond`, `grondfilter`, `klassen`, `cel_m`, `tol_m`, `max_fout_m`, `begrensd`, and for AHN `tegels` and `opgehaald_mb`.
+
+With a boundary, `oppervlakte_m2` gives the covered plan area. With a numeric list, `punten_per_klasse` reports the number of returns read in each class before thinning. `punten_grond` or `punten_klassen` gives the number retained inside the area after thinning. `punten` counts the vertices of the final surface, including interpolated edge points.
 
 ## Ground filter (SMRF)
 
@@ -93,7 +109,7 @@ CIV_LONG_PROFILE AS=<handle> BRON=PUNTENWOLK [STROOK=1] [BESTAND=…] [KLASSEN=2
 CIV_CROSS_SECTIONS AS=<handle> BRON=PUNTENWOLK [STROOK=1] …
 ```
 
-The ground line comes from the ground points themselves, not from a TIN or the AHN grid. Each station takes the **median height of the ground points within a strip of `STROOK` m** (a disc of that diameter around the station). Where the strip holds no ground points (buildings, water without points) the line breaks, as it does with AHN.
+The same class choices apply to both profile commands. The reported counts cover the points read from the file or the requested blocks. The ground line comes directly from the selected points. Each station takes the **median height of the ground points within a strip of `STROOK` m** (a disc of that diameter around the station). Where the strip holds no ground points (buildings, water without points) the line breaks, as it does with AHN.
 
 It is a height source next to the TIN and AHN (`Maaiveld::Puntenwolk` in `src/civiel/mod.rs`), so the profile commands use it unchanged. AHN and COPC files are read in blocks of 100 m as the stations ask for them. Other files are read once.
 

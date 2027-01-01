@@ -15,6 +15,7 @@ use super::{packed, Cell, Elevation, Kept, Layer, Origin, Read, Reason, Record, 
 
 pub const APP: &str = "IFCX";
 const BUDGET: usize = 7_500;
+const ROOM_FOR_EDITS: usize = 1_500;
 const GROUP: usize = 250;
 
 const SUBJECT: &str = "openaec::drawing::subject";
@@ -31,6 +32,7 @@ const PREDEFINED: &str = "bsi::ifc::prop::PredefinedType";
 const CLASSES: &str = "https://identifier.buildingsmart.org/uri/buildingsmart/ifc/4.3/class/";
 const NOT_IN_FILE: &str = "not-in-file";
 const NO_DATUM: &str = "";
+const COLUMNS_LEFT_OUT: &str = "columns_left_out";
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -177,6 +179,10 @@ pub fn take_from(e: &mut EntityType) {
     } else if let Ok(text) = serde_json::to_string(&carried) {
         e.common_mut().extended_data.upsert_record(groups(&text));
     }
+}
+
+fn size(carried: &Carried) -> Result<usize, String> {
+    serde_json::to_string(carried).map(|text| text.len()).map_err(|e| e.to_string())
 }
 
 fn fitting(carried: &Carried) -> Result<ExtendedDataRecord, String> {
@@ -368,10 +374,44 @@ fn space(kind: &str) -> String {
 
 impl Record {
     pub fn node(&self, thing: Uuid, kind: &Kind) -> Result<Node, String> {
+        fitting(&self.carried(thing, kind)?).map(Node)
+    }
+
+    fn carried(&self, thing: Uuid, kind: &Kind) -> Result<Carried, String> {
         let subject = Subject { attributes: self.attributes(kind)?, members: self.members.clone() };
         let mut carried = Carried { subject: Some(subject), ..Carried::default() };
         carried.attributes.insert(SUBJECT.into(), json!(thing));
-        fitting(&carried).map(Node)
+        Ok(carried)
+    }
+
+    pub fn leave_out_columns_that_do_not_fit(&mut self, thing: Uuid, kind: &Kind) -> Result<(), String> {
+        while self.source_columns().next().is_some() {
+            let Some(excess) = size(&self.carried(thing, kind)?)?.checked_sub(BUDGET - ROOM_FOR_EDITS).filter(|excess| *excess > 0) else { return Ok(()) };
+            let mut largest: Vec<(String, usize)> = self.source_columns().map(|(name, value)| (name.clone(), value.to_string().len())).collect();
+            largest.sort_by_key(|(_, bytes)| std::cmp::Reverse(*bytes));
+            let mut freed = 0;
+            for (name, bytes) in largest {
+                if freed >= excess { break; }
+                freed += bytes;
+                self.leave_out_column(name, bytes);
+            }
+        }
+        if size(&self.carried(thing, kind)?)? > BUDGET {
+            if let Some(origin) = &mut self.origin { origin.more.remove(COLUMNS_LEFT_OUT); }
+        }
+        Ok(())
+    }
+
+    fn leave_out_column(&mut self, name: String, bytes: usize) {
+        let Some(origin) = &mut self.origin else { return };
+        for kept in ["columns", "column_dates"] {
+            if let Some(columns) = origin.more.get_mut(kept).and_then(Json::as_object_mut) { columns.remove(&name); }
+        }
+        origin.more.entry(COLUMNS_LEFT_OUT).or_insert_with(|| json!({}))[name] = json!(bytes);
+    }
+
+    pub fn columns_left_out(&self) -> impl Iterator<Item = (&String, usize)> {
+        self.origin.iter().filter_map(|o| o.more.get(COLUMNS_LEFT_OUT)?.as_object()).flatten().map(|(name, bytes)| (name, bytes.as_u64().unwrap_or(0) as usize))
     }
 
     fn attributes(&self, kind: &Kind) -> Result<Map<String, Json>, String> {

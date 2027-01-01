@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::Arc;
@@ -7,14 +7,14 @@ use super::files::Unresolved;
 use super::units::Stated;
 use super::{copc, downloads, http};
 use crate::cores;
+use crate::lang::{tr, tr_format};
 use crate::sources::techniques::geotiff;
 
 const BASE: &str = "https://fsn1.your-objectstorage.com/hwh-ahn";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Edition {
     Ahn4,
-    #[default]
     Ahn5,
 }
 
@@ -53,12 +53,148 @@ impl Editions {
     pub fn name(&self) -> String {
         self.0.iter().map(|edition| edition.short()).collect::<Vec<_>>().join("+")
     }
+}
 
-    pub fn older_than(&self, asked: Edition) -> Option<&'static str> {
-        (asked == Edition::Ahn5 && self.0.contains(&Edition::Ahn4)).then(|| match self.0.contains(&Edition::Ahn5) {
-            true => crate::lang::tr("AHN5 is hier nog niet overal: waar het ontbreekt zijn de punten uit AHN4.", "AHN5 does not cover all of this area yet: where it is missing the points are from AHN4."),
-            false => crate::lang::tr("AHN5 is hier nog niet: de punten zijn uit AHN4.", "AHN5 does not cover this area yet: the points are from AHN4."),
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum AskedEdition {
+    #[default]
+    NewestAvailable,
+    Only(Edition),
+}
+
+impl AskedEdition {
+    pub const ALL: [AskedEdition; 3] = [AskedEdition::NewestAvailable, AskedEdition::Only(Edition::Ahn5), AskedEdition::Only(Edition::Ahn4)];
+
+    pub fn named(name: Option<&str>) -> Result<AskedEdition, String> {
+        match name.map(str::to_ascii_uppercase).as_deref() {
+            None | Some("NIEUWSTE" | "NEWEST") => Ok(AskedEdition::NewestAvailable),
+            Some("AHN5" | "5") => Ok(AskedEdition::Only(Edition::Ahn5)),
+            Some("AHN4" | "4") => Ok(AskedEdition::Only(Edition::Ahn4)),
+            Some(_) => Err(tr("EDITIE: AHN5, AHN4 of NIEUWSTE (de nieuwste die er is).", "EDITIE: AHN5, AHN4 or NEWEST (the newest available).").into()),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AskedEdition::NewestAvailable => tr("Nieuwste die er is", "Newest available"),
+            AskedEdition::Only(edition) => edition.label(),
+        }
+    }
+
+    fn newest_first(self) -> Vec<Edition> {
+        match self {
+            AskedEdition::NewestAvailable => Edition::ALL.to_vec(),
+            AskedEdition::Only(edition) => vec![edition],
+        }
+    }
+
+    fn other_choice(self) -> String {
+        let others = Edition::ALL.into_iter().filter(|edition| self != AskedEdition::Only(*edition)).map(Edition::short).collect::<Vec<_>>().join("/");
+        tr_format!("Kies {others} (EDITIE={others}) of de nieuwste die er is (EDITIE=NIEUWSTE).", "Choose {others} (EDITIE={others}) or the newest available (EDITIE=NEWEST).")
+    }
+}
+
+type Tile = (i64, i64);
+const TILE_M: i64 = 1000;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct TileAnswer {
+    given: Option<Edition>,
+    withheld: Vec<(Edition, u16)>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TileAnswers(BTreeMap<Tile, TileAnswer>);
+
+impl TileAnswers {
+    pub fn extend(&mut self, others: TileAnswers) {
+        self.0.extend(others.0);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn reach(&mut self, beyond: &mut TileAnswers, asked: AskedEdition, is_asked: &dyn Fn([f64; 4]) -> bool) -> Result<(), String> {
+        let reached: Vec<Tile> = beyond.0.keys().copied().filter(|(x, y)| is_asked([*x, *y, x + TILE_M, y + TILE_M].map(|side| side as f64))).collect();
+        self.0.extend(reached.iter().filter_map(|tile| beyond.0.remove_entry(tile)));
+        let AskedEdition::Only(edition) = asked else { return Ok(()) };
+        let withheld = self.withheld(edition, |answer| answer.given.is_none());
+        if withheld.tiles.is_empty() {
+            return Ok(());
+        }
+        let (why, other) = (withheld.why(), asked.other_choice());
+        Err(tr_format!("Gestopt, er is niets getekend: {why} {other}", "Stopped, nothing was drawn: {why} {other}"))
+    }
+
+    pub fn given(&self) -> usize {
+        self.0.values().filter(|answer| answer.given.is_some()).count()
+    }
+
+    fn withheld(&self, edition: Edition, here: impl Fn(&TileAnswer) -> bool) -> Withheld {
+        let tiles = self.0.iter().filter(|(_, answer)| here(answer));
+        Withheld { edition: edition.short().into(), tiles: tiles.filter_map(|(tile, answer)| Some((*tile, answer.withheld.iter().find(|(of, _)| *of == edition)?.1))).collect() }
+    }
+
+    pub fn older_edition(&self, read: &Editions) -> Option<String> {
+        let withheld = self.withheld(Edition::Ahn5, |answer| answer.given == Some(Edition::Ahn4));
+        if !read.0.contains(&Edition::Ahn4) || withheld.tiles.is_empty() {
+            return None;
+        }
+        let why = withheld.why();
+        Some(if read.0.contains(&Edition::Ahn5) {
+            tr_format!("Edities AHN4 en AHN5: {why} Daar komen de punten uit AHN4.", "Editions AHN4 and AHN5: {why} The points there are from AHN4.")
+        } else {
+            tr_format!("Editie AHN4: {why}", "Edition AHN4: {why}")
         })
+    }
+
+    pub fn nothing_given(&self) -> Option<String> {
+        if self.0.is_empty() || self.given() > 0 {
+            return None;
+        }
+        let asked: BTreeSet<Edition> = self.0.values().flat_map(|answer| &answer.withheld).map(|(edition, _)| *edition).collect();
+        let withheld = Withheld { edition: asked.iter().rev().map(|edition| edition.short()).collect::<Vec<_>>().join(tr(" en ", " and ")), ..self.withheld(*asked.first()?, |_| true) };
+        let why = withheld.why();
+        Some(tr_format!("Geen AHN-punten: {why} Er is niets getekend.", "No AHN points: {why} Nothing was drawn."))
+    }
+
+    pub fn left_empty(&self) -> Option<String> {
+        let withheld = self.withheld(Edition::Ahn4, |answer| answer.given.is_none());
+        (!withheld.tiles.is_empty() && self.given() > 0).then(|| {
+            let answers = withheld.answers();
+            tr_format!("Een deel van het gebied is leeg: geen enkele AHN-editie gaf daar punten ({answers}).", "Part of the area is empty: no AHN edition gave points there ({answers}).")
+        })
+    }
+}
+
+struct Withheld {
+    edition: String,
+    tiles: Vec<(Tile, u16)>,
+}
+
+impl Withheld {
+    fn answers(&self) -> String {
+        const NAMED: usize = 3;
+        let by_status = self.tiles.iter().fold(BTreeMap::<u16, Vec<Tile>>::new(), |mut by, (tile, status)| {
+            by.entry(*status).or_default().push(*tile);
+            by
+        });
+        by_status.into_iter().map(|(status, tiles)| {
+            let names = tiles.iter().take(NAMED).map(|(x, y)| format!("{x:06}_{y:06}")).collect::<Vec<_>>().join(", ");
+            let more = tiles.len().saturating_sub(NAMED);
+            let names = if more > 0 { tr_format!("{names} en nog {more}", "{names} and {more} more") } else { names };
+            tr_format!("HTTP {status} voor tegel {names}", "HTTP {status} for tile {names}")
+        }).collect::<Vec<_>>().join("; ")
+    }
+
+    fn why(&self) -> String {
+        let (edition, answers) = (&self.edition, self.answers());
+        if self.tiles.iter().any(|(_, status)| *status == 403) {
+            tr_format!("de server weigerde {edition} ({answers}). Zo antwoordt hij ook als een tegel er niet is.", "the server refused {edition} ({answers}). It answers the same when a tile is not there.")
+        } else {
+            tr_format!("de server heeft {edition} hier niet ({answers}).", "the server does not have {edition} here ({answers}).")
+        }
     }
 }
 
@@ -92,40 +228,69 @@ impl Colouring {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Options {
-    pub edition: Edition,
+    pub edition: AskedEdition,
     pub spacing: f64,
     pub classes: Option<Vec<u8>>,
+    pub include_noise: bool,
     pub colouring: Colouring,
     pub all_points: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { edition: Edition::default(), spacing: 0.25, classes: None, colouring: Colouring::default(), all_points: false }
+        Self { edition: AskedEdition::default(), spacing: 0.25, classes: None, include_noise: false, colouring: Colouring::default(), all_points: false }
     }
 }
 
 pub const POINT_LIMIT: u64 = 8_000_000;
 
+fn marked_noise(class: u8) -> bool {
+    matches!(class, 7 | 18)
+}
+
 impl Options {
+    pub fn select_classes(&mut self, value: &str) -> Result<(), &'static str> {
+        let all = value.eq_ignore_ascii_case("ALL");
+        self.classes = if all {
+            None
+        } else {
+            let classes = value.split([';', ',']).map(|s| s.trim().parse::<u8>()).collect::<Result<Vec<_>, _>>()
+                .map_err(|_| crate::lang::tr("KLASSEN: geef klassen zoals 2;9 of ALL voor alle klassen.", "KLASSEN: give classes such as 2;9 or ALL for all classes."))?;
+            Some(classes)
+        };
+        self.include_noise = all;
+        Ok(())
+    }
+
     pub fn keeps_class(&self, class: u8) -> bool {
-        self.classes.as_ref().is_none_or(|classes| classes.contains(&class))
+        let noise = marked_noise(class);
+        self.classes.as_ref().map_or(!noise, |classes| classes.contains(&class)) || noise && self.include_noise
     }
 
     pub fn has_selected_classes(&self) -> bool {
-        self.classes.as_ref().is_none_or(|classes| !classes.is_empty())
+        self.include_noise || self.classes.as_ref().is_none_or(|classes| !classes.is_empty())
     }
 }
 
 pub struct Cloud {
+    pub excluded_noise: u64,
     pub editions: Editions,
     pub xyz: Vec<[f64; 3]>,
     pub class: Vec<u8>,
     pub intensity: Vec<u16>,
     pub rgb: Option<Vec<[u8; 3]>>,
     pub spacing: f64,
-    pub tiles: usize,
-    pub missing_tiles: usize,
+    pub answers: TileAnswers,
+}
+
+impl Cloud {
+    pub fn noise_note(&self) -> Option<String> {
+        let n = self.excluded_noise;
+        (n > 0).then(|| crate::lang::tr_format!(
+            "Er zijn {n} punten overgeslagen die AHN als ruis markeert (klasse 7 of 18). Alle klassen ophalen met GIS_POINT_CLOUD KLASSEN=ALL",
+            "Skipped {n} points marked as noise by AHN (class 7 or 18). To include all classes, run GIS_POINT_CLOUD KLASSEN=ALL"
+        ))
+    }
 }
 
 pub(crate) struct RangeReader {
@@ -227,30 +392,18 @@ pub struct Sample {
 #[derive(Clone, Debug, Default)]
 pub struct Pass {
     pub read: u64,
-    pub tiles: usize,
-    pub missing_tiles: usize,
+    pub answers: TileAnswers,
+    pub beyond: TileAnswers,
     pub bytes: u64,
     pub stopped: bool,
 }
 
-pub fn stream_ahn(bbox: [f64; 4], edition: Edition, spacing: f64, max_tiles: usize, progress: &dyn Fn(String), visit: &mut dyn FnMut(Edition, &Sample) -> bool) -> Result<Pass, String> {
-    let tiles = ahn_tiles(bbox, max_tiles)?;
+#[allow(clippy::too_many_arguments)]
+pub fn stream_ahn(bbox: [f64; 4], is_asked: &dyn Fn([f64; 4]) -> bool, edition: AskedEdition, spacing: f64, max_tiles: usize, progress: &dyn Fn(String), visit: &mut dyn FnMut(Edition, &Sample) -> bool) -> Result<Pass, String> {
     let fetched = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let n = tiles.len();
-    let mut pass = Pass::default();
-    for (k, (tx, ty)) in tiles.iter().enumerate() {
-        let Some(tile) = open_tile(edition, *tx, *ty, &fetched)? else {
-            pass.missing_tiles += 1;
-            continue;
-        };
-        progress(crate::lang::tr_format!("{} tegel {}/{} ({}_{})…", "{} tile {}/{} ({}_{})…", tile.edition.short(), k + 1, n, tx, ty));
-        stream_tile(&tile, (k, n), bbox, spacing, &fetched, progress, visit, &mut pass)?;
-        if pass.stopped {
-            break;
-        }
-    }
-    pass.bytes = fetched.load(std::sync::atomic::Ordering::Relaxed);
-    Ok(pass)
+    let (tiles, answers, beyond) = open_ahn(bbox, is_asked, edition, max_tiles, &fetched, progress)?;
+    let pass = stream_open(tiles, answers, bbox, spacing, &fetched, progress, visit)?;
+    Ok(Pass { beyond, ..pass })
 }
 
 struct OpenTile {
@@ -259,24 +412,24 @@ struct OpenTile {
     edition: Edition,
 }
 
-fn open_ahn(bbox: [f64; 4], edition: Edition, max_tiles: usize, fetched: &Arc<std::sync::atomic::AtomicU64>, progress: &dyn Fn(String)) -> Result<(Vec<OpenTile>, usize), String> {
+fn open_ahn(bbox: [f64; 4], is_asked: &dyn Fn([f64; 4]) -> bool, asked: AskedEdition, max_tiles: usize, fetched: &Arc<std::sync::atomic::AtomicU64>, progress: &dyn Fn(String)) -> Result<(Vec<OpenTile>, TileAnswers, TileAnswers), String> {
     let tiles = ahn_tiles(bbox, max_tiles)?;
     let mut open = Vec::new();
-    let mut missing = 0;
-    for (k, (tx, ty)) in tiles.iter().enumerate() {
+    let (mut answers, mut beyond) = (TileAnswers::default(), TileAnswers::default());
+    for (k, tile) in tiles.iter().enumerate() {
         progress(crate::lang::tr_format!("AHN index tegel {}/{}…", "AHN index tile {}/{}…", k + 1, tiles.len()));
-        match open_tile(edition, *tx, *ty, fetched)? {
-            Some(tile) => open.push(tile),
-            None => missing += 1,
-        }
+        let (found, answer) = open_tile(asked, *tile, fetched)?;
+        beyond.0.insert(*tile, answer);
+        open.extend(found);
+        answers.reach(&mut beyond, asked, is_asked)?;
     }
-    Ok((open, missing))
+    Ok((open, answers, beyond))
 }
 
 #[allow(clippy::too_many_arguments)]
-fn stream_open(tiles: Vec<OpenTile>, missing: usize, bbox: [f64; 4], spacing: f64, fetched: &Arc<std::sync::atomic::AtomicU64>, progress: &dyn Fn(String), visit: &mut dyn FnMut(Edition, &Sample) -> bool) -> Result<Pass, String> {
+fn stream_open(tiles: Vec<OpenTile>, answers: TileAnswers, bbox: [f64; 4], spacing: f64, fetched: &Arc<std::sync::atomic::AtomicU64>, progress: &dyn Fn(String), visit: &mut dyn FnMut(Edition, &Sample) -> bool) -> Result<Pass, String> {
     let n = tiles.len();
-    let mut pass = Pass { missing_tiles: missing, ..Pass::default() };
+    let mut pass = Pass { answers, ..Pass::default() };
     for (k, tile) in tiles.into_iter().enumerate() {
         progress(crate::lang::tr_format!("{} tegel {}/{}…", "{} tile {}/{}…", tile.edition.short(), k + 1, n));
         stream_tile(&tile, (k, n), bbox, spacing, fetched, progress, visit, &mut pass)?;
@@ -290,7 +443,6 @@ fn stream_open(tiles: Vec<OpenTile>, missing: usize, bbox: [f64; 4], spacing: f6
 
 #[allow(clippy::too_many_arguments)]
 fn stream_tile(tile: &OpenTile, at: (usize, usize), bbox: [f64; 4], spacing: f64, fetched: &Arc<std::sync::atomic::AtomicU64>, progress: &dyn Fn(String), visit: &mut dyn FnMut(Edition, &Sample) -> bool, pass: &mut Pass) -> Result<(), String> {
-    pass.tiles += 1;
     let area = ahn_bounds(bbox);
     let detail = if spacing > 0.0 { spacing.max(0.05) } else { 0.0 };
     let nodes = tile.index.nodes(levels_for(tile.index.spacing, detail), Some(&area));
@@ -372,23 +524,23 @@ fn ahn_bounds(bbox: [f64; 4]) -> las::Bounds {
     las::Bounds { min: las::Vector { x: bbox[0], y: bbox[1], z: -200.0 }, max: las::Vector { x: bbox[2], y: bbox[3], z: 2000.0 } }
 }
 
-fn open_tile(edition: Edition, tx: i64, ty: i64, fetched: &Arc<std::sync::atomic::AtomicU64>) -> Result<Option<OpenTile>, String> {
-    let mut editions = vec![edition];
-    if edition == Edition::Ahn5 {
-        editions.push(Edition::Ahn4);
-    }
-    for edition in editions {
-        let url = edition.tile_url(tx, ty);
+fn open_tile(asked: AskedEdition, (x, y): Tile, fetched: &Arc<std::sync::atomic::AtomicU64>) -> Result<(Option<OpenTile>, TileAnswer), String> {
+    let mut answer = TileAnswer::default();
+    for edition in asked.newest_first() {
+        let url = edition.tile_url(x, y);
         match RangeReader::open(&url, fetched.clone()) {
             Ok(mut r) => {
                 let index = copc::Index::read(&mut r).map_err(|e| format!("{}: {e}", edition.short()))?;
-                return Ok(Some(OpenTile { url, index, edition }));
+                answer.given = Some(edition);
+                return Ok((Some(OpenTile { url, index, edition }), answer));
             }
-            Err(e) if matches!(e.status, Some(403 | 404)) => continue,
-            Err(e) => return Err(e.into()),
+            Err(e) => match e.status {
+                Some(status @ (403 | 404)) if !e.firewall => answer.withheld.push((edition, status)),
+                _ => return Err(e.into()),
+            },
         }
     }
-    Ok(None)
+    Ok((None, answer))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -400,20 +552,24 @@ pub struct TileLevels {
 #[derive(Clone, Debug, PartialEq)]
 pub struct AhnIndex {
     pub tiles: Vec<TileLevels>,
-    pub missing: usize,
+    pub answers: TileAnswers,
 }
 
-fn ahn_index(tiles: Vec<TileLevels>, missing: usize) -> Result<AhnIndex, String> {
-    if tiles.is_empty() {
-        return Err(crate::lang::tr("geen AHN-tegels gevonden voor dit gebied (zee, buiten Nederland, of de server gaf ze nu niet)", "no AHN tiles found for this area (sea, outside the Netherlands, or the server did not return them just now)").into());
+impl AhnIndex {
+    fn of(tiles: &[OpenTile], answers: TileAnswers, bbox: [f64; 4]) -> Result<AhnIndex, String> {
+        answers.nothing_given().map_or(Ok(()), Err)?;
+        Ok(AhnIndex { tiles: tiles.iter().map(|tile| levels_of(&tile.index, bbox)).collect(), answers })
     }
-    Ok(AhnIndex { tiles, missing })
+
+    pub fn older_edition(&self) -> Option<String> {
+        self.answers.older_edition(&Editions(self.answers.0.values().filter_map(|answer| answer.given).collect()))
+    }
 }
 
-pub fn tile_levels(bbox: [f64; 4], edition: Edition, progress: &dyn Fn(String)) -> Result<AhnIndex, String> {
+pub fn tile_levels(bbox: [f64; 4], edition: AskedEdition, progress: &dyn Fn(String)) -> Result<AhnIndex, String> {
     let fetched = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let (tiles, missing) = open_ahn(bbox, edition, AHN_MAX_TILES, &fetched, progress)?;
-    ahn_index(tiles.iter().map(|t| levels_of(&t.index, bbox)).collect(), missing)
+    let (tiles, answers, _) = open_ahn(bbox, &|_| true, edition, AHN_MAX_TILES, &fetched, progress)?;
+    AhnIndex::of(&tiles, answers, bbox)
 }
 
 fn levels_of(index: &copc::Index, bbox: [f64; 4]) -> TileLevels {
@@ -478,12 +634,15 @@ pub fn fetch(bbox: [f64; 4], opt: &Options, progress: &dyn Fn(String)) -> Result
         return Err(crate::lang::tr("Kies ten minste één puntenwolkklasse.", "Select at least one point cloud class.").into());
     }
     let fetched = Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let (tiles, missing) = open_ahn(bbox, opt.edition, AHN_MAX_TILES, &fetched, progress)?;
-    let index = ahn_index(tiles.iter().map(|t| levels_of(&t.index, bbox)).collect(), missing)?;
+    let (tiles, answers, _) = open_ahn(bbox, &|_| true, opt.edition, AHN_MAX_TILES, &fetched, progress)?;
+    let index = AhnIndex::of(&tiles, answers, bbox)?;
     let p = plan(&index.tiles, opt.spacing.max(0.05), POINT_LIMIT, opt.all_points);
     let read = Editions(tiles.iter().map(|tile| tile.edition).collect());
-    let mut cloud = gather(opt, |visit| stream_open(tiles, missing, bbox, p.spacing, &fetched, progress, visit))?;
+    let mut cloud = gather(opt, |visit| stream_open(tiles, index.answers, bbox, p.spacing, &fetched, progress, visit))?;
     if cloud.xyz.is_empty() {
+        if let Some(note) = cloud.noise_note() {
+            return Err(note);
+        }
         return Err(crate::lang::tr_format!("{} heeft hier geen punten (buiten Nederland, of andere klassen kiezen)", "{} has no points here (outside the Netherlands, or choose other classes)", read.name()));
     }
     cloud.spacing = p.spacing;
@@ -491,12 +650,15 @@ pub fn fetch(bbox: [f64; 4], opt: &Options, progress: &dyn Fn(String)) -> Result
 }
 
 fn gather(opt: &Options, stream: impl FnOnce(&mut dyn FnMut(Edition, &Sample) -> bool) -> Result<Pass, String>) -> Result<Cloud, String> {
-    let mut cloud = Cloud { editions: Editions::default(), xyz: Vec::new(), class: Vec::new(), intensity: Vec::new(), rgb: None, spacing: opt.spacing, tiles: 0, missing_tiles: 0 };
+    let mut cloud = Cloud { excluded_noise: 0, editions: Editions::default(), xyz: Vec::new(), class: Vec::new(), intensity: Vec::new(), rgb: None, spacing: opt.spacing, answers: TileAnswers::default() };
     let mut rgb: Vec<[u8; 3]> = Vec::new();
     let mut any_rgb = false;
     let pass = stream(&mut |edition, s| {
         let class = s.class.unwrap_or(0);
         if !opt.keeps_class(class) {
+            if marked_noise(class) {
+                cloud.excluded_noise += 1;
+            }
             return true;
         }
         cloud.editions.extend([edition]);
@@ -512,8 +674,7 @@ fn gather(opt: &Options, stream: impl FnOnce(&mut dyn FnMut(Edition, &Sample) ->
         }
         true
     })?;
-    cloud.tiles = pass.tiles;
-    cloud.missing_tiles = pass.missing_tiles;
+    cloud.answers = pass.answers;
     if any_rgb {
         cloud.rgb = Some(rgb);
     }
@@ -1041,7 +1202,7 @@ mod tests {
 
     #[test]
     fn only_an_interactive_import_over_the_limit_asks_first() {
-        let index = |n| AhnIndex { tiles: vec![tile(); n], missing: 0 };
+        let index = |n| AhnIndex { tiles: vec![tile(); n], answers: TileAnswers::default() };
         assert_eq!(ask_first(true, 0.25, || Ok(index(5))), None);
         let p = ask_first(true, 0.25, || Ok(index(6))).unwrap();
         assert_eq!((p.requested_spacing, p.requested_points), (0.25, 6 * 1_365_000));
@@ -1167,10 +1328,18 @@ mod tests {
     }
 
     #[test]
-    fn a_count_without_any_tile_is_not_a_count_of_zero() {
-        assert!(ahn_index(Vec::new(), 2).is_err());
-        let i = ahn_index(vec![tile()], 1).unwrap();
-        assert_eq!((i.tiles.len(), i.missing), (1, 1));
+    fn a_refused_edition_is_named_and_no_tile_at_all_is_not_a_count_of_zero() {
+        let answers = |given: &[Option<Edition>]| TileAnswers(given.iter().enumerate().map(|(x, given)| {
+            let newer = Edition::ALL.into_iter().take_while(|edition| Some(*edition) != *given);
+            ((x as i64, 0), TileAnswer { given: *given, withheld: newer.map(|edition| (edition, 403)).collect() })
+        }).collect());
+        let index = |given: &[Option<Edition>]| AhnIndex::of(&[], answers(given), [0.0; 4]);
+        let nothing = index(&[None]).unwrap_err();
+        assert!(["AHN5", "AHN4", "403", "000000_000000"].iter().all(|said| nothing.contains(said)), "{nothing}");
+        assert_eq!(index(&[Some(Edition::Ahn5)]).unwrap().older_edition(), None);
+        let older = index(&[Some(Edition::Ahn5), Some(Edition::Ahn4)]).unwrap().older_edition().unwrap();
+        assert!(older.contains("403") && older.contains("000001_000000") && !older.contains("000000_000000"), "{older}");
+        assert!(answers(&[Some(Edition::Ahn4), None]).left_empty().unwrap().contains("000001_000000"));
     }
 
     #[test]
@@ -1345,9 +1514,9 @@ mod tests {
     #[ignore]
     fn ahn_index_count_bounds_the_stream() {
         let b = [104880.0, 425300.0, 104920.0, 425340.0];
-        let tiles = tile_levels(b, Edition::Ahn5, &|m| println!("{m}")).unwrap();
+        let tiles = tile_levels(b, AskedEdition::Only(Edition::Ahn5), &|m| println!("{m}")).unwrap();
         let estimate = count_at(&tiles.tiles, 1.0);
-        let pass = stream_ahn(b, Edition::Ahn5, 1.0, 16, &|_| {}, &mut |_, _| true).unwrap();
+        let pass = stream_ahn(b, &|_| true, AskedEdition::Only(Edition::Ahn5), 1.0, 16, &|_| {}, &mut |_, _| true).unwrap();
         println!("index {estimate}, streamed {}", pass.read);
         assert!(pass.read > 100 && pass.read <= estimate);
     }

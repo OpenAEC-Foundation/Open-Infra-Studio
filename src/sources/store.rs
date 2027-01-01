@@ -43,9 +43,13 @@ impl Kept {
     fn of(form: &Form, unfinished: Option<String>, own: bool) -> Kept {
         let language = if crate::lang::current() == crate::lang::Lang::Nl { "nl" } else { "en" };
         let provider = form.provider.clone().unwrap_or_else(|| form.credit());
+        let former = crate::gis::servers::former_services()
+            .find_map(|(id, names)| (!own && id == form.id).then_some(names));
         Kept {
             name: form.called(language).to_owned(),
-            words: [form.id.as_str(), provider.as_str(), form.attribution.as_str()].into_iter().chain(form.name.values().chain(form.label.values()).map(String::as_str)).collect::<Vec<_>>().join(" ").to_lowercase(),
+            words: [form.id.as_str(), provider.as_str(), form.attribution.as_str()].into_iter()
+                .chain(former).chain(form.name.values().chain(form.label.values()).map(String::as_str))
+                .collect::<Vec<_>>().join(" ").to_lowercase(),
             id: form.id.clone(),
             reads_from: if own { near::hosts(form).into_iter().collect() } else { Vec::new() },
             delivery: form.delivery,
@@ -250,6 +254,7 @@ pub(super) fn save(form: &Form, text: &str) -> Result<Saved, String> {
     let (mut saved, as_written) = with_kinds_settled_here(form, file(&form.id, true)?, true)?;
     if saved.form.personal && !saved.form.draft_columns.is_empty() {
         saved.form.draft_columns.clear();
+        saved.form.draft_sample = None;
         write(&saved.path, &saved.form)?;
     } else if as_written {
         write_bytes(&saved.path, text.as_bytes())?;
@@ -288,7 +293,7 @@ pub(super) fn is_installed(path: &Path) -> bool {
 pub(super) fn answer_draft(id: &str, claim: &str, value: &str) -> Result<(Form, PathBuf), String> {
     let path = file(id, false)?;
     let text = std::fs::read_to_string(&path).map_err(|_| format!("{id} · {}", tr("geen concept, begin met GIS_FORM_DRAFT", "no draft, start with GIS_FORM_DRAFT")))?;
-    let mut form = form_file::stored(&text, &kinds()).map_err(|e| e.to_string())?;
+    let mut form = form_file::stored(&text, &kinds()).map_err(|e| e.to_string())?.read_at(&path);
     if form.id != id { return Err(format!("{id} ≠ {}", form.id)); }
     super::personal::answer(&mut form, claim, value)?;
     write(&path, &form)?;

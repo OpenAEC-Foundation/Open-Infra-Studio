@@ -49,7 +49,7 @@ pub fn gather<'a>(entities: impl Iterator<Item = &'a EntityType>, models: &Model
         shapes.sort_by_key(|(part, e)| (*part, e.common().handle.value()));
         let stored = shapes.first().and_then(|(_, e)| crate::identity::stored_id(e)).unwrap_or(id);
         let outline: Vec<_> = shapes.iter().map(|(part, e)| (*part, crate::identity::ring_of(e), *e)).collect();
-        let model = models.standing_on(&id, &stored, super::plan::placed_of(&outline).as_ref());
+        let model = models.standing_on(id, stored, &outline);
         things.push(Thing { id, record, shapes: shapes.into_iter().map(|(_, e)| e).collect(), model });
     }
     (things, unread)
@@ -849,7 +849,16 @@ pub fn element(thing: &Thing, converted: Option<&Record>, cx: &Context) -> Resul
     let symbol = if body.as_ref().map_or(true, Vec::is_empty) { symbol_level(kind, levels, foot, &thing.shapes, cx) } else { None };
     let standing = kind.section.as_ref().filter(|_| body.is_err()).and_then(|s| standing(kind, r, s));
     let said = cx.said.get(&thing.id);
-    let values = kind.properties.keys().map(|name| property(kind, cx.kinds.newest_telling(kind, name), r, name, cx.datum, said.and_then(|s| s.get(name)))).collect();
+    let mut values: Vec<_> = kind.properties.keys().map(|name| property(kind, cx.kinds.newest_telling(kind, name), r, name, cx.datum, said.and_then(|s| s.get(name)))).collect();
+    for (column, raw) in r.source_columns() {
+        let mut name = column.clone();
+        while values.iter().any(|p| p.name.eq_ignore_ascii_case(&name)) { name = format!("source_{name}"); }
+        let value = Cell::from_source(raw).map(|cell| match cell {
+            Cell::Text(text) => Measure::Text(text),
+            Cell::Number(n) => Measure::Number(n),
+        });
+        values.push(Property { name, value, note: format!("Source column: {column}") });
+    }
     Ok(Element {
         id: thing.id,
         kind: kind.id(),

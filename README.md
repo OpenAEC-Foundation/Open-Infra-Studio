@@ -356,7 +356,8 @@ The NLCS tables and the official NLCS-BGT 5.0 mapping are built in from [`assets
   - The profile band (`AL-PROFIELBALK`) lists distances and heights. The NAP line is drawn when it is in range, and the section line A–A' in plan.
   - The profile breaks where AHN has no ground level (buildings, water).
 - **Point cloud (`GIS_POINT_CLOUD`):**
-  - AHN5 or AHN4 is read as COPC (Cloud Optimized Point Cloud) from Het Waterschapshuis' 1 km tiles. Only the octree nodes in the import area are downloaded, at the chosen point spacing.
+  - The newest AHN edition available, AHN5 or else AHN4, is read per tile and named in the reply. `EDITIE=AHN5` or `EDITIE=AHN4` reads only that edition and stops when the server does not give it.
+  - It is read as COPC (Cloud Optimized Point Cloud) from Het Waterschapshuis' 1 km tiles. Only the octree nodes in the import area are downloaded, at the chosen point spacing.
   - The cloud is coloured by class (ground, buildings, water, structures, other), by height or by RGB.
   - It is saved as `.rcs` next to the drawing and attached with POINTCLOUDATTACH.
   - Example: 300 × 250 m at 0.25 m spacing is about 1.4 million points and a 29 MB file.
@@ -608,7 +609,7 @@ Choose the Open Infra Studio download that matches your Open CAD Studio version.
 
 | Open CAD Studio | Open Infra Studio download |
 | --- | --- |
-| v2026.53 (API 108) | [v2026.53.2](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.53.2) |
+| v2026.53 (API 108) | [v2026.53.3](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.53.3) |
 | v2026.52 (API 81) | [v2026.52.5](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.52.5) |
 | v2026.51 (API 66) | [v2026.51.1](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.51.1) |
 | v2026.49 (API 46) | [v2026.49.1](https://github.com/OpenAEC-Foundation/Open-Infra-Studio/releases/tag/v2026.49.1) |
@@ -638,7 +639,6 @@ Release numbers follow Open CAD Studio's calendar numbering. Each Open Infra rel
 ./scripts/version.sh      # set both plugins to JJJJ.W.N: this ISO week, the next free number (the release refuses a tag that differs)
 cargo test --lib -p open-infra   # engine tests (CRS, clipping, NLCS, TIN, alignments, corridor, 3D BAG, …)
 cargo test --test it locaties::                          # location test set, offline
-cargo test --test it -- --ignored --nocapture locaties:: # fetch real data at 16 locations, report in target/locatietest
 python3 tests/e2e/ocs_e2e.py                        # end-to-end in Open CAD Studio: import, edit, save, reopen
 python3 tests/e2e/service_layers.py                 # offline WMS and WFS import and DWG reopen using OCS_BIN and OCS_BUNDLED_PLUGINS_DIR
 ```

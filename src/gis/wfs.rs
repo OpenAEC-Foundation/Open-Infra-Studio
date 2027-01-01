@@ -33,7 +33,7 @@ pub fn request_crs(ft: &WfsType, site_crs: &str) -> (String, String) {
         .map_or_else(|| ("EPSG:4326".into(), "EPSG:4326".into()), |(.., identifier, code)| (identifier.clone(), code))
 }
 
-fn bbox_in(b: [f64; 4], identifier: &str) -> String {
+pub(super) fn bbox_in(b: [f64; 4], identifier: &str) -> String {
     let [x0, y0, x1, y1] = if super::crs::northing_first(identifier) { [b[1], b[0], b[3], b[2]] } else { b };
     let name = match identifier.split_once(':') {
         Some((authority, number)) if ["EPSG", "ESRI"].iter().any(|a| a.eq_ignore_ascii_case(authority)) && !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) => {

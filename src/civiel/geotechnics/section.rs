@@ -72,6 +72,30 @@ fn plan_points(ctx: &Ctx, doc: &CadDocument, place: &Place, step: f64) -> Result
     }
 }
 
+fn one_bank(surface: &[XY], water: &[XY], [x, z]: XY, direction: f64) -> String {
+    let distance = |at: f64| (at - x) * direction;
+    let mut bottom = z;
+    let mut slope = 0.0_f64;
+    for &[at, ground] in surface {
+        let run = distance(at);
+        if run > 1e-8 && ground < z {
+            bottom = bottom.min(ground);
+            slope = slope.min((ground - z) / run);
+        }
+    }
+    let mut points: Vec<_> = water.iter().copied().filter(|p| distance(p[0]) < -1e-8).collect();
+    points.push([x, z]);
+    if slope < 0.0 {
+        points.push([x + direction * (bottom - z) / slope, bottom]);
+    }
+    let end = if direction > 0.0 { surface.last() } else { surface.first() }.unwrap()[0];
+    if (points.last().unwrap()[0] - end).abs() > 1e-8 {
+        points.push([end, bottom]);
+    }
+    points.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    points.iter().map(|[a, b]| format!("{a}:{b}")).collect::<Vec<_>>().join(";")
+}
+
 pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let (f, k) = (ctx.f, ctx.k);
@@ -154,7 +178,7 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
             v
         }
     };
-    let sec = Section { surface: surface.clone(), columns, units: units.clone(), phreatic: phreatic.clone(), load: req.load, base: sub.base() };
+    let sec = Section { surface: surface.clone(), columns, units: units.clone(), phreatic: stability::Water::new(&surface, phreatic.clone()), load: req.load, base: sub.base() };
     progress(tf!("Kritieke cirkel zoeken ({})…", "Searching the critical circle ({})…", req.method.label()));
     let search = Search { method: req.method, min_depth: req.min_depth, ..Search::default() };
     let main = stability::search(&sec, &search).ok_or_else(|| tr("geen geldige glijcirkel gevonden (doorsnede te kort of te vlak?)", "no valid slip circle found (section too short or too flat?)").to_string())?;
@@ -162,11 +186,12 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     let other = stability::search(&sec, &Search { method: other_method, ..search });
     let crit = main.critical.clone();
     let cut = stability::slices(&sec, &crit.circle, search.slices).ok_or("slices")?;
-    let other_same = stability::factor(&cut.slices, other_method).map(|r| r.0);
+    let other_same = stability::factor(&cut, other_method).map(|r| r.0);
     let x0 = surface[0][0];
     let x1 = surface[surface.len() - 1][0];
     let c = crit.circle;
-    let ztop = (c.zc + 1.0).max(zmax + 2.0).max(main.grid_box[3]);
+    let levels = sec.phreatic.levels;
+    let ztop = (c.zc + 1.0).max(zmax + 2.0).max(main.grid_box[3]).max(levels.map_or(zmax, |l| l[1] + 1.0));
     let zbot = sub.base().max(zmin - 2.0 * (zmax - zmin) - 8.0).min(c.zc - c.r - 1.0);
     let hstep = nice_step(((ztop - zbot) / 8.0).max(0.5));
     let (zlo, zhi) = ((zbot / hstep).floor() * hstep, (ztop / hstep).ceil() * hstep);
@@ -278,12 +303,42 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
         Phreatic::Level(z) => tf!("freatisch vlak {}", "phreatic level {}", nap(*z, 2)),
         Phreatic::Points(_) => tr("freatische lijn opgegeven", "phreatic line given").to_string(),
     };
+    let mut outer = match levels {
+        Some([lo, hi]) if hi - lo < 1e-9 => tf!("buitenwater {} m", "external water {} m", nap(lo, 2)),
+        Some([lo, hi]) => tf!("buitenwater {} tot {} m", "external water {} to {} m", nap(lo, 2), nap(hi, 2)),
+        None => tr("geen buitenwater", "no external water").to_string(),
+    };
+    let mut warning = String::new();
+    let banks = sec.phreatic.banks(&surface);
+    if let Some([left, right]) = &banks {
+        let level = |[lo, hi]: XY| if hi - lo < 1e-9 { nap(lo, 2) } else { format!("{}…{}", nap(lo, 2), nap(hi, 2)) };
+        outer = tf!("buitenwater aan beide kanten, links {} m en rechts {} m", "external water on both sides, left {} m and right {} m", level(left.range), level(right.range));
+    }
+    if let (Phreatic::Level(_), Some([left, right])) = (&req.phreatic, banks) {
+        let args = api::Args::of_a_line(opt.typed.as_deref().unwrap_or_default());
+        let options = args.spelled_without(&["ID", "FREATISCH", "LIJN", "AS", "STATION", "LINKS", "RECHTS", "PLAATS"]);
+        let handle = api::handle_text(line);
+        let place = match req.place {
+            Place::Line(_) => format!("LIJN={handle}"),
+            Place::Axis { station, left, right, .. } => format!("AS={handle} STATION={station} LINKS={left} RECHTS={right}"),
+        };
+        let command = |shore, direction| format!("CIV_SLOPE_STABILITY {place} {options} FREATISCH={}", one_bank(&surface, &phreatic, shore, direction));
+        let origin = match req.place {
+            Place::Line(_) => tr("links is het begin van je lijn", "left is the start of your line"),
+            Place::Axis { .. } => tr("kijk in de richting van oplopende kilometrering", "look in the direction of increasing station"),
+        };
+        warning = tf!(
+            "Deze F geldt voor {}. Met water aan één kant kan F veel lager zijn. Reken dat door met een van deze regels ({origin}). Ze nemen aan dat het grondwater in een rechte lijn zakt naar het laagste maaiveld aan de andere kant. Hoger grondwater kan F verlagen.\nAlleen links\n{}\nAlleen rechts\n{}\n",
+            "This F is for {}. With water on one side only it can be much lower. To calculate that, run one of these lines ({origin}). They assume groundwater falling in a straight line to the lowest ground on the other side. Higher groundwater can lower F.\nLeft only\n{}\nRight only\n{}\n",
+            outer, command(left.shore, 1.0), command(right.shore, -1.0)
+        );
+    }
     let other_text = match (other_same, other.as_ref()) {
         (Some(o), Some(m)) => tf!("{} op deze cirkel {}, minimum {}", "{} on this circle {}, minimum {}", other_method.label(), num(o, 2), num(m.critical.f, 2)),
         _ => String::new(),
     };
     let notes = [
-        format!("{} · {} · {}", sub.describe(), water_text, if on_design > 0 { tr("ontwerp- en bestaand maaiveld", "design and existing ground") } else { tr("bestaand maaiveld", "existing ground") }),
+        format!("{} · {water_text} · {outer} · {}", sub.describe(), if on_design > 0 { tr("ontwerp- en bestaand maaiveld", "design and existing ground") } else { tr("bestaand maaiveld", "existing ground") }),
         format!("{} · {} {} · {} {}", other_text, cut.slices.len(), tr("lamellen", "slices"), main.tried, tr("cirkels", "circles")),
         disclaimer().to_string(),
     ];
@@ -304,6 +359,7 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     api::note("slice_units", codes);
     api::note("units", serde_json::Value::Object(unit_json));
     api::note("surface", serde_json::to_value(&surface).unwrap_or_default());
+    api::note("external_water", serde_json::json!({"levels": levels, "on_critical_circle": cut.water, "submerged": cut.submerged}));
     api::note("phreatic", serde_json::to_value(&phreatic).unwrap_or_default());
     api::note("load", serde_json::to_value(req.load).unwrap_or_default());
     api::note("soil", sub.describe());
@@ -318,8 +374,9 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     if let Subsoil::Model(m) = &sub {
         api::note("soil_model", m.name.clone());
     }
+    let water_note = if warning.is_empty() { format!("{outer} · ") } else { String::new() };
     Ok(format!(
-        "{title} — {} {} {}, {} {} {}; {} · {} {}. {}",
+        "{warning}{title} — {} {} {}, {} {} {}; {water_note}{} · {} {}. {}",
         tr("cirkel middelpunt", "circle centre"),
         num(c.xc, 1),
         nap(c.zc, 1),

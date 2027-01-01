@@ -97,16 +97,19 @@ pub fn request_crs(layer: &WmsLayer, site_crs: &str) -> String {
 }
 
 pub(crate) fn get_map_url(caps: &WmsCaps, layer: &str, crs: &str, b: [f64; 4], w: u32, h: u32, format: &str) -> String {
-    let v13 = caps.version.starts_with("1.3");
+    map_url(&caps.get_map_url, caps.version.starts_with("1.3"), layer, &caps.styles, crs, b, w, h, format)
+}
+
+pub(super) fn map_url(url: &str, v13: bool, layer: &str, style: &str, crs: &str, b: [f64; 4], w: u32, h: u32, format: &str) -> String {
     let bb = if v13 && northing_first(crs) { [b[1], b[0], b[3], b[2]] } else { b };
     http::with_params(
-        &caps.get_map_url,
+        url,
         &[
             ("SERVICE", "WMS".into()),
             ("VERSION", if v13 { "1.3.0" } else { "1.1.1" }.into()),
             ("REQUEST", "GetMap".into()),
             ("LAYERS", layer.into()),
-            ("STYLES", caps.styles.clone()),
+            ("STYLES", style.into()),
             (if v13 { "CRS" } else { "SRS" }, crs.into()),
             ("BBOX", format!("{},{},{},{}", bb[0], bb[1], bb[2], bb[3])),
             ("WIDTH", w.to_string()),

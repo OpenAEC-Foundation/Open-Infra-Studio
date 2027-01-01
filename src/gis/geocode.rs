@@ -11,13 +11,14 @@ pub struct Hit {
     pub lat: f64,
     pub source: &'static str,
     pub country: String,
+    pub(crate) projected: Option<(String, [f64; 2])>,
     names: Vec<String>,
 }
 
 impl Hit {
     fn new(name: String, place: String, kind: &str, lon: f64, lat: f64, source: &'static str, country: &str) -> Self {
         let label = if place.is_empty() { name.clone() } else { format!("{name}, {place}") };
-        Self { label, name, place, kind: kind.into(), lon, lat, source, country: country.into(), names: Vec::new() }
+        Self { label, name, place, kind: kind.into(), lon, lat, source, country: country.into(), projected: None, names: Vec::new() }
     }
 
     fn words(&self) -> Vec<String> {
@@ -157,34 +158,176 @@ fn nominatim_hit(r: &serde_json::Value) -> Option<Hit> {
     Some(Hit { names, ..hit })
 }
 
-fn parse_coordinates(q: &str) -> Option<Hit> {
-    let is_a_name = |word: &str| ["rd", "x", "y"].iter().any(|name| word.eq_ignore_ascii_case(name));
-    let parts: Vec<f64> = q.split([',', ';', ':', '=', ' ']).filter(|s| !s.is_empty() && !is_a_name(s)).map(|s| s.parse().ok()).collect::<Option<_>>()?;
-    let [a, b] = parts.as_slice() else { return None };
-    if a.abs() <= 90.0 && b.abs() <= 180.0 {
-        return Some(Hit::new(format!("{a}, {b}"), crate::lang::tr("breedtegraad, lengtegraad (WGS 84)", "latitude, longitude (WGS 84)").into(), "coördinaat", *b, *a, tr("invoer", "input"), ""));
-    }
-    let in_the_netherlands = |[x, y]: &[f64; 2]| (0.0..300_000.0).contains(x) && (289_000.0..630_000.0).contains(y);
-    if let Some([a, b]) = [[*a, *b], [*b, *a]].into_iter().find(in_the_netherlands) {
-        let ll = super::crs::transform("EPSG:28992", "EPSG:4326", [a, b]).ok()?;
-        return Some(Hit::new(format!("X {a:.2}  Y {b:.2}"), crate::lang::tr("RD-coördinaat (EPSG:28992)", "RD coordinate (EPSG:28992)").into(), "coördinaat", ll[0], ll[1], tr("invoer", "input"), "nl"));
-    }
-    None
+#[derive(Clone, Copy, PartialEq)]
+enum Axis {
+    X, Y, Longitude, Latitude, Degrees, Number,
 }
 
-pub fn suggest(q: &str) -> Result<Vec<Hit>, String> {
-    if let Some(h) = parse_coordinates(q) {
-        return Ok(vec![h]);
-    }
-    let mut hits = pdok(q, 10)?;
-    rank(&mut hits, q);
-    Ok(tidy(relevant(hits, q), 8, q))
+fn number(text: &str, grouped: bool) -> Option<f64> {
+    let value = if grouped && text.contains('.') {
+        let (whole, fraction) = text.split_once(',').unwrap_or((text, ""));
+        let mut groups = whole.trim_start_matches(['-', '+']).split('.');
+        if !(1..=3).contains(&groups.next()?.len()) || !groups.all(|g| g.len() == 3 && g.bytes().all(|c| c.is_ascii_digit())) || !fraction.bytes().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        format!("{}.{fraction}", whole.replace('.', ""))
+    } else {
+        text.replace(',', ".")
+    };
+    value.parse().ok().filter(|v: &f64| v.is_finite())
 }
 
-pub fn search(q: &str) -> Result<Vec<Hit>, String> {
-    if let Some(h) = parse_coordinates(q) {
-        return Ok(vec![h]);
+fn component(text: &str, grouped: bool) -> Option<(Axis, f64)> {
+    let text = text.trim();
+    let bare = text.trim_start_matches(char::is_alphabetic);
+    let (label, digits) = if bare.len() != text.len() {
+        (&text[..text.len() - bare.len()], bare.trim_start().trim_start_matches(['=', ':']).trim_start())
+    } else {
+        let digits = text.trim_end_matches(char::is_alphabetic);
+        (&text[digits.len()..], digits.trim_end())
+    };
+    let axis = match label {
+        "x" => Axis::X,
+        "y" => Axis::Y,
+        "lat" | "n" | "s" | "z" => Axis::Latitude,
+        "lon" | "e" | "o" | "w" => Axis::Longitude,
+        "" if digits.contains('°') => Axis::Degrees,
+        "" => Axis::Number,
+        _ => return None,
+    };
+    if grouped && !matches!(axis, Axis::X | Axis::Y | Axis::Number) {
+        return None;
     }
+    let mut value = if let Some((degrees, rest)) = digits.split_once('°') {
+        if matches!(axis, Axis::X | Axis::Y) {
+            return None;
+        }
+        let d = number(degrees.trim(), false)?;
+        if rest.trim().is_empty() {
+            d
+        } else {
+            let (minutes, rest) = rest.split_once('\'')?;
+            let m = number(minutes.trim(), false)?;
+            let s = if rest.trim().is_empty() { 0.0 } else { number(rest.trim().strip_suffix('"')?.trim(), false)? };
+            if d.fract() != 0.0 || !(0.0..60.0).contains(&m) || !(0.0..60.0).contains(&s) || m.fract() != 0.0 && s != 0.0 {
+                return None;
+            }
+            (d.abs() + m / 60.0 + s / 3600.0).copysign(d)
+        }
+    } else {
+        number(digits, grouped)?
+    };
+    if matches!(label, "n" | "e" | "o") && value.is_sign_negative() {
+        return None;
+    }
+    if matches!(label, "s" | "w" | "z") {
+        value = -value.abs();
+    }
+    Some((axis, value))
+}
+
+fn grid_unit(system: &str) -> &'static str {
+    let unit = super::crs::plane_unit_in_metres(system);
+    if unit == 1.0 { "m" } else { super::units::foot_name(unit).unwrap_or("") }
+}
+
+fn projected([x, y]: [f64; 2], system: &str) -> Option<Hit> {
+    use super::crs;
+    let info = crs::known(system)?;
+    if crs::is_geographic(system) {
+        return None;
+    }
+    let [lon, lat] = crs::transform(system, "EPSG:4326", [x, y]).ok()?;
+    if !crs::reaches(system, lon, lat) {
+        return None;
+    }
+    let country = if system == "EPSG:28992" { "nl" } else { "" };
+    let unit = grid_unit(system);
+    let mut hit = Hit::new(format!("X {x}  Y {y}  {unit}"), format!("{system} · {}", info.name), "coördinaat", lon, lat, tr("invoer", "input"), country);
+    hit.projected = Some((info.code, [x, y]));
+    Some(hit)
+}
+
+fn lookup(q: &str, system: &str, addresses: impl FnOnce(&str) -> Result<Vec<Hit>, String>) -> Result<Vec<Hit>, String> {
+    use Axis::*;
+    let text = q.trim().to_ascii_lowercase().replace(['º', '˚'], "°").replace(['′', '’', '‘'], "'").replace(['″', '”', '“'], "\"").replace("''", "\"");
+    let rd = text.strip_prefix("rd").filter(|s| !s.starts_with(char::is_alphabetic));
+    let input = rd.map_or(text.as_str(), |s| s.trim_start_matches([' ', ':', '=']));
+    let (input, place) = match input.split_once(", ") {
+        Some((xy, place)) if place.contains(" · ") || place == "wgs 84 (epsg:4326)" => (xy, Some(place)),
+        _ => (input, None),
+    };
+    let xy = input.trim_end_matches(|c: char| c.is_alphabetic() || c.is_whitespace());
+    let suffix = input[xy.len()..].trim();
+    let unit = !suffix.is_empty() && (suffix == "m" || suffix.eq_ignore_ascii_case(grid_unit(system)));
+    let input = if unit { xy } else { input };
+    let separator = |c: char| c.is_whitespace() || matches!(c, ',' | ';' | ':' | '=');
+    let mut labels = input.split(|c: char| !c.is_alphabetic());
+    if !input.contains(separator) || !input.contains(|c: char| c.is_ascii_digit())
+        || labels.any(|w| !matches!(w, "" | "x" | "y" | "lat" | "lon" | "n" | "s" | "z" | "e" | "o" | "w")) {
+        return addresses(q);
+    }
+    let grids: &[&str] = if rd.is_some() || system == "EPSG:28992" { &["EPSG:28992"] } else { &[system, "EPSG:28992"] };
+    let mut hits = Vec::new();
+    let mut add = |hit: Hit| {
+        if place.is_none_or(|p| hit.place.eq_ignore_ascii_case(p)) && !hits.iter().any(|old: &Hit| old.label == hit.label) {
+            hits.push(hit);
+        }
+    };
+    for grouped in [false, true] {
+        if grouped && !input.contains('.') {
+            continue;
+        }
+        for (i, sep) in input.rmatch_indices(separator) {
+            let Some((first, a)) = component(&input[..i], grouped) else { continue };
+            let Some((second, b)) = component(&input[i + sep.len()..], grouped) else { continue };
+            let orders = [([a, b], first, second), ([b, a], second, first)];
+            if rd.is_none() && !unit && !grouped {
+                for ([lat, lon], north, east) in orders {
+                    if matches!(north, Latitude | Degrees | Number) && matches!(east, Longitude | Degrees | Number) && lat.abs() <= 90.0 && lon.abs() <= 180.0 {
+                        add(Hit::new(format!("lat {lat}°  lon {lon}°"), "WGS 84 (EPSG:4326)".into(), "coördinaat", lon, lat, tr("invoer", "input"), ""));
+                    }
+                }
+            }
+            for &grid in grids {
+                if unit && !suffix.eq_ignore_ascii_case(grid_unit(grid)) {
+                    continue;
+                }
+                for (xy, x, y) in orders {
+                    if matches!(x, X | Number) && matches!(y, Y | Number) {
+                        if let Some(hit) = projected(xy, grid) {
+                            add(hit);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let road = text.strip_prefix(['n', 'e', 's', 'w', 'o', 'z']);
+    if hits.is_empty() || road.is_some_and(|s| s.chars().all(|c| c.is_ascii_digit() || c.is_whitespace() || matches!(c, '.' | ','))) {
+        let mut places = match addresses(q) {
+            Err(_) if !hits.is_empty() => return Ok(hits),
+            result => result?,
+        };
+        places.extend(hits);
+        return Ok(places);
+    }
+    Ok(hits)
+}
+
+pub fn suggest(q: &str, system: &str) -> Result<Vec<Hit>, String> {
+    lookup(q, system, |q| {
+        let mut hits = pdok(q, 10)?;
+        rank(&mut hits, q);
+        Ok(tidy(relevant(hits, q), 8, q))
+    })
+}
+
+pub fn search(q: &str, system: &str) -> Result<Vec<Hit>, String> {
+    lookup(q, system, addresses)
+}
+
+fn addresses(q: &str) -> Result<Vec<Hit>, String> {
     let (nl, world) = std::thread::scope(|s| {
         let a = s.spawn(|| pdok(q, 8));
         let b = s.spawn(|| nominatim(q));
@@ -318,12 +461,39 @@ mod tests {
 
     #[test]
     fn coordinates_lat_lon_and_rd() {
-        let h = parse_coordinates("51.814, 4.660").unwrap();
+        let h = &search("51.814, 4.660", "EPSG:3857").unwrap()[0];
         assert_eq!((h.lat, h.lon), (51.814, 4.660));
-        let rd = parse_coordinates("104885 425320").unwrap();
+        let rd = &search("104885 425320", "EPSG:28992").unwrap()[0];
         assert!((rd.lat - 51.8143).abs() < 0.001 && (rd.lon - 4.6604).abs() < 0.001, "{rd:?}");
         assert_eq!(rd.kind, "coördinaat");
-        assert!(parse_coordinates("Dordrecht").is_none());
+        let rd_in_another_grid = search("RD 104.885,00; 425.320,00", "EPSG:3857").unwrap();
+        assert_eq!(rd_in_another_grid.len(), 1);
+        assert_eq!(rd_in_another_grid[0].projected, rd.projected);
+        let labelled = search("Y 425320 X 104885", "EPSG:3857").unwrap();
+        assert_eq!(labelled.len(), 2);
+        assert_eq!(labelled[1].projected, rd.projected);
+        let edited = suggest(&labelled[1].label.replace("104885", "104886"), "EPSG:3857").unwrap();
+        assert_eq!(edited.len(), 1);
+        assert_eq!(edited[0].projected, Some(("EPSG:28992".to_owned(), [104886.0, 425320.0])));
+        let xy = suggest("Y=51 X=4", "EPSG:3857").unwrap();
+        assert_eq!(xy.len(), 1);
+        assert_eq!(xy[0].projected, Some(("EPSG:3857".to_owned(), [4.0, 51.0])));
+        let dms = search("4°39′36″E 51°48′50.4″N", "EPSG:3857").unwrap();
+        assert_eq!(dms.len(), 1);
+        assert!((dms[0].lat - h.lat).abs() < 1e-10 && (dms[0].lon - h.lon).abs() < 1e-10);
+    }
+
+    #[test]
+    fn a_road_with_a_hectometre_is_also_found_when_it_looks_like_coordinates() {
+        let road = |q: &str| Ok(vec![Hit::new(q.into(), String::new(), "weg", 5.8, 52.3, "PDOK", "nl")]);
+        for q in ["Dordrecht", "10001", "N 201", "N201 12,5"] {
+            let hits = lookup(q, "EPSG:28992", road).unwrap();
+            assert_eq!(hits.len(), 1);
+            assert_eq!(hits[0].source, "PDOK");
+        }
+        let hits = lookup("N50 12.3", "EPSG:28992", road).unwrap();
+        assert_eq!(hits[0].source, "PDOK");
+        assert_eq!((hits[1].lat, hits[1].lon), (50.0, 12.3));
     }
 
     #[test]

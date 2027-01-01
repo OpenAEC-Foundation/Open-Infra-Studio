@@ -74,6 +74,12 @@ const SETTINGS: &[&str] = &[
 ];
 
 impl Args {
+    pub fn line_with(&self, command: &str, key: &str, value: &str, without: &[&str]) -> String {
+        let mut kept: BTreeMap<String, String> = self.kv.iter().filter(|(k, _)| !without.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+        kept.insert(key.into(), value.into());
+        format!("{command} {}", spelled(&kept))
+    }
+
     pub fn keys(&self) -> impl Iterator<Item = &str> { self.kv.keys().map(String::as_str) }
     pub fn parse(s: &str) -> Args {
         let (s, chosen) = s.split_once(CHOSEN_FILE).map_or((s, None), |(before, file)| (before, Some(file.trim_start())));
@@ -344,16 +350,21 @@ pub fn run(label: &str, f: impl FnOnce() -> Result<String, String>) -> (Result<S
 }
 
 const HEIGHT_UNIT: &str = "hoogte_eenheid_melding";
+pub const POINT_CLASSES: &str = "punten_per_klasse";
 pub const OLDER_EDITION: &str = "ahn_editie_melding";
+pub const LEFT_EMPTY: &str = "ahn_leeg_melding";
 
 fn with_notes_from(mut message: String, data: &Map<String, Value>) -> String {
-    for note in ["hoogtereferentie_melding", HEIGHT_UNIT, OLDER_EDITION].iter().filter_map(|k| data.get(*k)?.as_str()) {
+    for note in ["hoogtereferentie_melding", HEIGHT_UNIT, LEFT_EMPTY, POINT_CLASSES].iter().filter_map(|k| data.get(*k)?.as_str()) {
         if !message.contains(note) {
             message.push(' ');
             message.push_str(note);
         }
     }
-    message
+    match data.get(OLDER_EDITION).and_then(Value::as_str) {
+        Some(edition) if !message.contains(edition) => format!("{edition} {message}"),
+        _ => message,
+    }
 }
 
 pub fn note_height_unit(unit: &crate::gis::crs::HeightUnit) {

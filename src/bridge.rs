@@ -3701,7 +3701,13 @@ impl ImportRecord {
     }
 
     fn those_readable() -> Result<Vec<ImportRecord>, String> {
-        Ok(Self::each()?.into_iter().flatten().collect())
+        let mut records: Vec<_> = Self::each()?.into_iter().flatten().collect();
+        for record in records.iter_mut().filter(|r| r.source.starts_with("WFS-") && r.asked.len() == 1) {
+            if let (Some(service), Some(layer)) = (&mut record.service, record.asked.keys().next()) {
+                crate::gis::servers::original_wfs_service(service, layer);
+            }
+        }
+        Ok(records)
     }
 
     fn id_beside(first: Handle) -> String {
