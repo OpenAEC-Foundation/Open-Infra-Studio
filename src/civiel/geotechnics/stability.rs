@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::Serialize;
 
 use super::soil::{Params, GAMMA_W};
@@ -43,6 +45,7 @@ pub struct Load {
 pub struct Section {
     pub surface: Vec<[f64; 2]>,
     column_ends: Vec<(f64, Vec<SBand>)>,
+    boundaries: Vec<Vec<[f64; 2]>>,
     pub units: Vec<Params>,
     pub phreatic: Water,
     pub load: Option<Load>,
@@ -65,6 +68,32 @@ fn interp(line: &[[f64; 2]], x: f64) -> Option<f64> {
     Some(if d.abs() < 1e-12 { b[1] } else { a[1] + (b[1] - a[1]) * (x - a[0]) / d })
 }
 
+fn layer_boundaries(columns: &[(f64, Vec<SBand>)]) -> Vec<Vec<[f64; 2]>> {
+    let mut lines: BTreeMap<(usize, usize), Vec<[f64; 2]>> = BTreeMap::new();
+    for (x, bands) in columns {
+        let mut seen = BTreeMap::new();
+        for band in bands.iter().rev() {
+            let nth = seen.entry(band.unit).and_modify(|n| *n += 1).or_insert(0);
+            lines.entry((band.unit, *nth)).or_default().push([*x, band.bottom]);
+        }
+    }
+    lines.into_values().collect()
+}
+
+fn distance(line: &[[f64; 2]], [x, z]: [f64; 2]) -> f64 {
+    let to = |[a, b]: [f64; 2]| (x - a).hypot(z - b);
+    let (first, last) = (line[0], line[line.len() - 1]);
+    let ends = to([x.min(first[0]), first[1]]).min(to([x.max(last[0]), last[1]]));
+    line.windows(2)
+        .map(|pair| {
+            let (dx, dz) = (pair[1][0] - pair[0][0], pair[1][1] - pair[0][1]);
+            let along = ((x - pair[0][0]) * dx + (z - pair[0][1]) * dz) / (dx * dx + dz * dz);
+            let t = along.clamp(0.0, 1.0);
+            to([pair[0][0] + t * dx, pair[0][1] + t * dz])
+        })
+        .fold(ends, f64::min)
+}
+
 impl Section {
     pub fn ground(&self, x: f64) -> f64 {
         interp(&self.surface, x).unwrap_or(0.0)
@@ -84,6 +113,7 @@ impl Section {
         }
         corners.push(*surface.last().unwrap());
         let phreatic = Water::new(&corners, line);
+        let boundaries = layer_boundaries(&columns);
         let mut columns = columns.into_iter().peekable();
         let mut ends: Vec<(f64, Vec<SBand>)> = Vec::new();
         while let Some((x, mut bands)) = columns.next() {
@@ -97,7 +127,7 @@ impl Section {
                 ends.push((right, bands));
             }
         }
-        Self { surface: corners, column_ends: ends, units, phreatic, load, base }
+        Self { surface: corners, column_ends: ends, boundaries, units, phreatic, load, base }
     }
 
     fn column(&self, x: f64) -> &[SBand] {
@@ -649,44 +679,62 @@ pub fn search(sec: &Section, s: &Search) -> Option<Outcome> {
     if face_top > zmin {
         levels.extend((0..6).map(|i| zmin + (face_top - zmin) * (i as f64 + 0.5) / 6.0));
     }
-    for (_, col) in &sec.column_ends {
-        for b in col {
-            if b.bottom < zmax && b.bottom > deepest {
-                levels.push(b.bottom - 0.01);
-            }
-        }
-    }
     levels.sort_by(|a, b| b.total_cmp(a));
     levels.dedup_by(|a, b| (*a - *b).abs() < 0.02);
-    let mut starts = vec![[None, None]; levels.len()];
+    let tangents = levels.len() + sec.boundaries.len();
+    let mut starts = vec![[None, None]; tangents];
     let mut tried = 0;
     let mut grid = Vec::new();
-    for i in 0..s.nx {
+    let centres_at = |i: usize| {
         let xc = gx0 + (gx1 - gx0) * i as f64 / (s.nx - 1).max(1) as f64;
+        let mut best = vec![[None, None]; tangents];
+        let mut lowest = Vec::new();
+        let mut tried = 0;
         for j in 0..s.nz {
             let zc = gz0 + (gz1 - gz0) * j as f64 / (s.nz - 1).max(1) as f64;
+            let at_levels = levels.iter().map(|zt| zc - zt);
+            let at_boundaries = sec.boundaries.iter().map(|line| distance(line, [xc, zc]) + 0.01);
             let mut here = f64::INFINITY;
-            for (zt, [left, right]) in levels.iter().zip(&mut starts) {
+            for (r, [left, right]) in at_levels.chain(at_boundaries).zip(&mut best) {
+                if zc - r <= deepest - 0.01 {
+                    continue;
+                }
                 tried += 1;
-                if let Some(t) = evaluate(sec, &Circle { xc, zc, r: zc - zt }, s, s.method) {
+                if let Some(t) = evaluate(sec, &Circle { xc, zc, r }, s, s.method) {
                     here = here.min(t.f);
                     keep_lower(if t.direction > 0.0 { left } else { right }, t);
                 }
             }
             if here.is_finite() {
-                grid.push([xc, zc, here]);
+                lowest.push([xc, zc, here]);
             }
         }
-    }
+        (best, lowest, tried)
+    };
+    let workers = crate::cores::count().min(8);
+    crate::cores::in_order(s.nx, workers, || &centres_at, |(best, lowest, more)| {
+        for (start, found) in starts.iter_mut().flatten().zip(best.into_iter().flatten()) {
+            if let Some(t) = found {
+                keep_lower(start, t);
+            }
+        }
+        grid.extend(lowest);
+        tried += more;
+        true
+    });
     let steps = [(gx1 - gx0) / (s.nx - 1).max(1) as f64, (gz1 - gz0) / (s.nz - 1).max(1) as f64, (zmin - deepest) / s.tangents.max(2) as f64];
     let mut minima = [None, None];
-    for pair in starts {
-        for (start, best) in pair.into_iter().zip(&mut minima) {
-            if let Some(t) = start {
-                keep_lower(best, refine(sec, s, t, steps, &mut tried));
-            }
-        }
-    }
+    let starts: Vec<(usize, Trial)> = starts.into_iter().flat_map(|pair| pair.into_iter().enumerate()).filter_map(|(side, start)| Some((side, start?))).collect();
+    let refined = |i: usize| {
+        let (side, start) = &starts[i];
+        let mut tried = 0;
+        (*side, refine(sec, s, start.clone(), steps, &mut tried), tried)
+    };
+    crate::cores::in_order(starts.len(), workers, || &refined, |(side, trial, more)| {
+        keep_lower(&mut minima[side], trial);
+        tried += more;
+        true
+    });
     let [left, right] = minima;
     let critical = left.iter().chain(&right).min_by(|a, b| a.f.total_cmp(&b.f))?.clone();
     Some(Outcome { critical, left, right, grid, grid_box: [gx0, gz0, gx1, gz1], tried })

@@ -322,10 +322,11 @@ narrower slices near steep ends. The report gives the actual count.
      height difference of the section.
 2. **Radii.** For every centre, circles tangent to 16 levels from just below
    the lowest ground down to 2 H + 5 m deeper (or the model base), and to six
-   levels within the slope height (slips in the slope face). Circles tangent
-   to **every layer boundary** in that range are added.
-3. **Refinement.** At each tangent level, take the best circle in each
-   sliding direction. Refine each of these circles separately, keeping
+   levels within the slope height (slips in the slope face). One circle
+   touching **each layer boundary** is added, also where that boundary slopes
+   or bends.
+3. **Refinement.** At each tangent level and each layer boundary, take the
+   best circle in each sliding direction. Refine each of these circles separately, keeping
    its direction. First vary centre x, centre z and the tangent level one
    at a time. Then vary the curvature through the two ground crossings by
    moving the centre along the perpendicular bisector of their chord and
