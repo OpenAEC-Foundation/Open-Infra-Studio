@@ -1153,6 +1153,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 let r = t.record.as_ref().ok_or("record")?;
                 let mut d = d.clone();
                 let mut columns = place::source_columns(&form, layer, &kept_features[outcome.things[*j].row]);
+                columns.retain(|name, value| !r.columns_left_out().any(|(left_out, bytes)| left_out == name && value.to_string().len() == bytes));
                 for (name, old) in r.source_columns() {
                     let new = columns.remove(name).unwrap_or_default();
                     if old != &new { d.columns.push((name.clone(), old.clone(), new)); }
@@ -2115,6 +2116,7 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
             origin.more = place::origin_details(&g.form, &g.layer, &g.features[g.things[j].row]);
         }
     }
+    r.leave_out_columns_that_do_not_fit(id, &kind)?;
     if reshape || take_model {
         patch.push(Patch { property: change::SHAPE.into(), layer: Layer::Supplied, old: None, new: Some(Value::Text("source".into())) });
     }
@@ -2223,6 +2225,7 @@ fn placed_new(here: &Here, g: &Group, j: usize, id: Uuid, origin: Origin, looks:
     let t = &g.things[j];
     let kind = here.kinds.get(&t.kind).cloned().ok_or_else(|| format!("{} · {}", t.kind, tr("de soort staat niet in de tekening", "the kind is not in the drawing")))?;
     let mut r = place::record_of(&kind, t, origin);
+    r.leave_out_columns_that_do_not_fit(id, &kind)?;
     let built = build(&kind, id, &mut r, g, j, looks, borders)?;
     let mut layers = vec![built.layer];
     let mut adds: Vec<EntityType> = built.shapes.into_iter().map(|(_, _, e)| e).collect();
@@ -2365,6 +2368,7 @@ fn take_over(first: &FirstLook<Option<Look>>, a: &Args) -> Result<(Json, String)
     }
     let failed_says = (!failed.is_empty()).then(|| format!(" {}: {}: {}{}", tr("Niet overgenomen", "Not taken over"), objects(failed.len()), failed.iter().take(5).cloned().collect::<Vec<_>>().join("; "), if failed.len() > 5 { " …" } else { "" }));
     let heights_say = (!own_heights.is_empty()).then(|| format!(" {}: {}{}.", tr("Een eigen hoogte blijft in zijn eigen referentievlak", "A height of your own stays relative to its own reference"), own_heights.iter().take(5).cloned().collect::<Vec<_>>().join("; "), if own_heights.len() > 5 { " …" } else { "" }));
+    let left_out_says = place::columns_left_out(writes.iter().filter_map(|w| w.record.as_ref())).map(|said| format!(" {said}"));
     let kept_says = (kept_their_kind > 0).then(|| format!(" {}: {}. {}", tr("Houdt zijn soort, omdat een waarde van jou niet in de nieuwe past", "Keeps its kind, because a value of yours does not fit the new one"), objects(kept_their_kind), tr("KIES=bron laat die waarde los.", "CHOOSE=source lets go of that value.")));
     if writes.is_empty() {
         let mut says = if asked > 0 {
@@ -2500,6 +2504,7 @@ fn take_over(first: &FirstLook<Option<Look>>, a: &Args) -> Result<(Json, String)
         says.push('.');
     }
     says.push_str(heights_say.as_deref().unwrap_or_default());
+    says.push_str(left_out_says.as_deref().unwrap_or_default());
     says.push_str(kept_says.as_deref().unwrap_or_default());
     says.push_str(failed_says.as_deref().unwrap_or_default());
     Ok(followed.tell(json!({"failed": failed, "taken": n, "new": new_n, "changed": changed_n, "gone": gone_n, "renewed": renewed_n, "asked": asked, "change": seq, "deliveries": rows.deliveries(), "released": released, "added_bytes": added_bytes, "released_bytes": released_bytes, "ms": started.elapsed().as_millis() as u64, "timings": {"read_ms": read_ms, "build_ms": built_ms - read_ms, "write_ms": started.elapsed().as_millis() as u64 - built_ms}, "says": says}), says))

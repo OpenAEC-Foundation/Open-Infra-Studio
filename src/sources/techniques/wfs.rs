@@ -487,7 +487,7 @@ impl Features<'_> {
                 .ok_or_else(|| tr("antwoord zonder features", "answer without features").to_owned())?;
             return Ok((features, matched, returned));
         }
-        let page = gml::read_columns(&http::decode_text(fetched.body), &*self.metres, self.server.shape(), self.server.kept_columns())?;
+        let page = gml::read_columns(&http::decode_text(fetched.body), &*self.metres, self.server.shape(), self.server.repeats())?;
         let mut features = page.features;
         for feature in &mut features {
             if let Some(properties) = feature["properties"].as_object_mut() {
