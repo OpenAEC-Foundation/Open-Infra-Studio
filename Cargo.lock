@@ -1978,16 +1978,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
-name = "hiera"
-version = "0.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "78d34cad8728055ccc8094c0d4de0d44dc480a3d271f0e28eec8066d86f9063b"
-dependencies = [
- "bytes",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "html5ever"
 version = "0.40.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2013,19 +2003,6 @@ name = "httparse"
 version = "1.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
-
-[[package]]
-name = "i3s"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ab51b61da0628a97adce2a782623e98a0df1a9f58fcb1d7d1c905dcc7a7b65c5"
-dependencies = [
- "hiera",
- "log",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
 
 [[package]]
 name = "i_float"
@@ -3209,7 +3186,6 @@ dependencies = [
  "half",
  "hex",
  "html5ever",
- "i3s",
  "i_overlay",
  "image",
  "las",
