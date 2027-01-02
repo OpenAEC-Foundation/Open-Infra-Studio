@@ -140,6 +140,10 @@ const NO_PERSON: &[&str] = &[
     "netz", "netze", "eau", "eaux", "stadtwerke", "public", "national", "royal", "university", "school", "church", "private", "unknown", "onbekend", "weg", "straat", "street", "road", "pipe",
     "leiding", "put",
 ];
+const BEFORE_A_STREET_NAME: &[&str] = &["rue", "place", "avenue", "boulevard", "allee", "quai", "square", "impasse", "chemin", "pont", "ecole", "via", "piazza", "calle", "plaza"];
+const STREETS: &[&str] = &["avenue", "lane", "drive", "square", "bridge", "crescent", "park"];
+const STREET_ENDINGS: &[&str] = &["straat", "laan", "weg", "plein", "kade", "gracht", "singel", "plantsoen", "strasse", "straße", "platz", "allee", "gasse"];
+const DEGREES: &[&str] = &["Dr", "Drs", "Ir", "Ing", "Prof", "Mr", "Jhr"];
 const LONGEST_NAME: usize = 6;
 
 fn is_initials(word: &str) -> bool {
@@ -156,8 +160,12 @@ fn begins_with_a_name(words: &[&str], after_a_title: bool) -> bool {
     let (mut names, mut initials) = (0, false);
     for written in words.iter().take(LONGEST_NAME) {
         let word = written.trim_matches([',', ';', '(', ')']);
-        if NO_PERSON.contains(&tokens(word).concat().as_str()) {
+        let plain = tokens(word).concat();
+        if NO_PERSON.contains(&plain.as_str()) || STREETS.contains(&plain.as_str()) || STREET_ENDINGS.iter().any(|ending| plain.ends_with(ending)) {
             return false;
+        }
+        if DEGREES.contains(&word.trim_end_matches('.')) {
+            continue;
         }
         if is_initials(word) {
             initials = true;
@@ -179,7 +187,8 @@ fn names_a_person(text: &str) -> bool {
         let word = written.trim_matches(['.', ',', ':', ';', '(', ')', '-']);
         let title = TITLES.contains(&word);
         let role = ROLES.contains(&tokens(word).concat().as_str()) && !written.ends_with('.');
-        (title || role) && !written.ends_with([',', ';']) && begins_with_a_name(&words[at + 1..], title)
+        let in_a_street_name = at > 0 && BEFORE_A_STREET_NAME.contains(&tokens(words[at - 1]).concat().as_str());
+        (title || role) && !in_a_street_name && !written.ends_with([',', ';']) && begins_with_a_name(&words[at + 1..], title)
     })
 }
 
@@ -238,9 +247,10 @@ pub(crate) fn leave_out(form: &Form, layer: &str, rows: &mut [Json]) -> Vec<Stri
     let Some(meaning) = form.meaning(layer) else { return notes };
     for field in meaning.fields_read() {
         let chosen_as_number = meaning.identifier.contains(&field);
+        let names_a_plant = meaning.properties.get("species").is_some_and(|species| species.fields().contains(&field));
         let mut count = 0;
         for value in rows.iter_mut().filter_map(|row| row.get_mut("properties")?.get_mut(&field)) {
-            let personal = if chosen_as_number { contains_address(value) } else { tells_of_a_person(value) };
+            let personal = contains_address(value) || !chosen_as_number && in_any_text(value, if names_a_plant { &has_phone } else { &has_phone_or_name });
             if personal {
                 *value = Json::Null;
                 count += 1;
