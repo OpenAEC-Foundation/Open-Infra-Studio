@@ -98,11 +98,20 @@ pub(super) struct Layer {
     checked: Option<bool>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct LayerSet {
     layers: Vec<Layer>,
     base: String,
 }
+
+impl LayerSet {
+    fn of(saved: &serde_json::Value) -> Option<Self> {
+        let set = Self::deserialize(saved).ok()?;
+        (!set.layers.is_empty() && set.layers.iter().all(|layer| layer.typical <= soil::TABLE.len())).then_some(set)
+    }
+}
+
+type Sets = BTreeMap<String, serde_json::Value>;
 
 #[derive(Clone)]
 pub(super) struct Form {
@@ -114,7 +123,7 @@ pub(super) struct Form {
     pub line: Option<Handle>,
     pub selected: usize,
     pub known: Values,
-    sets: BTreeMap<String, LayerSet>,
+    sets: Result<Sets, String>,
     pub set: usize,
     pub profile: Option<Arc<Profile>>,
     pub older: Vec<String>,
@@ -169,11 +178,17 @@ fn sets_file() -> PathBuf {
     crate::gis::servers::config_dir().join("slope-layers.json")
 }
 
-fn read_sets() -> BTreeMap<String, LayerSet> {
-    std::fs::read_to_string(sets_file()).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+fn read_sets() -> Result<Sets, String> {
+    let file = sets_file();
+    let unreadable = |why: String| tf!("{} is niet te lezen ({why}). Herstel dat bestand of haal het weg.", "{} cannot be read ({why}). Repair or remove that file.", file.display());
+    match std::fs::read_to_string(&file) {
+        Ok(text) => serde_json::from_str(&text).map_err(|e| unreadable(e.to_string())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Sets::new()),
+        Err(e) => Err(unreadable(e.to_string())),
+    }
 }
 
-fn write_sets(sets: &BTreeMap<String, LayerSet>) -> Result<(), String> {
+fn write_sets(sets: &Sets) -> Result<(), String> {
     let text = serde_json::to_string_pretty(sets).map_err(|e| e.to_string())?;
     let file = sets_file();
     let fresh = file.with_extension("new");
@@ -182,11 +197,6 @@ fn write_sets(sets: &BTreeMap<String, LayerSet>) -> Result<(), String> {
 
 pub(super) fn typical_names() -> Vec<String> {
     std::iter::once(tr("kies…", "choose…").to_string()).chain(soil::TABLE.iter().map(|r| r.label().to_string())).collect()
-}
-
-fn strength_of(row: &soil::Row) -> [f64; 4] {
-    let p = row.params();
-    [p.gamma, p.gamma_sat, p.c, p.phi]
 }
 
 impl Layer {
@@ -233,7 +243,7 @@ impl Layer {
 
     pub fn is_estimated(&self) -> bool {
         let Some(row) = self.row() else { return false };
-        let untouched = || self.fields[STRENGTH..].iter().zip(strength_of(row)).any(|(field, v)| value(field) == Some(v));
+        let untouched = || self.fields[STRENGTH..].iter().zip(row.params().strength()).any(|(field, v)| value(field) == Some(v));
         self.checked.map_or_else(untouched, |checked| !checked)
     }
 
@@ -248,7 +258,7 @@ impl Layer {
         if name_was_filled_in {
             self.fields[0] = row.label().into();
         }
-        for (field, v) in self.fields[STRENGTH..].iter_mut().zip(strength_of(row)) {
+        for (field, v) in self.fields[STRENGTH..].iter_mut().zip(row.params().strength()) {
             *field = typed(v);
         }
         self.checked = None;
@@ -260,17 +270,7 @@ impl Layer {
         for (v, field) in values.iter_mut().zip(&self.fields[STRENGTH..]) {
             *v = value(field).ok_or_else(missing)?;
         }
-        let [gamma, sat, c, phi] = values;
-        if gamma <= 0.0 || sat < gamma {
-            return Err(tr("γ moet groter zijn dan 0 en γsat minstens γ", "γ must be above 0 and γsat at least γ").into());
-        }
-        if c < 0.0 || !(0.0..90.0).contains(&phi) {
-            return Err(tr("c' mag niet negatief zijn en φ' ligt tussen 0 en 90°", "c' cannot be negative and φ' lies between 0 and 90°").into());
-        }
-        if c == 0.0 && phi == 0.0 {
-            return Err(soil::no_strength().into());
-        }
-        Ok(values)
+        soil::unfit_for_a_slip_circle(values).map_or(Ok(values), |why| Err(why.into()))
     }
 }
 
@@ -616,17 +616,22 @@ impl Form {
         Ok((options, profile, request))
     }
 
-    pub fn set_names(&self) -> Vec<String> {
-        self.sets.keys().cloned().collect()
+    pub fn set_names(&self) -> Result<Vec<String>, String> {
+        self.sets.as_ref().map(|sets| sets.keys().cloned().collect()).map_err(String::clone)
     }
 
     pub fn open_set(&mut self) {
-        let Some((name, set)) = self.sets.iter().nth(self.set) else { return };
+        let Some((name, saved)) = self.sets.iter().flatten().nth(self.set) else { return };
+        let Some(set) = LayerSet::of(saved) else {
+            self.failed = Some(tf!("De bewaarde lagen {name} zijn onvolledig of horen bij een andere versie. Ze zijn niet geopend.", "The saved layers {name} are incomplete or belong to another version. They were not opened."));
+            return;
+        };
         self.inputs.texts.insert("set_name", name.clone());
-        self.inputs.texts.insert("base", set.base.clone());
-        self.inputs.layers = set.layers.clone();
+        self.inputs.texts.insert("base", set.base);
+        self.inputs.layers = set.layers;
         self.selected = 0;
         self.layers_are_given_here();
+        self.next_run();
     }
 
     pub fn save_set(&mut self) {
@@ -635,24 +640,29 @@ impl Form {
             self.failed = Some(tr("Geef de lagen een naam om ze te bewaren.", "Name these layers to save them.").into());
             return;
         }
-        let mut sets = read_sets();
-        sets.insert(name.clone(), LayerSet { layers: self.inputs.layers.clone(), base: self.text("base").into() });
-        self.keep_sets(sets);
-        self.set = self.sets.keys().position(|n| *n == name).unwrap_or(0);
+        let set = LayerSet { layers: self.inputs.layers.clone(), base: self.text("base").into() };
+        self.change_sets(|sets| {
+            sets.insert(name.clone(), serde_json::json!(set));
+        });
+        self.set = self.sets.iter().flatten().position(|(n, _)| *n == name).unwrap_or(0);
     }
 
     pub fn remove_set(&mut self) {
-        let Some(name) = self.sets.keys().nth(self.set).cloned() else { return };
-        let mut sets = read_sets();
-        sets.remove(&name);
-        self.keep_sets(sets);
+        let Some(name) = self.sets.iter().flatten().nth(self.set).map(|(name, _)| name.clone()) else { return };
+        self.change_sets(|sets| {
+            sets.remove(&name);
+        });
         self.set = 0;
     }
 
-    fn keep_sets(&mut self, sets: BTreeMap<String, LayerSet>) {
-        match write_sets(&sets) {
-            Ok(()) => {
-                self.sets = sets;
+    fn change_sets(&mut self, change: impl FnOnce(&mut Sets)) {
+        let changed = read_sets().and_then(|mut sets| {
+            change(&mut sets);
+            write_sets(&sets).map(|()| sets)
+        });
+        match changed {
+            Ok(sets) => {
+                self.sets = Ok(sets);
                 self.failed = None;
             }
             Err(why) => self.failed = Some(tf!("Bewaren is niet gelukt: {why}", "Could not save: {why}")),

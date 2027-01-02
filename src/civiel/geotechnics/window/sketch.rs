@@ -8,10 +8,11 @@ use crate::hoogte::nap;
 use crate::lang::tr;
 
 pub(super) const SIZE: [f32; 2] = [460.0, 204.0];
-pub(super) const WARNINGS: [(&str, usize); 2] = [("warnings", 2), ("many_warnings", MOST_WARNINGS)];
+pub(super) const WARNINGS: [(&str, usize); 3] = [("warnings", 2), ("many_warnings", 4), ("most_warnings", MOST_WARNINGS)];
 pub(super) const WARNING_WIDTH: f32 = 920.0;
 pub(super) const WARNING_HEIGHT: f32 = 16.0;
-const MOST_WARNINGS: usize = 4;
+const MOST_WARNINGS: usize = 8;
+const WARNING_ON_ONE_LINE: usize = 160;
 const LEFT: f64 = 40.0;
 const BOTTOM: f64 = 18.0;
 const TOP: f64 = 8.0;
@@ -77,7 +78,19 @@ fn text(at: [f32; 2], text: String, size: f32, color: [u8; 3]) -> Mark {
     Mark::Text { at, text, size, color: Some(color) }
 }
 
-pub(super) fn warnings(mut lines: Vec<String>) -> Vec<Mark> {
+fn wrapped(text: String) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        match lines.last_mut().filter(|line| line.chars().count() + 1 + word.chars().count() <= WARNING_ON_ONE_LINE) {
+            Some(line) => line.extend([" ", word]),
+            None => lines.push(word.into()),
+        }
+    }
+    lines
+}
+
+pub(super) fn warnings(said: Vec<String>) -> Vec<Mark> {
+    let mut lines: Vec<String> = said.into_iter().flat_map(wrapped).collect();
     if lines.len() > MOST_WARNINGS {
         let rest = lines.split_off(MOST_WARNINGS - 1).join(" ");
         lines.push(rest);

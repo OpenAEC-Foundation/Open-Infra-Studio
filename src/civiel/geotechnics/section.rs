@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
+use serde_json::{Map, Value};
 
 use super::model::{self, Subsoil};
 use super::stability::{self, Load, Method, SBand, Search, Section};
@@ -352,6 +353,7 @@ pub struct Profile {
     pub surface: Vec<XY>,
     on_design: usize,
     heights: Mutex<Heights>,
+    notes: Map<String, Value>,
 }
 
 impl Profile {
@@ -377,6 +379,10 @@ impl Profile {
                 "No ground between {places}. The section runs straight across it there and the factor can be too high."
             )
         })
+    }
+
+    pub fn notes(&self) -> impl Iterator<Item = &str> {
+        api::notes_in(&self.notes)
     }
 
     pub fn ends(&self) -> XY {
@@ -474,7 +480,7 @@ pub fn sample(opt: &CivielOptions, place: &Place, source: Surface, extend: XY) -
     let asked = [points[0].0, points[points.len() - 1].0];
     let covered = surface[0][0]..=surface[surface.len() - 1][0];
     let points = points.into_iter().filter(|(x, _)| covered.contains(x)).collect();
-    Ok(Profile { drawn, asked, points, surface, on_design, heights: Mutex::new(heights) })
+    Ok(Profile { drawn, asked, points, surface, on_design, heights: Mutex::new(heights), notes: api::noted() })
 }
 
 pub struct Calculation {
@@ -577,8 +583,8 @@ pub fn calculate(opt: &CivielOptions, profile: Arc<Profile>, req: Request, progr
     for code in &req.estimated {
         sub.units_mut().get_mut(code).ok_or_else(|| soil::unknown_code(code))?.mark_estimated();
     }
-    if let Some((code, _)) = sub.units().iter().find(|(_, p)| p.c == 0.0 && p.phi == 0.0) {
-        return Err(format!("{}: {}", soil::name(code), soil::no_strength()));
+    if let Some((code, why)) = sub.units().iter().find_map(|(code, p)| Some((code, soil::unfit_for_a_slip_circle(p.strength())?))) {
+        return Err(format!("{}: {why}", soil::name(code)));
     }
     let mut index: BTreeMap<String, usize> = BTreeMap::new();
     let mut units: Vec<soil::Params> = Vec::new();
@@ -689,6 +695,7 @@ pub fn stability_command(opt: &CivielOptions, req: Request, progress: &dyn Fn(St
 }
 
 pub fn draw(opt: &CivielOptions, calculation: &Calculation) -> Result<String, String> {
+    calculation.profile.notes.iter().for_each(|(key, said)| api::note(key, said.clone()));
     let ctx = Ctx::new(opt)?;
     let (f, k) = (ctx.f, ctx.k);
     let Calculation { main, cut, other, other_method, other_same, limits, extension, req, sec, phreatic, profile, samples, index, sub } = calculation;

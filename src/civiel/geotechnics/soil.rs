@@ -139,6 +139,10 @@ const STRENGTH: [&str; 4] = ["g", "gsat", "c", "phi"];
 const ESTIMATE: &str = "estimate";
 
 impl Params {
+    pub fn strength(&self) -> [f64; 4] {
+        [self.gamma, self.gamma_sat, self.c, self.phi]
+    }
+
     pub fn mark_estimated(&mut self) {
         self.source = ESTIMATE.into();
     }
@@ -260,7 +264,22 @@ pub fn parse_overrides(text: &str) -> Result<BTreeMap<String, Vec<(String, f64)>
     Ok(out)
 }
 
-pub fn no_strength() -> &'static str {
+pub fn impossible([gamma, gamma_sat, c, phi]: [f64; 4]) -> Option<&'static str> {
+    if gamma <= 0.0 || gamma_sat < gamma {
+        Some(crate::lang::tr("γ moet groter zijn dan 0 en γsat minstens γ", "γ must be above 0 and γsat at least γ"))
+    } else if c < 0.0 || !(0.0..90.0).contains(&phi) {
+        Some(crate::lang::tr("c' mag niet negatief zijn en φ' ligt tussen 0 en 90°", "c' cannot be negative and φ' lies between 0 and 90°"))
+    } else {
+        None
+    }
+}
+
+pub fn unfit_for_a_slip_circle(strength: [f64; 4]) -> Option<&'static str> {
+    let [_, _, c, phi] = strength;
+    impossible(strength).or_else(|| (c == 0.0 && phi == 0.0).then(no_strength))
+}
+
+fn no_strength() -> &'static str {
     crate::lang::tr("c' en φ' zijn allebei 0, zo'n laag heeft geen sterkte; vul er minstens één in", "c' and φ' are both 0, such a layer has no strength; enter at least one of them")
 }
 
@@ -304,6 +323,9 @@ pub fn params_with(code: &str, overrides: &BTreeMap<String, Vec<(String, f64)>>)
         (Some(cc), Some(e0)) => p.cr = cc / (1.0 + e0),
         (None, None) => {}
         _ => return Err(format!("GROND {}: {}", code, crate::lang::tr("geef cc en e0 samen", "give cc and e0 together"))),
+    }
+    if let Some(why) = impossible(p.strength()) {
+        return Err(format!("GROND {code}: {why} (g={}, gsat={}, c={}, phi={})", p.gamma, p.gamma_sat, p.c, p.phi));
     }
     keys.sort();
     keys.dedup();
@@ -406,6 +428,10 @@ mod tests {
         assert!((k.cr - 0.2).abs() < 1e-12 && k.cv == Some(1e-8));
         let spaced = parse_overrides("sand_clean_loose : phi = 20").unwrap();
         assert_eq!(params_with(&code(" sand_clean_loose "), &spaced).unwrap().phi, 20.0);
+        assert!(params_with("klei_schoon_slap", &parse_overrides("klei_schoon_slap:phi=0,c=10").unwrap()).is_ok());
+        for wrong in ["g=19,gsat=17", "phi=90", "g=16"] {
+            assert!(params_with("klei_schoon_slap", &parse_overrides(&format!("klei_schoon_slap:{wrong}")).unwrap()).is_err(), "{wrong}");
+        }
         assert!(parse_overrides("veen_slap:x=1").is_err());
         assert!(parse_overrides("rots:c=1").is_err());
         assert!(params_with("klei_schoon_slap", &parse_overrides("klei_schoon_slap:cc=0.5").unwrap()).is_err());

@@ -13,7 +13,7 @@ use ocs_plugin_api::ipc::protocol::PluginRequest;
 
 use super::section;
 use crate::bridge;
-use crate::civiel::api::Args;
+use crate::civiel::api::{self, Args};
 use crate::civiel::as_profiel;
 use crate::lang::tr;
 use form::{Form, LineInDrawing};
@@ -54,7 +54,8 @@ impl Form {
         let station = |along: f64| stations.typed(along / f);
         let chosen = LineInDrawing::new(bridge::target().map(|t| t.tab_id), line, alignment.at(0.0).0);
         let pointed_at = at.map(|p| station(alignment.station_offset([p[0], p[1]]).0));
-        self.choose(chosen, !alignment.name.is_empty(), station(alignment.length() / 2.0), pointed_at);
+        let across = !alignment.name.is_empty() && !doc.get_entity(line).is_some_and(as_profiel::is_section_line);
+        self.choose(chosen, across, station(alignment.length() / 2.0), pointed_at);
         Ok(())
     }
 }
@@ -184,10 +185,7 @@ impl Window {
     fn set_button(&self, id: &str) -> Option<Act> {
         let mut form = self.form();
         match id {
-            "open_set" => {
-                form.open_set();
-                form.next_run();
-            }
+            "open_set" => form.open_set(),
             "save_set" => form.save_set(),
             "remove_set" => form.remove_set(),
             _ => return None,
@@ -287,7 +285,7 @@ impl InteractiveCommand for Window {
                 let drawn = section::Request::of(&typed, &crate::civiel::settings())
                     .and_then(|(options, _)| bridge::as_one_step(title(), || bridge::with_signs_of_life(title(), |_| section::draw(&options, &calculation))));
                 match drawn {
-                    Ok(said) => bridge::info(&said),
+                    Ok(said) => bridge::info(&api::with_notes(said)),
                     Err(why) => bridge::error(&format!("{}: {why}", title())),
                 }
             });

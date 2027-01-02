@@ -97,6 +97,9 @@ The keys are:
 - `cv` in m²/s (0 means free draining);
 - `pop` in kPa.
 
+`gsat` cannot be below `g`, and `phi` stays below 90. Values that do not
+agree are refused.
+
 The report keeps the source of every value. Overridden values are marked as
 "own values".
 

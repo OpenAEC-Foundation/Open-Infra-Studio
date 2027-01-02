@@ -143,8 +143,11 @@ impl Form {
     }
 
     fn sets_popup(&self) -> Control {
-        let names = self.set_names();
         let mut controls = vec![plain("sets_button", tr("Bewaarde lagen…", "Saved layers…"))];
+        let names = self.set_names().unwrap_or_else(|why| {
+            controls.push(label("sets_problem", why));
+            Vec::new()
+        });
         if !names.is_empty() {
             controls.push(Control::ListBox {
                 id: "set".into(),
@@ -265,6 +268,7 @@ impl Form {
         };
         warnings.extend(self.estimates_warning());
         warnings.extend(self.older_warning());
+        warnings.extend(self.profile.iter().flat_map(|profile| profile.notes()).map(String::from));
         warnings
     }
 
