@@ -5,7 +5,7 @@ use serde_json::Value as Json;
 use super::fetch::Field;
 use super::form::{AnswerChoice, Axis, Meaning, PropertySource, Question, StatusMapping, StatusSource};
 use super::personal::{ask, choice, optional, status_choices, unit_question};
-use super::{draft, form, meaning, propose};
+use super::{draft, form, meaning, people, propose};
 use crate::lang::tr;
 use crate::things::kinds::{tokens, Kind, Plan, Property, Quantity, Section, Shape, ValueType};
 use crate::things::units::{self, Unit};
@@ -99,7 +99,12 @@ pub(super) fn contains_address(value: &Json) -> bool {
 
 pub(super) fn private(field: &Field, sample: &[Json]) -> bool {
     personal_details(&field.name) || field.alias.as_deref().is_some_and(personal_details) || field.description.as_deref().is_some_and(personal_details)
-        || sample.iter().any(|row| contains_address(&row["properties"][&field.name])) || numbers_people(&field.name, sample)
+        || sample.iter().any(|row| contains_address(&row["properties"][&field.name])) || numbers_people(&field.name, sample) || tells_only_of_people(&field.name, sample)
+}
+
+fn tells_only_of_people(name: &str, sample: &[Json]) -> bool {
+    let mut values = sample.iter().map(|row| &row["properties"][name]).filter(|value| !meaning::blank(value)).peekable();
+    values.peek().is_some() && values.all(people::tells_of_a_person)
 }
 
 const ENOUGH_TO_TELL_OBJECTS_FROM_PEOPLE: usize = 20;
@@ -810,8 +815,9 @@ pub(super) fn keep_only(field: &Field, sample: &[Json]) -> Option<form::DraftCol
 
 pub(super) fn read_selected(form: &mut form::Form, field: &str, as_status: bool) -> Result<(), String> {
     let Some(area) = &form.draft_sample else { return Ok(()) };
-    let (column, sample) = super::forms::column_sample(form, area, field)?;
+    let (column, mut sample) = super::forms::column_sample(form, area, field)?;
     if private(&column, &sample) { return Err(super::personal::private_column(field)); }
+    people::hide_phones_and_names(&mut sample);
     let number = form.draft_columns.get(field).and_then(|c| c.number);
     if let Some(mut info) = keep_only(&column, &sample) {
         info.number = number;

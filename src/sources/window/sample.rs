@@ -218,7 +218,7 @@ fn hide_private_samples(form: &Form, rows: &mut [Json]) {
     for row in rows {
         if let Some(properties) = row.get_mut("properties").and_then(Json::as_object_mut) {
             properties.retain(|name, value| {
-                form.draft_columns.get(name).is_none_or(|c| c.selectable(name)) && !crate::sources::columns::contains_address(value)
+                form.draft_columns.get(name).is_none_or(|c| c.selectable(name)) && !crate::sources::people::tells_of_a_person(value)
             });
         }
     }

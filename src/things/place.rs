@@ -27,7 +27,7 @@ use crate::sources::form::{Form, OWN_ID};
 use crate::sources::rounded::Rounded;
 use crate::sources::series::without_results;
 use crate::sources::meaning::{self, Part, Thing};
-use crate::sources::own_file;
+use crate::sources::{own_file, people};
 
 pub const VIEW_PATH: &[&str] = &["OPENINFRA", "VIEW"];
 pub const DELIVERY_PATH: &[&str] = &["OPENINFRA", "DELIVERY"];
@@ -222,7 +222,7 @@ pub(crate) fn content(form: &Form, layer: &str, feature: &Json) -> u64 {
     hash_of(&text)
 }
 
-fn hash_of(text: &str) -> u64 {
+pub(crate) fn hash_of(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
@@ -759,7 +759,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         let measured = crate::sources::series::gather(&fetch_request(), &mut delivery.features, None)?;
         progress(format!("{called}: {} {}", delivery.features.len(), tr("objecten ontvangen, omzetten naar de tekening…", "objects received, turning them into drawing objects…")));
         let read = Instant::now();
-        let omitted = crate::sources::personal::omit_addresses(&request.form, layer, &mut delivery.features);
+        let omitted = people::leave_out(&request.form, layer, &mut delivery.features);
         if !omitted.is_empty() { report["omitted_values"] = json!(omitted); }
         let outcome = meaning::objects(&request.form, layer, &request.form.kinds, &delivery.features)?;
         let mut left_out: Vec<String> = Vec::new();
@@ -1020,26 +1020,39 @@ fn here(doc: &CadDocument, form: &Form, other_revisions: &[Form], earlier: &Hash
     let same = |o: &Origin| o.form.split('@').next() == Some(form.id.as_str()) || earlier.get(&o.delivery).is_some_and(same_supplier);
     let mut found = Here::default();
     let mut by_another_revision: BTreeMap<Uuid, BTreeMap<(KindAndLayer, u32), String>> = BTreeMap::new();
+    let mut with_people: BTreeMap<Uuid, Vec<(KindAndLayer, u32)>> = BTreeMap::new();
     for e in doc.entities() {
         if let Some(Read::Thing(r)) = record::of(e) {
             let kind = without_revision(&r.kind).to_string();
+            let with_people_in_it = people::kept_in(&r);
             if let Some(o) = r.origin.filter(same) {
                 let saved = (o.delivery, o.row);
                 found.kinds.insert(saved, kind.clone());
                 found.contents.entry((kind.clone(), o.layer.clone(), o.content)).or_default().push(saved);
+                if with_people_in_it {
+                    with_people.entry(o.delivery).or_default().push(((kind.clone(), o.layer.clone()), o.row));
+                }
                 if another_revision(&o.form, form) {
                     by_another_revision.entry(o.delivery).or_default().insert(((kind, o.layer), o.row), o.form);
-                } else if let Some(source) = o.source {
+                } else if let Some(source) = o.source.map(people::without_address) {
                     found.numbers.entry((o.layer.clone(), source.clone())).or_default().push(saved);
                     found.ids.entry((kind, o.layer, source)).or_default().push(saved);
                 }
             }
         }
     }
+    for (delivery, rows) in with_people {
+        for (((kind, layer), row), feature) in originals::features(&delivery, rows.into_iter().map(|(key, row)| ((key, row), row)))? {
+            let mut feature: Json = serde_json::from_str(&feature).unwrap_or_default();
+            people::leave_out(form, &layer, std::slice::from_mut(&mut feature));
+            found.contents.entry((kind, layer.clone(), content(form, &layer, &feature))).or_default().push((delivery, row));
+        }
+    }
     for (delivery, things) in by_another_revision {
         for ((key, made_with, row), feature) in originals::features(&delivery, things.into_iter().map(|((key, row), made_with)| ((key, made_with, row), row)))? {
-            let feature: Json = serde_json::from_str(&feature).unwrap_or_default();
+            let mut feature: Json = serde_json::from_str(&feature).unwrap_or_default();
             let (_, layer) = &key;
+            people::leave_out(form, layer, std::slice::from_mut(&mut feature));
             let other = other_revisions.iter().find(|other| other.key() == made_with);
             let one = Earlier {
                 saved: (delivery, row),

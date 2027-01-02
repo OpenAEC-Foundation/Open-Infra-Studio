@@ -29,7 +29,7 @@ use crate::sources::detail::StandsThere;
 use crate::sources::fetch::{self, Area, Fault};
 use crate::sources::form::{Form, Identity, Meaning, Part, PropertySource};
 use crate::sources::rounded::Rounded;
-use crate::sources::{city, meaning, own_file, series};
+use crate::sources::{city, meaning, own_file, people, series};
 use crate::sources::update::{self as compare, Difference, Moved, Shape, Supplied};
 
 fn path(parts: &[&str]) -> Vec<String> {
@@ -577,14 +577,15 @@ fn olds(here: &Here, now: &Form, members: &[usize], layer: &str, site: &Site, fa
         let form = here.form(made_with).ok_or_else(|| cannot_read(made_with))?;
         let crs = header.map(|h| h.crs.as_str()).filter(|c| !c.is_empty()).unwrap_or(fallback_crs);
         let transform = form.placing(layer, &Placement::default(), crs.into(), &site.crs)?;
-        let features: Vec<Json> = list.iter().map(|(_, f)| serde_json::from_str(f).unwrap_or(Json::Null)).collect();
+        let mut features: Vec<Json> = list.iter().map(|(_, f)| serde_json::from_str(f).unwrap_or(Json::Null)).collect();
+        features.iter_mut().for_each(people::number_without_address);
         let outcome = meaning::of_each_row(form, layer, &form.kinds, &features)?;
         for thing in outcome.things {
             let i = list[thing.row].0;
             let r = here.things[i].record.as_ref().ok_or("record")?;
             let (status, properties) = supplied(r);
             let shape = compare::shape_of(&thing, &|x, y| transform.apply([x, y]))?;
-            let recorded = r.origin.as_ref().and_then(|o| o.source.clone());
+            let recorded = r.origin.as_ref().and_then(|o| o.source.clone()).map(people::without_address);
             let identifier = number_in(now, layer, &form.key(), &features[thing.row], recorded.clone());
             let numbered_by = if identifier.is_some() { now } else { form };
             let identifier_parts = numbered_by.meaning(layer).into_iter().flat_map(|m| &m.identifier).map(|field| features[thing.row]["properties"][field].clone()).collect();
@@ -973,7 +974,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
             let tol = tolerance(&first_crs, &crs_new) / metres_per_unit;
             let read_now = |(mut kept, left): (Vec<Json>, Vec<Json>), timings: &mut BTreeMap<&str, u64>| -> Result<Now, String> {
                 let clock = Instant::now();
-                let omitted = crate::sources::personal::omit_addresses(&form, layer, &mut kept);
+                let omitted = people::leave_out(&form, layer, &mut kept);
                 let mut outcome = meaning::objects(&form, layer, &form.kinds, &kept)?;
                 *timings.entry("meaning_ms").or_default() += clock.elapsed().as_millis() as u64;
                 let placement = Placement::start();
@@ -1492,8 +1493,9 @@ fn erased_source(here: &Here, form: &Form, layer: &str, crs: &str, id: &Uuid) ->
     if !header.layer.is_empty() && header.layer != layer { return None; }
     let entries = bridge::xrecords_read(&originals::path(delivery), &[&originals::row_name(originals::row_of(*row))]).ok()?.into_iter().next()?.1;
     let (recorded, feature) = originals::read_row(&entries).ok()?.into_iter().nth(*row as usize % originals::ROWS)?;
-    let feature = serde_json::from_str(&feature).ok()?;
-    let identifier = number_in(form, layer, &header.form, &feature, recorded);
+    let mut feature = serde_json::from_str(&feature).ok()?;
+    people::leave_out(form, layer, std::slice::from_mut(&mut feature));
+    let identifier = number_in(form, layer, &header.form, &feature, recorded.map(people::without_address));
     if identifier.is_none() && header.crs != crs { return None; }
     Some((SourceKey::of(form, layer, identifier, &feature), feature))
 }
@@ -2600,7 +2602,8 @@ fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
             without += 1;
             continue;
         };
-        let feature: Json = serde_json::from_str(&feature).map_err(|e| e.to_string())?;
+        let mut feature: Json = serde_json::from_str(&feature).map_err(|e| e.to_string())?;
+        people::number_without_address(&mut feature);
         let read = |layer: &str| meaning::one_as_it_was_delivered(form, layer, &form.kinds, &feature, &header.left_out);
         let recorded = Some(header.layer.clone()).filter(|l| !l.is_empty()).or_else(|| here.things.iter().filter_map(|o| o.record.as_ref()?.origin.as_ref()).find(|o| o.delivery == delivery).map(|o| o.layer.clone()));
         let read_as = match recorded {
@@ -2614,7 +2617,7 @@ fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
                 }
                 if fitting.len() > 1 {
                     let layers: Vec<&str> = fitting.iter().map(|(l, _)| l.as_str()).collect();
-                    unclear.push(format!("{} ({} {})", source.unwrap_or_else(|| t.id.to_string()), tr("lagen", "layers"), layers.join(", ")));
+                    unclear.push(format!("{} ({} {})", source.map_or_else(|| t.id.to_string(), people::without_address), tr("lagen", "layers"), layers.join(", ")));
                     continue;
                 }
                 fitting.pop()

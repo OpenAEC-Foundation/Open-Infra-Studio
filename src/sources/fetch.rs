@@ -17,7 +17,7 @@ use crate::gis::secret::Secret;
 use crate::gis::{downloads, globe, http, vector};
 use crate::lang::{tr, tr_format};
 use crate::sources::form::{self, AxisOrder, Filter, Form, KeyIn, Layer, Op};
-use crate::sources::{heights, image, meaning, near, own_file, store, techniques};
+use crate::sources::{columns, heights, image, meaning, near, own_file, people, store, techniques};
 use crate::things::kinds::Shape;
 
 const DEEPEST: u32 = 12;
@@ -1771,7 +1771,7 @@ fn number_by_own_id(features: &mut [Json]) -> Result<(), Note> {
 }
 
 pub(super) fn own_id(feature: &Json) -> Option<String> {
-    meaning::text(&feature["id"]).filter(|id| !made_up_for_this_answer(id))
+    meaning::text(&feature["id"]).filter(|id| !made_up_for_this_answer(id)).map(people::without_address)
 }
 
 pub fn numbered(features: &[Json]) -> bool {
@@ -2177,6 +2177,7 @@ impl Run<'_> {
                     let (form, layer) = (self.server.form, self.server.layer.name.as_str());
                     let id = match meaning::identifier_of(form, layer, &feature) {
                         Some(_) => meaning::named_or_row(meaning::shown_name(form, layer, &feature).as_deref(), first),
+                        None if columns::has_address(&number) => meaning::named_or_row(None, first),
                         None => number.trim_start_matches(WITHOUT_ITS_NUMBER).replace('\u{1f}', "/"),
                     };
                     self.short.push(Short::Conflict { id });
@@ -2707,6 +2708,7 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
     } else if asks_on && honoured {
         notes.extend(left_out_for_being_empty(session.as_ref(), &there, &boxes));
     }
+    features.iter_mut().for_each(people::number_without_address);
     if form.meaning(&layer.name).is_some_and(form::Meaning::numbered_by_own_id) {
         notes.extend(number_by_own_id(&mut features).err());
     }

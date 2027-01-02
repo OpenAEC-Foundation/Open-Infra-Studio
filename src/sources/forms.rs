@@ -1800,6 +1800,7 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind, whole: bool) {
             }
             !private
         });
+        super::people::hide_phones_and_names(&mut d.sample);
         super::columns::explained_beside(&mut fields, &d.sample);
         if d.sample.iter().any(|row| row.get(super::city::BODY).is_some()) {
             for field in &mut fields {
