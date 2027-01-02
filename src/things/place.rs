@@ -299,8 +299,8 @@ struct Here {
 }
 
 impl Here {
-    fn delivered(&self, coming: &[&Ready]) -> HashMap<Uuid, Saved> {
-        let mut found = self.of_this_revision(coming);
+    fn delivered(&self, coming: &[&Ready]) -> Result<HashMap<Uuid, Saved>, String> {
+        let mut found = self.of_this_revision(coming)?;
         let used: HashSet<Saved> = found.values().copied().collect();
         let mut left: HashMap<KindAndLayer, Vec<&Ready>> = HashMap::new();
         for t in coming.iter().filter(|t| !found.contains_key(&t.id)) {
@@ -310,34 +310,25 @@ impl Here {
             let there = self.of_other_revisions.get(&key).into_iter().flatten().filter(|e| !used.contains(&e.saved)).collect();
             found.extend(one_to_one(coming, there));
         }
-        let as_another_kind = self.delivered_as_another_kind(coming, &found);
-        found.extend(as_another_kind);
-        found
+        self.delivered_as_another_kind(coming, &mut found)?;
+        Ok(found)
     }
 
-    fn delivered_as_another_kind(&self, coming: &[&Ready], found: &HashMap<Uuid, Saved>) -> Vec<(Uuid, Saved)> {
-        let mut used: HashSet<Saved> = found.values().copied().collect();
-        let mut joined = Vec::new();
+    fn delivered_as_another_kind(&self, coming: &[&Ready], found: &mut HashMap<Uuid, Saved>) -> Result<(), String> {
+        by_number(coming, &self.numbers, |t, number| (t.kind_and_layer().1, number), found)?;
+        let used: HashSet<Saved> = found.values().copied().collect();
         let mut left: HashMap<String, Vec<&Ready>> = HashMap::new();
         for t in coming.iter().filter(|t| !found.contains_key(&t.id)) {
-            let (_, layer) = t.kind_and_layer();
-            let numbered = t.number().filter(|_| t.stable).and_then(|number| self.numbers.get(&(layer.clone(), number.to_owned())));
-            match numbered.into_iter().flatten().find(|saved| !used.contains(*saved)) {
-                Some(saved) => {
-                    used.insert(*saved);
-                    joined.push((t.id, *saved));
-                }
-                None => left.entry(layer).or_default().push(t),
-            }
+            left.entry(t.kind_and_layer().1).or_default().push(t);
         }
         for (at, coming) in left {
             let there = self.of_other_revisions.iter().filter(|((_, layer), _)| *layer == at).flat_map(|(_, there)| there).filter(|e| !used.contains(&e.saved)).collect();
-            joined.extend(one_to_one(coming, there));
+            found.extend(one_to_one(coming, there));
         }
-        joined
+        Ok(())
     }
 
-    fn of_this_revision(&self, coming: &[&Ready]) -> HashMap<Uuid, Saved> {
+    fn of_this_revision(&self, coming: &[&Ready]) -> Result<HashMap<Uuid, Saved>, String> {
         let mut found = HashMap::new();
         let mut used: HashSet<Saved> = HashSet::new();
         for same in Same::FROM_THE_SUREST_ON {
@@ -351,7 +342,11 @@ impl Here {
                 }
             }
         }
-        found
+        by_number(coming, &self.ids, |t, number| {
+            let (kind, layer) = t.kind_and_layer();
+            (kind, layer, number)
+        }, &mut found)?;
+        Ok(found)
     }
 
     fn saved_as(&self, same: Same, t: &Ready) -> Option<&Vec<Saved>> {
@@ -359,7 +354,6 @@ impl Here {
         match same {
             Same::Row => self.contents.get(&(kind, layer, t.whole_row)),
             Same::WhereItIsRead => self.contents.get(&(kind, layer, t.record.origin.as_ref()?.content)),
-            Same::Number => self.ids.get(&(kind, layer, t.number().filter(|_| t.stable)?.to_owned())),
         }
     }
 }
@@ -368,15 +362,15 @@ impl Here {
 enum Same {
     Row,
     WhereItIsRead,
-    Number,
 }
 
 impl Same {
-    const FROM_THE_SUREST_ON: [Same; 3] = [Same::Row, Same::WhereItIsRead, Same::Number];
+    const FROM_THE_SUREST_ON: [Same; 2] = [Same::Row, Same::WhereItIsRead];
 }
 
 #[derive(Clone, Copy)]
 enum Evidence {
+    NumberNowInPlace,
     NumberNow,
     NumberThenInPlace,
     NumberThen,
@@ -387,10 +381,11 @@ enum Evidence {
 type Clue<'a> = (&'a str, &'a str, u64, u64);
 
 impl Evidence {
-    const FROM_THE_SUREST_ON: [Evidence; 5] = [Evidence::NumberNow, Evidence::NumberThenInPlace, Evidence::NumberThen, Evidence::ContentInPlace, Evidence::NumberKeptInPlace];
+    const FROM_THE_SUREST_ON: [Evidence; 6] = [Evidence::NumberNowInPlace, Evidence::NumberNow, Evidence::NumberThenInPlace, Evidence::NumberThen, Evidence::ContentInPlace, Evidence::NumberKeptInPlace];
 
     fn in_the_drawing(self, e: &Earlier) -> Option<Clue<'_>> {
         Some(match self {
+            Evidence::NumberNowInPlace => ("", e.number_now.as_deref()?, e.place, 0),
             Evidence::NumberNow => ("", e.number_now.as_deref()?, 0, 0),
             Evidence::NumberThenInPlace => (&e.form, e.number.as_deref()?, e.place, 0),
             Evidence::NumberThen => (&e.form, e.number.as_deref()?, 0, 0),
@@ -402,6 +397,7 @@ impl Evidence {
     fn coming(self, t: &Ready) -> Vec<Clue<'_>> {
         let then = |place: u64| t.in_other_revisions.iter().filter_map(|r| Some((r.form.as_str(), r.number.as_deref()?, place, 0))).collect();
         match self {
+            Evidence::NumberNowInPlace => t.number().map(|number| ("", number, t.place, 0)).into_iter().collect(),
             Evidence::NumberNow => t.number().map(|number| ("", number, 0, 0)).into_iter().collect(),
             Evidence::NumberThenInPlace => then(t.place),
             Evidence::NumberThen => then(0),
@@ -411,8 +407,40 @@ impl Evidence {
     }
 
     fn holds_between(self, t: &Ready, e: &Earlier) -> bool {
-        matches!(self, Evidence::NumberNow | Evidence::NumberThenInPlace | Evidence::NumberThen) || !t.has_another_number_than(e)
+        matches!(self, Evidence::NumberNowInPlace | Evidence::NumberNow | Evidence::NumberThenInPlace | Evidence::NumberThen) || !t.has_another_number_than(e)
     }
+}
+
+fn by_number<K: Eq + std::hash::Hash>(coming: &[&Ready], saved: &HashMap<K, Vec<Saved>>, key: impl Fn(&Ready, String) -> K, found: &mut HashMap<Uuid, Saved>) -> Result<(), String> {
+    let used: HashSet<Saved> = found.values().copied().collect();
+    let mut sharing: HashMap<K, (String, Vec<&Ready>)> = HashMap::new();
+    for t in coming.iter().filter(|t| t.stable && !found.contains_key(&t.id)) {
+        if let Some(number) = t.number() {
+            sharing.entry(key(t, number.to_owned())).or_insert_with(|| (number.to_owned(), Vec::new())).1.push(t);
+        }
+    }
+    let mut groups: Vec<(String, Vec<&Ready>, Vec<Saved>)> = Vec::new();
+    let mut repeated: BTreeMap<Uuid, BTreeSet<u32>> = BTreeMap::new();
+    for (key, (number, coming)) in sharing {
+        let there: Vec<Saved> = saved.get(&key).into_iter().flatten().filter(|saved| !used.contains(*saved)).copied().collect();
+        if coming.len() > 1 || there.iter().any(|saved| *saved != there[0]) {
+            for (delivery, row) in &there {
+                repeated.entry(*delivery).or_default().insert(*row);
+            }
+        }
+        groups.push((number, coming, there));
+    }
+    let mut places: HashMap<Saved, u64> = HashMap::new();
+    for (delivery, rows) in repeated {
+        for (row, feature) in originals::features(&delivery, rows.into_iter().map(|row| (row, row)))? {
+            places.insert((delivery, row), place_of(&serde_json::from_str(&feature).unwrap_or_default()));
+        }
+    }
+    for (number, coming, there) in groups {
+        let there: Vec<Earlier> = there.into_iter().map(|saved| Earlier { form: String::new(), saved, place: places.get(&saved).copied().unwrap_or_default(), number: None, number_now: Some(number.clone()), content: None }).collect();
+        found.extend(one_to_one(coming, there.iter().collect()));
+    }
+    Ok(())
 }
 
 fn one_to_one(mut coming: Vec<&Ready>, there: Vec<&Earlier>) -> Vec<(Uuid, Saved)> {
@@ -1058,7 +1086,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     let standing: Vec<(Handle, Standing)> = spots::standing_in(&doc).collect();
     drop(doc);
     let again = p.again;
-    let delivered = here.delivered(&p.deliveries.iter().flat_map(|d| &d.things).collect::<Vec<_>>());
+    let delivered = here.delivered(&p.deliveries.iter().flat_map(|d| &d.things).collect::<Vec<_>>())?;
     let mut found: BTreeMap<Uuid, usize> = BTreeMap::new();
     let mut asked_for_the_project: BTreeMap<Uuid, String> = BTreeMap::new();
     let mut as_another_kind: BTreeMap<(String, String), usize> = BTreeMap::new();
