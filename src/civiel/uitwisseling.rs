@@ -5,6 +5,7 @@ use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use super::as_profiel::{Alignment, Pvi, Seg};
 use super::herkomst::{drawn_axis, unresolved, Supplied};
 use super::landmeten::SurveyPoint;
+use super::stationing::{Equation, Stationing};
 use super::terrein::{Tin, P3};
 use super::{data_value, Ctx, Maaiveld};
 use crate::lang::tr;
@@ -76,9 +77,14 @@ pub struct Axis {
     pub segs: Vec<Seg>,
     pub ground: Option<(String, Vec<(f64, f64)>)>,
     pub design: Option<Vec<Pvi>>,
+    pub equations: Vec<Equation>,
 }
 
 impl Axis {
+    pub fn stationing(&self) -> Stationing {
+        Stationing::of_file(&self.name, self.start, self.length(), &self.equations)
+    }
+
     pub fn length(&self) -> f64 {
         self.segs.iter().map(Seg::length).sum()
     }
@@ -423,6 +429,7 @@ pub fn gather_from(
             segs: al.segs.iter().map(|s| seg_to_project(ctx, s)).collect(),
             ground: profile,
             design,
+            equations: al.stationing(f).equations().into_iter().map(|(_, _, equation)| equation).collect(),
         });
     }
 
@@ -563,6 +570,7 @@ pub(crate) fn sample_model() -> Model {
             segs: al.segs.clone(),
             ground: Some(("Terrein 1".into(), vec![(0.0, 0.6), (len / 2.0, 0.9), (len, 1.2)])),
             design: Some(super::as_profiel::fit_curves(&[(0.0, 1.5), (60.0, 2.5), (len, 1.0)], 30.0)),
+            equations: vec![Equation { s: 50.0, ahead: 130.0, down: false }, Equation { s: 70.0, ahead: 500.0, down: true }],
         }],
         corridors: vec![Corridor {
             name: "Corridor As 1".into(),

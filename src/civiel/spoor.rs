@@ -7,7 +7,8 @@ use serde::Deserialize;
 
 use super::as_profiel::{self, Along, Alignment, AxisInput, Kind, Seg};
 use super::ontwerpcriteria::Value;
-use super::{record, station, Ctx, Out};
+use super::stationing::Spot;
+use super::{record, Ctx, Out};
 use crate::lang::DecimalMark;
 use crate::gis::crs::XY;
 use crate::nlcs::{Element, LayerSpec};
@@ -267,7 +268,7 @@ pub fn turnout_track(main: &Alignment, s: f64, t: &Turnout, left: bool, forward:
     if tail > 1e-9 {
         segs.push(Seg::Line { a: arc_end, b: [arc_end[0] + out_dir.cos() * tail, arc_end[1] + out_dir.sin() * tail] });
     }
-    Ok((Alignment { name: String::new(), start: 0.0, segs }, [p0, ms, we]))
+    Ok((Alignment { name: String::new(), start: 0.0, segs, equations: Default::default() }, [p0, ms, we]))
 }
 
 fn nl() -> bool {
@@ -443,6 +444,8 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         al.name = earlier.as_ref().and_then(|(_, e)| track_name(e)).unwrap_or_else(|| format!("{} {next}", crate::lang::tr("Spoor", "Track")));
     }
     al.start = as_profiel::start_station(req.start, &al, earlier.as_ref().map(|((_, before), _)| before));
+    let dropped = super::stationing::settle(&mut al, earlier.as_ref().map(|((_, before), _)| before).or(from.before()), f);
+    let stations = al.stationing(f);
     let name_before = earlier.as_ref().and_then(|(_, e)| track_name(e));
     let speed_before = earlier.as_ref().and_then(|(_, e)| super::data_value(e, "snelheid_kmh")?.parse::<f64>().ok());
     let speed = req.v.or(speed_before).unwrap_or(100.0);
@@ -543,31 +546,31 @@ pub fn track(opt: &super::CivielOptions, req: RailRequest) -> Result<String, Str
         "bogen",
         plan.curves
             .iter()
-            .map(|c| serde_json::json!({"station": al.start + c.s0, "eindstation": al.start + c.s1, "r_m": c.r, "deq_mm": c.d_eq, "d_mm": c.d, "tekort_mm": c.i, "overschot_mm": c.e}))
+            .map(|c| stations.beside(serde_json::json!({"station": al.start + c.s0, "eindstation": al.start + c.s1, "r_m": c.r, "deq_mm": c.d_eq, "d_mm": c.d, "tekort_mm": c.i, "overschot_mm": c.e}), &[("station", c.s0), ("eindstation", c.s1)]))
             .collect::<Vec<_>>(),
     );
     super::api::note(
         "overgangen",
         plan.ramps
             .iter()
-            .map(|r| serde_json::json!({"station": al.start + r.s0, "eindstation": al.start + r.s1, "van_mm": r.d0, "tot_mm": r.d1, "helling_mm_per_m": r.gradient, "dddt_mm_per_s": r.dddt, "didt_mm_per_s": r.didt}))
+            .map(|r| stations.beside(serde_json::json!({"station": al.start + r.s0, "eindstation": al.start + r.s1, "van_mm": r.d0, "tot_mm": r.d1, "helling_mm_per_m": r.gradient, "dddt_mm_per_s": r.dddt, "didt_mm_per_s": r.didt}), &[("station", r.s0), ("eindstation", r.s1)]))
             .collect::<Vec<_>>(),
     );
     super::api::note(
         "overtredingen",
         plan.breaches
             .iter()
-            .map(|b| serde_json::json!({"station": al.start + b.s0, "eindstation": al.start + b.s1, "toets": b.check, "waarde": b.value, "grens": b.limit, "tekst": breach_text(b), "bron": b.source}))
+            .map(|b| stations.beside(serde_json::json!({"station": al.start + b.s0, "eindstation": al.start + b.s1, "toets": b.check, "waarde": b.value, "grens": b.limit, "tekst": breach_text(b), "bron": b.source}), &[("station", b.s0), ("eindstation", b.s1)]))
             .collect::<Vec<_>>(),
     );
     let problems = if plan.breaches.is_empty() {
         crate::lang::tr("binnen de grenzen", "within the limits").to_string()
     } else {
-        plan.breaches.iter().take(6).map(|b| format!("{} {}", station(al.start + b.s0), breach_text(b))).collect::<Vec<_>>().join("; ")
+        plan.breaches.iter().take(6).map(|b| format!("{} {}", stations.shown(b.s0), breach_text(b))).collect::<Vec<_>>().join("; ")
     };
     let n = laid.handles.len() + band_handles.len();
     let revised = laid.axis.filter(|_| laid.changed).map(|h| as_profiel::revised_note(h, &al.name, name_before.as_deref(), true, None, laid.unmatched)).unwrap_or_default();
-    let after = format!("{revised}{about_cant}");
+    let after = format!("{revised}{dropped}{about_cant}");
     Ok(tx(
         format!("{}: {} m, V = {} km/h, {} bogen ({problems}), {} spo(o)r(en) — {n} elementen.{after}", al.name, comma(len, 2), speed, plan.curves.len(), 1 + parallel),
         format!("{}: {} m, V = {} km/h, {} curves ({problems}), {} track(s) — {n} entities.{after}", al.name, comma(len, 2), speed, plan.curves.len(), 1 + parallel),
@@ -636,10 +639,11 @@ fn cant_diagram(ctx: &Ctx, al: &Alignment, plan: &CantPlan, v: f64, t: &RailTabl
     out.put(&frame_t, [aligned(tt, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     out.put(&frame, pl(plan.line.iter().map(|p| [gx(p.0), gy(p.2.min(top_mm))]).collect(), &frame));
     out.put(&cant, pl(plan.line.iter().map(|p| [gx(p.0), gy(p.1)]).collect(), &cant));
+    let stations = al.stationing(f);
     for m in al.marks() {
         let x = gx(m.s / f);
         out.put(&tp, pl(vec![[x, y0], [x, y1]], &tp));
-        let tt = ctx.text([x - 1.0 * k, y0 + row / 2.0], &station(al.start + m.s / f), 1.8, PI / 2.0, &frame_t, None);
+        let tt = ctx.text([x - 1.0 * k, y0 + row / 2.0], &stations.shown(m.s / f), 1.8, PI / 2.0, &frame_t, None);
         out.put(&frame_t, [aligned(tt, TextHorizontalAlignment::Center, TextVerticalAlignment::Bottom)]);
     }
     for c in &plan.curves {
@@ -659,7 +663,7 @@ fn cant_diagram(ctx: &Ctx, al: &Alignment, plan: &CantPlan, v: f64, t: &RailTabl
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn turnout(opt: &super::CivielOptions, main_h: Option<Handle>, at_station: f64, kind: &str, left: bool, forward: bool, extra: f64, name: Option<String>) -> Result<String, String> {
+pub fn turnout(opt: &super::CivielOptions, main_h: Option<Handle>, at: Spot, kind: &str, left: bool, forward: bool, extra: f64, name: Option<String>) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let table = RailTable::load();
     let t = table.turnout(kind).ok_or_else(|| {
@@ -669,11 +673,14 @@ pub fn turnout(opt: &super::CivielOptions, main_h: Option<Handle>, at_station: f
     let doc = super::document(&["as"], &main_h.into_iter().collect::<Vec<_>>())?;
     let (main, main_h, _) = as_profiel::axis(&doc, main_h)?;
     let f = ctx.f;
-    let s = (at_station - main.start) * f;
+    let stations = main.stationing(f);
+    let along = stations.distance_to(at)?;
+    let (s, at_station) = (along * f, stations.raw(along));
+    let shown = stations.shown(along);
     if s < -1e-6 || s > main.length() + 1e-6 {
         return Err(tx(
-            format!("station {} ligt niet op {} ({} – {})", station(at_station), main.name, station(main.start), station(main.start + main.length() / f)),
-            format!("station {} is not on {} ({} – {})", station(at_station), main.name, station(main.start), station(main.start + main.length() / f)),
+            format!("station {} ligt niet op {} ({} – {})", shown, main.name, stations.shown(0.0), stations.shown(main.length() / f)),
+            format!("station {} is not on {} ({} – {})", shown, main.name, stations.shown(0.0), stations.shown(main.length() / f)),
         ));
     }
     let (mut track, [wb, ms, we]) = turnout_track(&main, s, t, left, forward, extra * f, f)?;
@@ -689,8 +696,12 @@ pub fn turnout(opt: &super::CivielOptions, main_h: Option<Handle>, at_station: f
     let numbered = |(_, e): &Drawn| number(e).is_some();
     let may_be = |turnout: &Drawn| name.as_deref().map_or_else(|| numbered(turnout), |name| has(&turnout.1, "wissel", name));
     let on_this_track = drawn_from("wissel", main_h);
+    let same_number = |e: &EntityType| match super::data_value(e, "wisselbegin_m") {
+        Some(distance) => distance == format!("{along:.3}"),
+        None => !stations.has_equations() && has(e, "wisselbegin_station", &format!("{at_station:.3}")),
+    };
     let same_choice = |((_, al), e): &Drawn| name.is_some()
-        || has(e, "wisselbegin_station", &format!("{at_station:.3}")) && has(e, "zijde", zijde) && ((al.at(0.0).1 - main_dir).cos() > 0.0) == forward;
+        || same_number(e) && has(e, "zijde", zijde) && ((al.at(0.0).1 - main_dir).cos() > 0.0) == forward;
     let same_place = |((_, al), e): &Drawn| {
         let ((was, was_dir), (now, dir)) = (al.at(0.0), track.at(0.0));
         has(e, "zijde", zijde) && (was[0] - now[0]).hypot(was[1] - now[1]) <= SAME_PLACE_M * f && (was_dir - dir).cos() > 0.0
@@ -701,17 +712,20 @@ pub fn turnout(opt: &super::CivielOptions, main_h: Option<Handle>, at_station: f
     let earlier = same.map(|at| turnouts.swap_remove(at));
     let wname = name.or_else(|| super::data_value(&earlier.as_ref()?.1, "wissel")).unwrap_or_else(|| format!("W{next}"));
     track.name = format!("{wname} {}", crate::lang::tr("afbuigend", "diverging"));
-    track.start = at_station;
+    track.start = stations.number(along);
     let tp = ctx.layer("AM", "TANGENTPUNT", Element::G)?;
     let tp_t = ctx.layer("AM", "TANGENTPUNT", Element::T)?;
     let side = if left { crate::lang::tr("links", "left") } else { crate::lang::tr("rechts", "right") };
-    let data = vec![
+    let mut data = vec![
         ("wissel".to_string(), wname.clone()),
         ("type".to_string(), t.id.clone()),
         ("hoofdspoor".to_string(), main.name.clone()),
         ("wisselbegin_station".to_string(), format!("{at_station:.3}")),
         ("zijde".to_string(), zijde.to_string()),
     ];
+    if stations.has_equations() {
+        data.push(("wisselbegin_m".to_string(), format!("{along:.3}")));
+    }
     let mut out = Out::default();
     as_profiel::draw_axis(&ctx, &track, &axis, &axis_t, true, &data, &mut out)?;
     let (_, dir) = main.at(s);
@@ -758,8 +772,8 @@ pub fn turnout(opt: &super::CivielOptions, main_h: Option<Handle>, at_station: f
     super::api::note("bron", table.cite(&t.r));
     let n_ent = laid.handles.len();
     Ok(tx(
-        format!("{label}: wisselbegin {} op {}, afbuigend spoor {} m — {n_ent} elementen.", station(at_station), main.name, comma(track.length() / f, 2)),
-        format!("{label}: turnout start {} on {}, diverging track {} m — {n_ent} entities.", station(at_station), main.name, comma(track.length() / f, 2)),
+        format!("{label}: wisselbegin {} op {}, afbuigend spoor {} m — {n_ent} elementen.", shown, main.name, comma(track.length() / f, 2)),
+        format!("{label}: turnout start {} on {}, diverging track {} m — {n_ent} entities.", shown, main.name, comma(track.length() / f, 2)),
     ))
 }
 

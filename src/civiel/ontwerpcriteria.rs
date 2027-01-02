@@ -5,7 +5,7 @@ use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use serde::{Deserialize, Serialize};
 
 use super::as_profiel::{self, Alignment, Pvi, Seg};
-use super::{record, station, Ctx, Out};
+use super::{record, Ctx, Out};
 use crate::lang::DecimalMark;
 use crate::gis::crs::XY;
 use crate::nlcs::Element;
@@ -400,6 +400,7 @@ pub fn check(opt: &super::CivielOptions, axis_h: Option<Handle>, choice: Option<
     let (g, c, l) = choice.resolve(&guidelines())?;
     let f = ctx.f;
     let len_m = al.length() / f;
+    let stations = al.stationing(f);
     let mut found = check_plan(&al, f, &g, &l);
     let pvis = super::corridor::profile_of(&doc, h, &al.name)?;
     if let Some(p) = &pvis {
@@ -428,7 +429,7 @@ pub fn check(opt: &super::CivielOptions, axis_h: Option<Handle>, choice: Option<
         let at = [p[0] - dir.sin() * off, p[1] + dir.cos() * off];
         out.put(&spec, crate::emit::markers(&[p], &spec.name, 2.0 * k, Some(&data)));
         out.put(&spec, crate::emit::polylines(&[(vec![p, at], false)], &spec.name, k, None));
-        let label = format!("{} {}–{}: {} ({})", if fd.severity == "fout" { "✗" } else { "!" }, station(al.start + fd.s0), station(al.start + fd.s1), fd.text, fd.source);
+        let label = format!("{} {}–{}: {} ({})", if fd.severity == "fout" { "✗" } else { "!" }, stations.shown(fd.s0), stations.shown(fd.s1), fd.text, fd.source);
         let t = ctx.text(at, &label, 1.8, crate::emit::readable(dir), &spec_t, None);
         out.put(&spec_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
         if let (Some((x0, y0, base, v, fu)), Some(p)) = (frame, &pvis) {
@@ -455,7 +456,7 @@ pub fn check(opt: &super::CivielOptions, axis_h: Option<Handle>, choice: Option<
         found
             .iter()
             .map(|fd| {
-                serde_json::json!({
+                let one = serde_json::json!({
                     "station": al.start + fd.s0,
                     "eindstation": al.start + fd.s1,
                     "toets": fd.check,
@@ -464,7 +465,8 @@ pub fn check(opt: &super::CivielOptions, axis_h: Option<Handle>, choice: Option<
                     "ernst": fd.severity,
                     "tekst": fd.text,
                     "bron": fd.source,
-                })
+                });
+                stations.beside(one, &[("station", fd.s0), ("eindstation", fd.s1)])
             })
             .collect::<Vec<_>>(),
     );
@@ -474,7 +476,7 @@ pub fn check(opt: &super::CivielOptions, axis_h: Option<Handle>, choice: Option<
     if found.is_empty() {
         return Ok(crate::lang::tr_format!("{name} voldoet aan {gid} {} {v} km/h{profile}.", "{name} meets {gid} {} {v} km/h{profile}.", c.naam));
     }
-    let list: Vec<String> = found.iter().take(8).map(|fd| format!("{} {}", station(al.start + fd.s0), fd.text)).collect();
+    let list: Vec<String> = found.iter().take(8).map(|fd| format!("{} {}", stations.shown(fd.s0), fd.text)).collect();
     let (cat, advice, more) = (&c.naam, found.len() - errors, if found.len() > 8 { " …" } else { "" });
     let list = list.join("; ");
     Ok(crate::lang::tr_format!("{name} tegen {gid} {cat} {v} km/h: {errors} overtreding(en), {advice} aandachtspunt(en){profile} — {list}{more} — {written} elementen.", "{name} against {gid} {cat} {v} km/h: {errors} violation(s), {advice} point(s) of attention{profile} — {list}{more} — {written} entities."))

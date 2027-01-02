@@ -1,4 +1,5 @@
-use std::cell::Cell;
+use std::borrow::Cow;
+use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::Read;
@@ -734,6 +735,7 @@ pub(crate) fn bounds(geometry: &Json) -> Option<[f64; 4]> {
 }
 
 enum Source {
+    City { model: citygml::Wholes, unread_ids: Vec<String>, crs: Option<String>, north_first: bool },
     Package { path: PathBuf, table: String, geometry: String },
     Shapes { path: PathBuf, text: Text },
     Stream { path: PathBuf },
@@ -806,14 +808,14 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
         }
         (CITYGML | CITYJSON, _) => {
             let text = whole(&layer.path, size)?;
+            let mut unread_ids = Vec::new();
             let (mut read, stated) = if ext == CITYGML {
                 let stated = citygml::crs_of(&text);
                 let as_the_file_says = stated.as_ref().ok().filter(|_| server.form.axis_order == AxisOrder::Auto);
-                (citygml::wholes(&text, as_the_file_says.and_then(citygml::latitude_first))?, stated)
+                (citygml::file(&text, as_the_file_says.and_then(citygml::latitude_first), &mut unread_ids)?, stated)
             } else {
-                (cityjson::wholes(&text)?, cityjson::crs_of(&text))
+                cityjson::file(&text, &mut unread_ids)?
             };
-            let unread = read.unread as u64;
             let north_first = server.north_first(false);
             let heights = stated.as_ref().ok().and_then(heights_of);
             let crs = system(stated.map(|reference| reference.code))?;
@@ -823,8 +825,8 @@ fn open_layer(server: &Server, layer: &Layer) -> Result<Opened, String> {
                 read.objects.retain(|object| object.theme == Some(citygml::Theme::Building));
             }
             let other_themes = count - read.objects.len();
-            let features = city::features(read, city::Axes { crs: crs.as_deref(), north_first });
-            Ok(Opened { source: Source::Whole { features, unread }, crs, north_first, heights, other_themes, description_withheld: false, descriptions_shortened: 0 })
+            let source = Source::City { model: read, unread_ids, crs: crs.clone(), north_first };
+            Ok(Opened { source, crs, north_first, heights, other_themes, description_withheld: false, descriptions_shortened: 0 })
         }
         ("gml", _) => {
             let text = whole(&layer.path, size)?;
@@ -1096,33 +1098,67 @@ impl Nowhere {
     }
 }
 
-fn read(source: &Source, area: Option<[f64; 4]>, cancelled: &dyn Fn() -> bool, unplaced: &mut dyn FnMut(&Json), each: &mut dyn FnMut(Json) -> bool) -> Result<u64, Fault> {
+enum Row<'a> {
+    Feature(Cow<'a, Json>),
+    City(&'a citygml::Whole, city::Axes<'a>),
+}
+
+impl Row<'_> {
+    fn geometry(&self) -> Cow<'_, Json> {
+        match self {
+            Self::Feature(feature) => Cow::Borrowed(&feature["geometry"]),
+            Self::City(object, axes) => Cow::Owned(city::footprint(object, *axes)),
+        }
+    }
+
+    fn properties(self, server: &Server) -> Map<String, Json> {
+        let mut feature = self.feature();
+        server.flat(feature["properties"].as_object_mut().map(std::mem::take).unwrap_or_default())
+    }
+
+    fn feature(self) -> Json {
+        match self {
+            Self::Feature(feature) => feature.into_owned(),
+            Self::City(object, axes) => {
+                let one = citygml::Wholes { objects: vec![object.clone()], ..Default::default() };
+                city::features(one, axes).remove(0)
+            }
+        }
+    }
+}
+
+fn read(source: &Source, area: Option<[f64; 4]>, cancelled: &dyn Fn() -> bool, unplaced: &mut dyn FnMut(&Json), each: &mut dyn FnMut(Row) -> bool) -> Result<u64, Fault> {
     let stopped = Cell::new(false);
-    let going = || {
-        stopped.set(stopped.get() || cancelled());
-        !stopped.get()
-    };
-    let mut within = |feature: Json| {
-        if !going() {
+    let mut visit = |row: Row| {
+        if stopped.get() || cancelled() {
+            stopped.set(true);
             return false;
         }
-        let bounds = bounds(&feature["geometry"]);
-        if bounds.is_none() {
-            unplaced(&feature);
-        }
-        if area.is_none_or(|b| meets(bounds, b)) { each(feature) } else { true }
-    };
-    let read = match source {
-        Source::Package { path, table, geometry } => package(path, table, geometry, area, &mut within).map(|()| 0),
-        Source::Shapes { path, text } => shapes(path, text, &mut within).map(|()| 0),
-        Source::Stream { path } => stream(path, &mut within).map(|()| 0),
-        Source::Whole { features, unread } => {
-            for feature in features {
-                if !within(feature.clone()) {
-                    break;
-                }
+        if let Some(area) = area {
+            let extent = bounds(&row.geometry());
+            if extent.is_none() {
+                unplaced(&row.feature());
+                return true;
             }
+            if !meets(extent, area) {
+                return true;
+            }
+        }
+        each(row)
+    };
+    let mut streamed = |feature| visit(Row::Feature(Cow::Owned(feature)));
+    let read = match source {
+        Source::Package { path, table, geometry } => package(path, table, geometry, area, &mut streamed).map(|()| 0),
+        Source::Shapes { path, text } => shapes(path, text, &mut streamed).map(|()| 0),
+        Source::Stream { path } => stream(path, &mut streamed).map(|()| 0),
+        Source::Whole { features, unread } => {
+            features.iter().all(|feature| visit(Row::Feature(Cow::Borrowed(feature))));
             Ok(*unread)
+        }
+        Source::City { model, crs, north_first, .. } => {
+            let axes = city::Axes { crs: crs.as_deref(), north_first: *north_first };
+            model.objects.iter().all(|object| visit(Row::City(object, axes)));
+            Ok(model.unread as u64)
         }
     };
     if stopped.get() {
@@ -1315,11 +1351,18 @@ impl Opening<'_> {
     }
 }
 
+#[derive(Default)]
+struct CountedCityRow {
+    extent: OnceCell<Option<[f64; 4]>>,
+    properties: OnceCell<Map<String, Json>>,
+}
+
 struct Download<'a> {
     server: &'a Server<'a>,
     opening: Opening<'a>,
     crs: String,
     nowhere: Nowhere,
+    counted: OnceCell<Vec<CountedCityRow>>,
 }
 
 impl Technique for Reader {
@@ -1650,7 +1693,7 @@ fn delivered<'a>(server: &'a Server<'a>, url: &str, others: u64) -> Result<Vec<D
     }
     openings(server, url)?.into_iter().map(|opening| {
         let crs = opening.crs()?;
-        Ok(Delivered::Whole(Download { server, opening, crs, nowhere: Nowhere::default() }))
+        Ok(Delivered::Whole(Download { server, opening, crs, nowhere: Nowhere::default(), counted: OnceCell::new() }))
     }).collect()
 }
 
@@ -1894,7 +1937,7 @@ impl Session for Several<'_> {
                 *total += bytes;
                 continue;
             }
-            if matches!(note, Note::WithoutPosition { .. }) || !notes.contains(&note) {
+            if matches!(note, Note::WithoutPosition { .. } | Note::Interiors { .. }) || !notes.contains(&note) {
                 notes.push(note);
             }
         }
@@ -1913,11 +1956,14 @@ pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
     let code = opening.crs()?;
     let mut whole = Extent::of(&code, opening.opened.north_first);
     let (mut sample, mut count) = (Vec::new(), 0u64);
-    read(&opening.opened.source, None, &|| server.cancelled(), &mut |_| {}, &mut |feature| {
+    read(&opening.opened.source, None, &|| server.cancelled(), &mut |_| {}, &mut |row| {
         count += 1;
-        whole.take(&feature["geometry"]);
         if sample.len() < SAMPLED {
+            let feature = row.feature();
+            whole.take(&feature["geometry"]);
             sample.push(feature);
+        } else {
+            whole.take(&row.geometry());
         }
         true
     })?;
@@ -1949,8 +1995,8 @@ pub(super) fn described(server: &Server, url: &str) -> Result<Offered, Fault> {
 
 impl Download<'_> {
     fn each_place(&self, each: &mut dyn FnMut([f64; 4])) -> Result<(), Fault> {
-        read(&self.opening.opened.source, None, &|| self.server.cancelled(), &mut |_| {}, &mut |feature| {
-            if let Some([a, b, c, d]) = bounds(&feature["geometry"]) {
+        read(&self.opening.opened.source, None, &|| self.server.cancelled(), &mut |_| {}, &mut |row| {
+            if let Some([a, b, c, d]) = bounds(&row.geometry()) {
                 each(if self.opening.opened.north_first { [b, a, d, c] } else { [a, b, c, d] });
             }
             true
@@ -1958,8 +2004,8 @@ impl Download<'_> {
     }
 
     fn each_passing(&self, bbox: Option<[f64; 4]>, filters: &[&Filter], each: &mut dyn FnMut(Map<String, Json>)) -> Result<(), Fault> {
-        read(&self.opening.opened.source, bbox, &|| self.server.cancelled(), &mut |_| {}, &mut |mut feature| {
-            let properties = self.server.flat(feature["properties"].as_object_mut().map(std::mem::take).unwrap_or_default());
+        read(&self.opening.opened.source, bbox, &|| self.server.cancelled(), &mut |_| {}, &mut |row| {
+            let properties = row.properties(self.server);
             if filters.iter().all(|f| fetch::passes(f, properties.get(&f.field).unwrap_or(&Json::Null))) {
                 each(properties);
             }
@@ -1984,7 +2030,8 @@ impl Session for Download<'_> {
     fn fetch_where(&mut self, bbox: [f64; 4], room: u64, filters: &[&Filter]) -> Part {
         let bbox = if self.opening.opened.north_first { [bbox[1], bbox[0], bbox[3], bbox[2]] } else { bbox };
         let (mut features, mut matched, mut nowhere) = (Vec::new(), 0u64, Nowhere::default());
-        let read = read(&self.opening.opened.source, Some(bbox), &|| self.server.cancelled(), &mut |feature| nowhere.see(self.server, feature), &mut |mut feature| {
+        let read = read(&self.opening.opened.source, Some(bbox), &|| self.server.cancelled(), &mut |feature| nowhere.see(self.server, feature), &mut |row| {
+            let mut feature = row.feature();
             if !filters.is_empty() {
                 let properties = self.server.flat(feature["properties"].as_object_mut().map(std::mem::take).unwrap_or_default());
                 if !filters.iter().all(|f| fetch::passes(f, properties.get(&f.field).unwrap_or(&Json::Null))) {
@@ -2000,7 +2047,16 @@ impl Session for Download<'_> {
         });
         match read {
             Err(fault) => Part { features, matched: None, end: fault.into() },
-            Ok(unread) => {
+            Ok(mut unread) => {
+                if let Source::City { unread_ids, .. } = &self.opening.opened.source {
+                    let room = meaning::NAMED_AT_MOST.saturating_sub(nowhere.first.len());
+                    nowhere.first.extend(unread_ids.iter().take(room).cloned());
+                    if self.server.form.meaning(&self.server.layer.name).is_some_and(|m| m.identifier == [OWN_ID]) {
+                        nowhere.identifiers.extend(unread_ids.iter().cloned());
+                        nowhere.rows += unread_ids.len() as u64;
+                        unread -= unread_ids.len() as u64;
+                    }
+                }
                 nowhere.unread(unread);
                 self.nowhere = nowhere;
                 Part { features, matched: Some(matched), end: if matched > room { End::Capped } else { End::All } }
@@ -2011,7 +2067,28 @@ impl Session for Download<'_> {
     fn count_where(&self, bbox: [f64; 4], filters: &[&Filter]) -> Option<u64> {
         let bbox = if self.opening.opened.north_first { [bbox[1], bbox[0], bbox[3], bbox[2]] } else { bbox };
         let mut counted = 0;
-        self.each_passing(Some(bbox), filters, &mut |_| counted += 1).ok()?;
+        if let Source::City { model, crs, north_first, .. } = &self.opening.opened.source {
+            let axes = city::Axes { crs: crs.as_deref(), north_first: *north_first };
+            let rows = self.counted.get_or_init(|| model.objects.iter().map(|_| CountedCityRow::default()).collect());
+            for (object, values) in model.objects.iter().zip(rows) {
+                if self.server.cancelled() { return None; }
+                let row = Row::City(object, axes);
+                let extent = values.extent.get_or_init(|| bounds(&row.geometry()));
+                if !meets(*extent, bbox) { continue; }
+                if !filters.is_empty() {
+                    let properties = values.properties.get_or_init(|| row.properties(self.server));
+                    if !filters.iter().all(|f| fetch::passes(f, properties.get(&f.field).unwrap_or(&Json::Null))) { continue; }
+                }
+                counted += 1;
+            }
+        } else if filters.is_empty() {
+            read(&self.opening.opened.source, Some(bbox), &|| self.server.cancelled(), &mut |_| {}, &mut |_| {
+                counted += 1;
+                true
+            }).ok()?;
+        } else {
+            self.each_passing(Some(bbox), filters, &mut |_| counted += 1).ok()?;
+        }
         Some(counted)
     }
 
@@ -2026,11 +2103,15 @@ impl Session for Download<'_> {
             let form = self.server.height_systems().into_iter().find(|form| crs::known_frame(form).zip(crs::known_frame(file)).is_some_and(|(form, file)| form != file))?;
             Some(Note::HeightsDisagree { form, file: file.clone() })
         });
+        let interiors = match &self.opening.opened.source {
+            Source::City { model, .. } if model.interiors > 0 => Some(Note::Interiors { objects: model.interiors, called: model.interior_names.clone() }),
+            _ => None,
+        };
         let dropped = self.opening.opened.other_themes;
         let other_themes = (dropped > 0).then(|| Note::FilteredHere { field: "CityObject type".into(), dropped });
         let objects = self.opening.opened.descriptions_shortened;
         let reads_the_description = || self.server.form.meaning(&self.server.layer.name).is_some_and(|meaning| meaning.fields_read().contains("description"));
         let personal = (objects > 0 && reads_the_description()).then_some(Note::PersonalDescriptions { objects });
-        std::iter::once(copy.note()).chain(other_themes).chain(personal).chain(disagree).chain(copy.earlier()).chain(assumed.map(|says| Note::CodePageAssumed { says })).chain(nowhere).collect()
+        std::iter::once(copy.note()).chain(other_themes).chain(interiors).chain(personal).chain(disagree).chain(copy.earlier()).chain(assumed.map(|says| Note::CodePageAssumed { says })).chain(nowhere).collect()
     }
 }

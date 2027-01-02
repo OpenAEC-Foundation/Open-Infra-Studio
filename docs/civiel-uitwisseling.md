@@ -43,6 +43,7 @@ The command reads the drawing the way the other civil commands do: through the o
 | `Surfaces/Surface` | every TIN: `state="existing"` for B, `state="proposed"` for N; `Definition surfType="TIN"` with `Pnts` and `Faces` (counter-clockwise), `area2DSurf`, `elevMin`, `elevMax` |
 | `SourceData/Breaklines` | a corridor's feature lines on its design surface |
 | `Alignments/Alignment` | `name`, `length`, `staStart`; `CoordGeom` with `Line` (Start, End) and `Curve` (`rot`, `radius`, `length`, `delta`, `chord`; Start, Center, End, PI), each with its `staStart` |
+| `Alignments/Alignment/StaEquation` | each station equation: `staInternal` (the start station plus the distance), `staBack`, `staAhead` and `staIncrement` |
 | `Profile/ProfSurf` | the ground line: station and height pairs |
 | `Profile/ProfAlign` | the design: `PVI` at both ends, `ParaCurve length=…` at every PVI with a vertical curve |
 | `PlanFeatures/PlanFeature` | per corridor, its feature lines (pavement edge, shoulder, crest, toe and top of slope, axis) as 3D `Line`s |
