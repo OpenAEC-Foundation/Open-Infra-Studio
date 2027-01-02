@@ -498,7 +498,7 @@ fn same_page(a: &str, b: &str) -> bool {
 fn pages_of(text: &str) -> Vec<String> {
     links(text).into_iter().filter(|l| {
         let format = l.split(['?', '&']).find_map(|p| p.strip_prefix("f="));
-        !l.contains("opengis.net/def/") && !l.contains("json-schema.org") && format.is_none_or(|f| f.starts_with("text%2Fhtml") || f == "html")
+        !l.contains("opengis.net/def/") && !l.contains("json-schema.org") && format.is_none_or(|f| f.starts_with("text%2Fhtml") || f == "html") && people::leads_to_nobody(l)
     }).collect()
 }
 
@@ -553,7 +553,7 @@ fn page_text(caller: &Caller, url: &str) -> Result<(String, String, Vec<String>)
     let text = match serde_json::from_str::<Json>(&raw) {
         Ok(json) => strings_of(&json).join("\n"),
         Err(_) if html => readable(&raw),
-        Err(_) if markup => format!("{}\n{}", readable(&raw), found.join("\n")),
+        Err(_) if markup => format!("{}\n{}", readable(&raw), found.iter().filter(|link| people::leads_to_nobody(link)).cloned().collect::<Vec<_>>().join("\n")),
         Err(_) => unmarked(&entities(&raw)),
     };
     let readable_length = text.split_whitespace().map(str::len).sum::<usize>();
@@ -2027,7 +2027,7 @@ pub(super) fn terms_seen(described: &Offered, owner: &OwnerSays, dataset: Option
     let mut documents: Vec<String> = links(&said).into_iter().filter(|l| {
         let lower = l.to_lowercase();
         ["licen", "terms", "condition", "legal", "copyright", "rights", "nutzung", "gebruik", "cgu", "disclaimer", "use"].iter().any(|w| lower.contains(w))
-    }).chain(owner.documents.iter().cloned()).collect();
+    }).chain(owner.documents.iter().cloned()).filter(|link| people::leads_to_nobody(link)).collect();
     documents.sort();
     documents.dedup();
     json!({
@@ -2489,7 +2489,7 @@ fn page(url: &str, from: usize, by_a_person: bool) -> Result<Json, Failed> {
     let text = people::without_contacts(&text).split_whitespace().collect::<Vec<_>>().join(" ");
     let total = text.chars().count();
     let shown: String = text.chars().skip(from).take(PAGE_PART).collect();
-    let mut answer = json!({"url": url, "type": kind, "characters": total, "from": from, "text": shown, "to_pages": found.into_iter().take(80).collect::<Vec<_>>()});
+    let mut answer = json!({"url": url, "type": kind, "characters": total, "from": from, "text": shown, "to_pages": found.into_iter().filter(|link| people::leads_to_nobody(link)).take(80).collect::<Vec<_>>()});
     if from + PAGE_PART < total {
         answer["more"] = json!(format!(">GIS_FORM_PAGE URL={url} FROM={}", from + PAGE_PART));
     }

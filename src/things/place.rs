@@ -77,6 +77,7 @@ struct Delivered {
     delivery: Uuid,
     header: originals::Header,
     things: Vec<Ready>,
+    told_of_people: bool,
     report: Json,
 }
 
@@ -754,13 +755,14 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             report["placed"] = json!(0);
             report["held_because"] = json!(tr("De levering is onvolledig.", "The delivery is incomplete."));
             report["held_back"] = json!(tr("De levering is onvolledig en is niet geplaatst. Geef INCOMPLETE=ja om haar toch te plaatsen; ze blijft dan gemarkeerd.", "The delivery is incomplete and was not placed. Give INCOMPLETE=yes to place it anyway; it then stays marked."));
-            deliveries.push(Delivered { delivery: Uuid::new_v4(), header: Default::default(), things: Vec::new(), report });
+            deliveries.push(Delivered { delivery: Uuid::new_v4(), header: Default::default(), things: Vec::new(), told_of_people: false, report });
             continue;
         }
         let measured = crate::sources::series::gather(&fetch_request(), &mut delivery.features, None)?;
         progress(format!("{called}: {} {}", delivery.features.len(), tr("objecten ontvangen, omzetten naar de tekening…", "objects received, turning them into drawing objects…")));
         let read = Instant::now();
         people::leave_out(&request.form, layer, &mut delivery.features);
+        let told_of_people = people::told_of_people(&delivery.features);
         let omitted = people::said_left_out(&request.form, layer, &delivery.features);
         if !omitted.is_empty() { report["omitted_values"] = json!(omitted); }
         let outcome = meaning::objects(&request.form, layer, &request.form.kinds, &delivery.features)?;
@@ -860,7 +862,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
                 report["held_back"] = json!(format!("{because} {}",
                     tr("Geef INCOMPLETE=ja om toch te plaatsen.", "Give INCOMPLETE=yes to place it anyway.")));
                 report["held_because"] = json!(because);
-                deliveries.push(Delivered { delivery: Uuid::new_v4(), header: Default::default(), things: Vec::new(), report });
+                deliveries.push(Delivered { delivery: Uuid::new_v4(), header: Default::default(), things: Vec::new(), told_of_people: false, report });
                 continue;
             }
             report["without_grid"] = json!(shortfall);
@@ -958,7 +960,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             file_modified,
             project_area: if request.area == super::update::project_area(&setting.site) { area.clone() } else { String::new() },
         };
-        deliveries.push(Delivered { delivery: id, header, things, report });
+        deliveries.push(Delivered { delivery: id, header, things, told_of_people, report });
     }
     timings.insert("prepare_ms", t0.elapsed().as_millis() as u64);
     let said = request.said.into_iter().chain(layers_of_new_kinds(&used, &layers)).collect();
@@ -1094,7 +1096,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     }
     let earlier = earlier_deliveries()?;
     let doc = bridge::view_once_free().ok_or_else(unavailable)?;
-    let leaving_people_out = p.deliveries.iter().filter(|d| d.report["omitted_values"].is_array()).map(|d| d.header.layer.as_str()).collect();
+    let leaving_people_out = p.deliveries.iter().filter(|d| d.told_of_people).map(|d| d.header.layer.as_str()).collect();
     let here = here(&doc, &p.form, &leaving_people_out, &p.other_revisions, &earlier, &drawn)?;
     let elsewhere = super::update::placed_by_another_conversion(&doc, &earlier)?;
     let layers_here: HashSet<String> = doc.layers.iter().map(|l| l.name.to_ascii_uppercase()).collect();

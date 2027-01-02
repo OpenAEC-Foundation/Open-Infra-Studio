@@ -7,6 +7,7 @@ use serde_json::{json, Value as Json};
 use super::columns::{contains_address, has_address};
 use super::fetch::Field;
 use super::form::{Form, Meaning, Relation, OWN_ID};
+use super::recognise::decoded;
 use crate::lang::{tr, tr_format};
 use crate::things::kinds::tokens;
 use crate::things::place::hash_of;
@@ -179,13 +180,21 @@ fn is_written_as_a_name(word: &str, in_capitals_too: bool) -> bool {
 
 fn name_from(words: &[&str], after_a_title: bool, in_capitals_too: bool) -> Option<usize> {
     let separated = usize::from(matches!(words, [":" | "-", ..]));
+    let enough = |names: usize, initials: bool| names >= if after_a_title || initials { 1 } else { 2 };
     let (mut names, mut initials, mut last) = (0, false, 0);
+    let mut before_the_bracket = None;
     for (at, written) in words.iter().enumerate().skip(separated).take(LONGEST_NAME) {
         let word = written.trim_matches([',', ';', '(', ')']);
         let plain = tokens(word).concat();
+        if written.starts_with(['(', '[']) && enough(names, initials) {
+            before_the_bracket = Some(last);
+        }
         let of_a_street = |ending: &&str| plain.len() > ending.len() && plain.ends_with(*ending);
         if NO_PERSON.contains(&plain.as_str()) || STREETS.contains(&plain.as_str()) || STREET_ENDINGS.iter().any(of_a_street) {
-            return None;
+            return before_the_bracket;
+        }
+        if written.contains([')', ']']) {
+            before_the_bracket = None;
         }
         if DEGREES.contains(&word.trim_end_matches('.')) {
             continue;
@@ -202,7 +211,7 @@ fn name_from(words: &[&str], after_a_title: bool, in_capitals_too: bool) -> Opti
             break;
         }
     }
-    (names >= if after_a_title || initials { 1 } else { 2 }).then_some(last)
+    enough(names, initials).then_some(last)
 }
 
 fn words_in(text: &str) -> Vec<&str> {
@@ -299,13 +308,15 @@ const GENERAL_MAILBOXES: &[&str] = &[
 ];
 pub(super) const LEFT_OUT: &str = "[…]";
 
+const AT_IN_A_LINK: &str = "%40";
+
 fn addresses(text: &str) -> Vec<Range<usize>> {
-    text.match_indices('@').filter_map(|(at, _)| {
+    text.match_indices('@').chain(text.match_indices(AT_IN_A_LINK)).filter_map(|(at, mark)| {
         let of_a_mailbox = |c: char| c.is_alphanumeric() || "._%+-'".contains(c);
         let from = text[..at].rfind(|c| !of_a_mailbox(c)).map_or(0, |before| before + text[before..].chars().next().map_or(1, char::len_utf8));
-        let domain = text[at + 1..].split(|c: char| !c.is_alphanumeric() && !".-".contains(c)).next().unwrap_or_default().trim_end_matches('.');
-        let address = from..at + 1 + domain.len();
-        has_address(&text[address.clone()]).then_some(address)
+        let domain = text[at + mark.len()..].split(|c: char| !c.is_alphanumeric() && !".-".contains(c)).next().unwrap_or_default().trim_end_matches('.');
+        let address = from..at + mark.len() + domain.len();
+        has_address(&format!("{}@{domain}", &text[from..at])).then_some(address)
     }).collect()
 }
 
@@ -319,7 +330,7 @@ fn is_a_first_name(word: &str) -> bool {
 }
 
 fn contacts_in(sentence: &str) -> Vec<Range<usize>> {
-    let mailbox = |address: &Range<usize>| tokens(sentence[address.clone()].split('@').next().unwrap_or_default());
+    let mailbox = |address: &Range<usize>| tokens(sentence[address.clone()].split('@').flat_map(|part| part.split(AT_IN_A_LINK)).next().unwrap_or_default());
     let is_personal = |address: &Range<usize>| mailbox(address).iter().any(|word| !GENERAL_MAILBOXES.contains(&word.as_str()));
     let mut found: Vec<Range<usize>> = addresses(sentence).into_iter().filter(is_personal).collect();
     let named: Vec<String> = found.iter().flat_map(mailbox).filter(|word| word.len() > 1 && !GENERAL_MAILBOXES.contains(&word.as_str())).collect();
@@ -341,7 +352,7 @@ fn sentences(text: &str) -> Vec<&str> {
     let mut from = 0;
     for (at, mark) in text.match_indices(['.', '!', '?', '\n']) {
         let after = at + mark.len();
-        let ends = mark == "\n" || text[after..].starts_with(|c: char| c.is_whitespace() || c == '<') && {
+        let ends = mark == "\n" && !text[from..at].trim_end().ends_with(':') || mark != "\n" && text[after..].starts_with(|c: char| c.is_whitespace() || c == '<') && {
             let last = words_in(&text[from..at]).pop().unwrap_or_default();
             let short = mark == "." && last.len() <= LONGEST_ABBREVIATION;
             !(short && (TITLES.contains(&last) || DEGREES.contains(&last) || last.chars().count() <= 1 || is_initials(&format!("{last}.")) || PHONE_WORDS.contains(&last.to_lowercase().as_str())))
@@ -386,6 +397,11 @@ pub(crate) fn without_contacts(text: &str) -> String {
     if left_out { said } else { text.to_owned() }
 }
 
+pub(super) fn leads_to_nobody(link: &str) -> bool {
+    let written = decoded(link);
+    without_contacts(&written) == written
+}
+
 pub(super) fn said_without_contacts(mut said: Json) -> Json {
     match &mut said {
         Json::String(text) => *text = without_contacts(text),
@@ -413,7 +429,7 @@ pub(crate) fn without_address(id: String) -> String {
     if !has_address(&id) {
         return id;
     }
-    id.split('/').map(|part| if has_address(part) { format!("{STANDS_FOR_AN_ADDRESS}{:016x}", hash_of(part)) } else { part.to_owned() }).collect::<Vec<_>>().join("/")
+    id.split('/').map(|part| if has_address(part) { format!("{STANDS_FOR_AN_ADDRESS}{:016x}", hash_of(part.trim())) } else { part.to_owned() }).collect::<Vec<_>>().join("/")
 }
 
 fn with_a_code_for_each_address(value: &mut Json) {
@@ -424,8 +440,12 @@ fn with_a_code_for_each_address(value: &mut Json) {
     }
 }
 
+fn own_numbers() -> [String; 2] {
+    ["/id".to_owned(), format!("/properties/{OWN_ID}")]
+}
+
 pub(crate) fn number_without_address(feature: &mut Json) {
-    for number in ["/id".to_owned(), format!("/properties/{OWN_ID}")] {
+    for number in own_numbers() {
         if let Some(id) = feature.pointer_mut(&number) {
             with_a_code_for_each_address(id);
         }
@@ -471,8 +491,19 @@ pub(crate) fn was_replaced(row: &Json, field: &str) -> bool {
     !row[LEFT_OUT_HERE]["columns"][field].is_null()
 }
 
+fn note_replaced(row: &mut Json, field: &str) {
+    row[LEFT_OUT_HERE]["columns"][field] = json!(false);
+}
+
+pub(crate) fn told_of_people(rows: &[Json]) -> bool {
+    rows.iter().any(|row| !row[LEFT_OUT_HERE].is_null())
+}
+
 pub(crate) fn leave_out(form: &Form, layer: &str, rows: &mut [Json]) {
-    rows.iter_mut().for_each(number_without_address);
+    for row in rows.iter_mut().filter(|row| own_numbers().iter().filter_map(|number| row.pointer(number)).any(contains_address)) {
+        number_without_address(row);
+        note_replaced(row, OWN_ID);
+    }
     let Some(meaning) = form.meaning(layer) else { return };
     let numbers: BTreeSet<&String> = numbers(meaning).collect();
     for field in meaning.fields_read() {
@@ -480,7 +511,7 @@ pub(crate) fn leave_out(form: &Form, layer: &str, rows: &mut [Json]) {
             let Some(value) = row.get_mut("properties").and_then(|properties| properties.get_mut(&field)) else { continue };
             if numbers.contains(&field) && contains_address(value) {
                 with_a_code_for_each_address(value);
-                row[LEFT_OUT_HERE]["columns"][&field] = json!(false);
+                note_replaced(row, &field);
             } else if is_left_out(meaning, &field, value) {
                 let value = value.take();
                 note_left_out(row, &field, &value);
