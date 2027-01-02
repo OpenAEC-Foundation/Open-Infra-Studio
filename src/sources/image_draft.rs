@@ -32,11 +32,6 @@ fn photo(offered: &Offered) -> bool {
 
 fn retry(args: &Args, option: &str) -> String {
     let mut given = args.only(&["ADDRESS", "BY", "DATASET", "FORM", "LAYER", "AREA", "CRS", "STYLE", "MATRIX_SET", "KIND", "MAX_ZOOM"]);
-    for key in ["ADDRESS", "DATASET"] {
-        if let Some(address) = given.get_mut(key) {
-            *address = http::without_the_signature(address);
-        }
-    }
     given.remove(option.split('=').next().unwrap_or_default());
     format!(">GIS_FORM_DRAFT {} {option}", crate::civiel::api::spelled(&given))
 }

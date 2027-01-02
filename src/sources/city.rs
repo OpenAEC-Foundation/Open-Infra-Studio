@@ -23,6 +23,32 @@ pub(super) fn measurement(field: &str) -> Option<&'static str> {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Measurements {
+    pub datum: Option<String>,
+    pub measured_height_unit: Option<f64>,
+}
+
+impl Measurements {
+    pub fn from_file(read: &Wholes, datum: Option<String>) -> Self {
+        let mut units = read.objects.iter().filter(|o| o.attributes.contains_key("measuredHeight")).map(|o| o.measured_height_unit);
+        let measured_height_unit = units.next().flatten().filter(|unit| units.all(|other| other == Some(*unit)));
+        Self { datum, measured_height_unit }
+    }
+
+    pub(super) fn unit(&self, field: &str) -> Option<crate::things::units::Unit> {
+        use crate::things::units::Unit;
+        let vertical = || crs::stated_height_unit(self.datum.as_deref()?);
+        let step = match field {
+            "measuredHeight" => self.measured_height_unit?,
+            VOLUME if vertical() == Some(1.) => return Some(Unit::of("m3")),
+            LOWEST | HIGHEST | CEILING => vertical()?,
+            _ => return None,
+        };
+        ["m", "ft", "us-ft", "cm", "mm", "in"].into_iter().map(Unit::of).find(|u| (u.to_si() - step).abs() < 1e-10)
+    }
+}
+
 pub const MEASURED: [&str; 4] = [LOWEST, HIGHEST, CEILING, VOLUME];
 
 const ROLES: [(Part, &str); 5] = [(Part::Roof, "roof"), (Part::Wall, "wall"), (Part::Ground, "ground"), (Part::Ceiling, "ceiling"), (Part::Any, "other")];

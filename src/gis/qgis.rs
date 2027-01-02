@@ -45,7 +45,7 @@ pub fn parse(xml: &str) -> Result<Vec<Connection>, String> {
         let attr = |k: &str| n.attribute(k).unwrap_or("").trim();
         let flag = |k: &str| matches!(attr(k), "1" | "true");
         let raw_url = attr("url");
-        let url_auth = url_needs_auth(raw_url);
+        let url_auth = super::http::names_a_login(raw_url);
         let mut blocking = Vec::new();
         if !raw_url.split_once("://").is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")) {
             blocking.push(tr("geen http(s)-adres", "not an http(s) address").to_string());
@@ -101,43 +101,6 @@ pub fn parse(xml: &str) -> Result<Vec<Connection>, String> {
         return Err(tr("Het bestand bevat geen verbindingen.", "The file contains no connections.").into());
     }
     Ok(out)
-}
-
-pub(crate) fn url_needs_auth(url: &str) -> bool {
-    let raw_authority = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url).split(['/', '?', '#']).next().unwrap_or("");
-    let authority = decode_url_component(raw_authority).unwrap_or_default();
-    if raw_authority.contains('@') || authority.contains('@') {
-        return true;
-    }
-    let host = authority.split(':').next().unwrap_or("").trim_end_matches('.').to_ascii_lowercase();
-    let in_domain = |domain: &str| host == domain || host.strip_suffix(domain).is_some_and(|prefix| prefix.ends_with('.'));
-    let key_auth = host != "taginfo.openstreetmap.org";
-    let appid_auth = in_domain("openweathermap.org");
-    let Some((_, query)) = url.split_once('?') else { return false };
-    query.split(['&', ';']).any(|parameter| {
-        let Some(decoded) = decode_url_component(parameter.split('=').next().unwrap_or("")) else { return false };
-        let key: String = decoded.chars().filter(|&c| !matches!(c, '_' | '-')).map(|c| c.to_ascii_lowercase()).collect();
-        matches!(key.as_str(), "user" | "username" | "password" | "passwd" | "pwd" | "auth" | "authcfg" | "authorization"
-            | "authkey" | "appcode" | "jwt" | "sessionid" | "jsessionid" | "phpsessid" | "asp.netsessionid"
-            | "accesskey" | "rapidapikey" | "xrapidapikey" | "oauthtoken" | "oauthtokensecret" | "oauthsignature"
-            | "token" | "accesstoken" | "refreshtoken" | "idtoken" | "apikey" | "xapikey" | "subscriptionkey" | "secret" | "clientsecret"
-            | "signature" | "sig" | "awsaccesskeyid" | "xamzcredential" | "xamzsecuritytoken" | "xamzsignature" | "xgoogcredential" | "xgoogsignature")
-            || (key == "key" && key_auth) || (key == "appid" && appid_auth)
-    })
-}
-
-fn decode_url_component(value: &str) -> Option<String> {
-    let mut bytes = value.bytes();
-    let mut out = Vec::with_capacity(value.len());
-    while let Some(b) = bytes.next() {
-        let b = if b == b'%' {
-            let hi = (bytes.next()? as char).to_digit(16)?;
-            let lo = (bytes.next()? as char).to_digit(16)?;
-            (hi * 16 + lo) as u8
-        } else { b };
-        out.push(b);
-    }
-    String::from_utf8(out).ok()
 }
 
 fn xyz_problems(url: &str) -> Vec<String> {
@@ -197,7 +160,7 @@ pub fn merge(user: &[MapServer], chosen: &[&Connection], stamp: u64) -> (Vec<Map
     let mut out = user.to_vec();
     let mut added = 0;
     let mut next = 0;
-    for c in chosen.iter().filter(|c| c.blocking.is_empty() && !url_needs_auth(&c.server.url)) {
+    for c in chosen.iter().filter(|c| c.blocking.is_empty() && !super::http::names_a_login(&c.server.url)) {
         if out.iter().any(|e| same(e, &c.server)) {
             continue;
         }

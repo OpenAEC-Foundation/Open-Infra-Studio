@@ -829,6 +829,39 @@ pub(crate) fn covers_metres(code: &str, mut points: impl Iterator<Item = XY>) ->
     points.all(|p| projection.inverse(p.map(|x| x / unit)).is_ok_and(|[x, y]| reaches(code, x, y)))
 }
 
+pub(crate) fn height_code(input: &str) -> Option<String> {
+    let name = input.trim();
+    let digits = name.split_once(':').filter(|_| is_code(name)).map_or(name, |(_, digits)| digits);
+    if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+        let code = normalize(name);
+        return is_vertical(&code).then_some(code);
+    }
+    static NAMES: OnceLock<HashMap<String, Option<&'static str>>> = OnceLock::new();
+    let names = NAMES.get_or_init(|| {
+        let mut names = HashMap::new();
+        for (&code, c) in &table().crs {
+            if c.kind != Kind::Vertical || c.axes != "u" || c.deprecated || !code.starts_with("EPSG:") { continue; }
+            for label in [Some(c.name), c.name.strip_suffix(" height")].into_iter().flatten() {
+                names.entry(label.to_lowercase()).and_modify(|entry| *entry = None).or_insert(Some(code));
+            }
+        }
+        names
+    });
+    names.get(&name.to_lowercase()).copied().flatten().map(str::to_owned)
+}
+
+pub(crate) fn height_systems(lon: f64, lat: f64) -> Vec<&'static str> {
+    let local = suggest(lon, lat);
+    let paired: Vec<_> = table().crs.values().filter(|c| !c.deprecated && c.horizontal == local).filter_map(|c| c.vertical).collect();
+    let mut codes = table().crs.iter().filter_map(|(&code, c)| {
+        if c.kind != Kind::Vertical || c.axes != "u" || c.deprecated || !code.starts_with("EPSG:") { return None; }
+        let area = area_at(code, lon, lat);
+        area.is_finite().then_some((code, area))
+    }).collect::<Vec<_>>();
+    codes.sort_by(|(a, x), (b, y)| paired.contains(b).cmp(&paired.contains(a)).then(x.total_cmp(y)).then(a.cmp(b)));
+    codes.into_iter().map(|(code, _)| code).collect()
+}
+
 pub(crate) fn planes_on(datum: &str) -> Vec<&'static str> {
     let Some((_, base)) = find(datum) else { return Vec::new() };
     if base.kind != Kind::Geographic { return Vec::new(); }

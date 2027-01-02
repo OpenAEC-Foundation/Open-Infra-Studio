@@ -660,6 +660,8 @@ pub struct PropertySource {
     pub datum_map: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing: Vec<Missing>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub measured: Vec<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub range: Option<[f64; 2]>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -1418,6 +1420,8 @@ pub struct AnswerChoice {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Question {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub codes: Vec<(String, usize)>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub multiple: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1540,6 +1544,8 @@ pub struct Form {
     pub draft_columns: BTreeMap<String, DraftColumn>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft_sample: Option<Sample>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_review: Option<Box<super::window::Review>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<Check>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -1756,7 +1762,7 @@ impl Form {
     }
 
     pub fn reads_as(&self) -> String {
-        let bare = Form { revision: 0, check: None, filled_by: None, questions: Vec::new(), draft_columns: BTreeMap::new(), draft_sample: None, ..self.naming_exact_kinds() };
+        let bare = Form { revision: 0, check: None, filled_by: None, questions: Vec::new(), draft_columns: BTreeMap::new(), draft_sample: None, draft_review: None, ..self.naming_exact_kinds() };
         super::form_file::digest_of(&serde_json::to_value(&bare).unwrap_or_default())
     }
 
@@ -2754,6 +2760,9 @@ fn check_source(at: &str, property: &Property, source: &PropertySource, shape: O
         if !ok {
             p.add(format!("{at}.missing[{index}]"), format!("{missing:?}"), tr("een waarde die leeg betekent, {field, values}, {field} voor onbekend zodra dat veld iets bevat, of {range: [min, max] in SI, where: {veld: [van, tot]}} voor een getal dat buiten range onbekend is waar elk veld tussen van en tot ligt, of {value, where} voor een waarde die alleen daar leeg betekent; where mag ook een lijst teksten zijn: {veld: [\"tekst\", null]}, met null voor leeg", "a value that means empty, {field, values}, {field} for unknown as soon as that field holds anything, or {range: [min, max] in SI, where: {field: [from, to]}} for a number that is unknown outside range where every field lies between from and to, or {value, where} for a value that means empty only there; where may also be a list of texts: {field: [\"text\", null]}, with null for empty"));
         }
+    }
+    if !source.measured.is_empty() && !(number && source.measured.iter().all(|v| v.is_finite())) {
+        p.add(format!("{at}.measured"), format!("{:?}", source.measured), tr("getallen die op een markering lijken maar echt gemeten zijn, alleen voor getallen", "numbers that look like a marker but were really measured, only for numbers"));
     }
     if source.range.is_some_and(|[lo, hi]| !number || !(lo.is_finite() && hi.is_finite() && lo <= hi)) {
         p.add(format!("{at}.range"), format!("{:?}", source.range), tr("[min, max] in SI, alleen voor getallen", "[min, max] in SI, only for numbers"));

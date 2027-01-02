@@ -42,9 +42,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value", "float_roundtrip"] }
 # One identity for the tiles and boundaries of a terrain delivery.
 uuid = { version = "1", features = ["v4", "serde"] }
+tempfile = "3"
 hex = "0.4"
 # Large drawings: entities of the host's shared-memory view are bincode-encoded
 bincode = "1"
+base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff"] }
 # Local date for the title block
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

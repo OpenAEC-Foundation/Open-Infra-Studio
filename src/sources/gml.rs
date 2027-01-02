@@ -16,6 +16,7 @@ pub struct Page {
 
 type P = Vec<f64>;
 
+pub(super) const OTHER_GEOMETRIES: &str = "gml_other_geometries";
 pub const UNREAD: &str = "gml_unread";
 pub const TYPE: &str = "gml_type";
 const GML: [&str; 2] = ["http://www.opengis.net/gml", "http://www.opengis.net/gml/3.2"];
@@ -329,7 +330,7 @@ fn feature(node: Node, reader: &Reader, wanted: Option<Shape>, repeats: Option<R
     }
     let others = shapes.len() - parts.len();
     if others > 0 {
-        properties.insert("gml_other_geometries".into(), json!(others));
+        properties.insert(OTHER_GEOMETRIES.into(), json!(others));
     }
     let mut out = json!({"type": "Feature", "geometry": geometry, "properties": properties});
     if let Some(id) = id {

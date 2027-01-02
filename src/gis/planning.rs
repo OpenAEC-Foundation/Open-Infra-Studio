@@ -111,6 +111,7 @@ impl Data {
             warnings: self.warnings.clone(),
             skipped: self.skipped,
             without_place: vec![],
+            lines: vec![],
             source_crs: Some(self.crs.clone()),
             unread_crs: None,
         }

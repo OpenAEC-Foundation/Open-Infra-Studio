@@ -12,6 +12,7 @@ use super::reach::{self, agent_that_reaches, Nearness};
 use super::routes::Routes;
 use super::secret::Secret;
 use crate::lang::tr;
+use crate::sources::draft_copy;
 
 const USER_AGENT: &str = concat!(
     "OpenInfra/",
@@ -270,6 +271,7 @@ impl From<Error> for String {
     }
 }
 
+#[derive(Clone)]
 pub struct Downloaded {
     pub unchanged: bool,
     pub held_back: Option<u64>,
@@ -845,12 +847,15 @@ impl Caller {
     }
 
     fn follow(&self, url: &str, asking: Asking, send: impl Fn(Nearness, &str, Option<(&str, &str)>) -> Result<Response, ureq::Error>) -> Result<Response, Error> {
+        if let Some(error) = draft_copy::refused().filter(|error| !(error.is_locked() && self.has_key())) {
+            return Err(error);
+        }
         if !self.may_retry() {
             return self.once(url, asking, &send);
         }
         for _ in 0..MOMENTS {
             match self.once(url, asking, &send) {
-                Err(error) if error.asks_for_a_moment().is_some() => error.asks_for_a_moment().into_iter().for_each(wait),
+                Err(error) if draft_copy::refused().is_none() && error.asks_for_a_moment().is_some() => error.asks_for_a_moment().into_iter().for_each(wait),
                 answer => return answer,
             }
         }
@@ -915,14 +920,18 @@ impl Caller {
         let silence = response.extensions().get::<Silence>().map_or(Duration::ZERO, |s| s.0);
         let mut body = Vec::new();
         let _ = response.body_mut().with_config().limit(u64::MAX).reader().take(EXPLANATION).read_to_end(&mut body);
-        Err(self.left_alone(&Asked::with(&response), Error { retry_after, silence, ..self.refused(status, &at, &String::from_utf8_lossy(&body)) }))
+        let error = self.left_alone(&Asked::with(&response), Error { retry_after, silence, ..self.refused(status, &at, &String::from_utf8_lossy(&body)) });
+        if Asked::with(&response).asking != Asking::AboutFile {
+            draft_copy::stop(&error);
+        }
+        Err(error)
     }
 
     fn read(&self, response: Response, most: Option<u64>) -> Result<Fetched, Error> {
-        self.read_within(response, most, None)
+        self.read_within(response, most, None, None)
     }
 
-    fn read_within(&self, mut response: Response, most: Option<u64>, allowance: Option<&AtomicU64>) -> Result<Fetched, Error> {
+    fn read_within(&self, mut response: Response, most: Option<u64>, allowance: Option<&AtomicU64>, preview: Option<&str>) -> Result<Fetched, Error> {
         use std::io::Read;
         let asked = Asked::with(&response);
         let status = response.status().as_u16();
@@ -930,6 +939,7 @@ impl Caller {
         let content_crs = said_in(&response, "content-crs").map(|v| v.trim().trim_matches(['<', '>']).to_owned());
         let retry_after = said_in(&response, "retry-after").and_then(|v| retry_after(&v, chrono::Utc::now()));
         let reached = self.reached(&response);
+        let length = response.body().content_length();
         let body = response.body_mut().with_config();
         let from = body.limit(if most.is_some() { u64::MAX } else { MAX_BODY }).reader();
         let mut listening = Listening { from: Rationed { from, allowance }, heard: Instant::now() };
@@ -939,7 +949,11 @@ impl Caller {
         if body.len() <= LARGEST_FIREWALL_PAGE && is_firewall_page(&String::from_utf8_lossy(&body)) {
             return Err(self.left_alone(&asked, self.refused(status, &reached, &decode_text(body))));
         }
-        Ok(Fetched { status, content_type, content_crs, body, url: reached, retry_after })
+        let answer = Fetched { status, content_type, content_crs, body, url: reached, retry_after };
+        if let Some(url) = preview.filter(|_| most == Some(answer.body.len() as u64)) {
+            draft_copy::finish_table(self, url, &answer, &mut listening, length).map_err(|error| error.to_string())?;
+        }
+        Ok(answer)
     }
 
     fn ask(&self, url: &str, headers: &[(&str, &str)]) -> Result<Response, Error> {
@@ -947,11 +961,11 @@ impl Caller {
     }
 
     pub fn get(&self, url: &str, headers: &[(&str, &str)]) -> Result<Fetched, Error> {
-        self.read(self.ask(url, headers)?, None)
+        draft_copy::answer(self, url, headers, None, || self.read(self.ask(url, headers)?, None))
     }
 
     pub fn get_within(&self, url: &str, headers: &[(&str, &str)], allowance: &AtomicU64) -> Result<Fetched, Error> {
-        self.read_within(self.ask(url, headers)?, None, Some(allowance))
+        self.read_within(self.ask(url, headers)?, None, Some(allowance), None)
     }
 
     pub fn post_form(&self, url: &str, form: &[(&str, String)]) -> Result<Fetched, Error> {
@@ -971,11 +985,13 @@ impl Caller {
     }
 
     pub fn get_start(&self, url: &str, headers: &[(&str, &str)], most: u64) -> Result<Fetched, Error> {
-        let response = self.call(url, Asking::Service, |up_to, at| {
-            let request = headers.iter().fold(default_agent(up_to).get(at).header("Accept-Language", "nl,en"), |r, (name, value)| r.header(*name, *value));
-            request.config().timeout_global(Some(FIRST_LOOK_LIMIT)).timeout_connect(Some(CONNECT_LIMIT)).build()
-        })?;
-        self.read(response, Some(most))
+        draft_copy::answer(self, url, headers, Some(most), || {
+            let response = self.call(url, Asking::Service, |up_to, at| {
+                let request = headers.iter().fold(default_agent(up_to).get(at).header("Accept-Language", "nl,en"), |r, (name, value)| r.header(*name, *value));
+                request.config().timeout_global(Some(FIRST_LOOK_LIMIT)).timeout_connect(Some(CONNECT_LIMIT)).build()
+            })?;
+            self.read_within(response, Some(most), None, Some(url))
+        })
     }
 
     pub fn get_text(&self, url: &str) -> Result<String, Error> {
@@ -1081,6 +1097,9 @@ impl Caller {
     }
 
     pub fn content_length(&self, url: &str) -> Result<u64, Error> {
+        if let Some(size) = draft_copy::size(url) {
+            return Ok(size);
+        }
         let response = self.call(url, Asking::AboutFile, |up_to, at| unless_silent(default_agent(up_to).head(at))).map_err(|error| self.cleaned(error.or_silence_of(url)))?;
         said_in(&response, "content-length").and_then(|v| v.parse().ok()).ok_or_else(|| self.cleaned(Error::unanswered(url, crate::lang::tr("geen bestandsgrootte", "no file size"))))
     }
@@ -1098,6 +1117,9 @@ impl Caller {
                 }
             })
         };
+        if let Some(got) = draft_copy::download(self, url, to)? {
+            return Ok(got);
+        }
         let mut resp = asked(None)?;
         let status = resp.status().as_u16();
         let mut got = Downloaded {
@@ -1166,6 +1188,7 @@ impl Caller {
             }
         }
         file.flush().map_err(|e| format!("{}: {e}", to.display()))?;
+        draft_copy::remember(self, url, to, &got);
         Ok(got)
     }
 }
@@ -1202,6 +1225,53 @@ fn signing_pairs(query: &str) -> impl Iterator<Item = (&str, &str)> {
 
 pub fn is_signed(url: &str) -> bool {
     url.split_once('?').is_some_and(|(_, query)| signing_pairs(query).any(|(_, value)| value.len() >= SHORTEST_SIGNATURE))
+}
+
+pub(crate) fn names_a_login(url: &str) -> bool {
+    let raw_authority = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url).split(['/', '?', '#']).next().unwrap_or("");
+    let authority = decode_url_component(raw_authority).unwrap_or_default();
+    if raw_authority.contains('@') || authority.contains('@') {
+        return true;
+    }
+    let host = authority.split(':').next().unwrap_or("").trim_end_matches('.').to_ascii_lowercase();
+    let Some((_, query)) = url.split_once('?') else { return false };
+    query.split(['&', ';']).any(|parameter| is_a_login(parameter.split('=').next().unwrap_or(""), &host))
+}
+
+fn is_a_login(parameter: &str, host: &str) -> bool {
+    let Some(decoded) = decode_url_component(parameter) else { return false };
+    let in_domain = |domain: &str| host == domain || host.strip_suffix(domain).is_some_and(|prefix| prefix.ends_with('.'));
+    let key: String = decoded.chars().filter(|&c| !matches!(c, '_' | '-')).map(|c| c.to_ascii_lowercase()).collect();
+    matches!(key.as_str(), "user" | "username" | "password" | "passwd" | "pwd" | "auth" | "authcfg" | "authorization"
+        | "authkey" | "appcode" | "jwt" | "sessionid" | "jsessionid" | "phpsessid" | "asp.netsessionid"
+        | "accesskey" | "rapidapikey" | "xrapidapikey" | "oauthtoken" | "oauthtokensecret" | "oauthsignature"
+        | "token" | "accesstoken" | "refreshtoken" | "idtoken" | "apikey" | "xapikey" | "subscriptionkey" | "secret" | "clientsecret"
+        | "signature" | "sig" | "awsaccesskeyid" | "xamzcredential" | "xamzsecuritytoken" | "xamzsignature" | "xgoogcredential" | "xgoogsignature")
+        || (key == "key" && host != "taginfo.openstreetmap.org") || (key == "appid" && in_domain("openweathermap.org"))
+}
+
+pub(crate) fn without(url: &str, parameter: &str) -> String {
+    let Some((path, query)) = url.split_once('?') else { return url.to_owned() };
+    let kept = query.split('&').filter(|pair| !pair.split('=').next().unwrap_or("").eq_ignore_ascii_case(parameter)).collect::<Vec<_>>();
+    format!("{path}?{}", kept.join("&"))
+}
+
+pub(crate) fn lets_somebody_in(url: &str) -> bool {
+    names_a_login(url) || is_signed(url)
+}
+
+fn decode_url_component(value: &str) -> Option<String> {
+    let mut bytes = value.bytes();
+    let mut out = Vec::with_capacity(value.len());
+    while let Some(b) = bytes.next() {
+        let b = if b == b'%' {
+            let hi = (bytes.next()? as char).to_digit(16)?;
+            let lo = (bytes.next()? as char).to_digit(16)?;
+            (hi * 16 + lo) as u8
+        } else { b };
+        out.push(b);
+    }
+    String::from_utf8(out).ok()
 }
 
 pub fn without_the_signature(url: &str) -> String {
@@ -1403,7 +1473,6 @@ pub fn with_params(base: &str, params: &[(&str, String)]) -> String {
 
 pub(crate) fn service_identity(url: &str) -> (String, Option<String>) {
     const EVERY_CALL: [&str; 12] = ["service", "version", "request", "typename", "typenames", "srsname", "bbox", "outputformat", "count", "maxfeatures", "startindex", "layers"];
-    const SECRET: [&str; 9] = ["key", "apikey", "api_key", "token", "access_token", "authkey", "auth", "user", "password"];
     let (path, query) = url.trim().split_once('?').unwrap_or((url.trim(), ""));
     let address = path.split_once("://").map_or(path, |(_, address)| address);
     let (host, path) = address.split_once('/').unwrap_or((address, ""));
@@ -1416,7 +1485,7 @@ pub(crate) fn service_identity(url: &str) -> (String, Option<String>) {
         let name = name.to_ascii_lowercase();
         if name == "map" {
             service.push_str(&code(value));
-        } else if !EVERY_CALL.contains(&name.as_str()) && !SECRET.contains(&name.as_str()) {
+        } else if !EVERY_CALL.contains(&name.as_str()) && !is_a_login(&name, &host) {
             narrowed.push(format!("{name}={value}"));
         }
     }

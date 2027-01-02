@@ -252,7 +252,8 @@ fn with_kinds_settled_here(form: &Form, path: PathBuf, finished: bool) -> Result
 
 pub(super) fn save(form: &Form, text: &str) -> Result<Saved, String> {
     let (mut saved, as_written) = with_kinds_settled_here(form, file(&form.id, true)?, true)?;
-    if saved.form.personal && !saved.form.draft_columns.is_empty() {
+    if saved.form.personal && (!saved.form.draft_columns.is_empty() || saved.form.draft_review.is_some()) {
+        saved.form.draft_review = None;
         saved.form.draft_columns.clear();
         saved.form.draft_sample = None;
         write(&saved.path, &saved.form)?;
@@ -291,13 +292,27 @@ pub(super) fn is_installed(path: &Path) -> bool {
 }
 
 pub(super) fn answer_draft(id: &str, claim: &str, value: &str) -> Result<(Form, PathBuf), String> {
-    let path = file(id, false)?;
-    let text = std::fs::read_to_string(&path).map_err(|_| format!("{id} · {}", tr("geen concept, begin met GIS_FORM_DRAFT", "no draft, start with GIS_FORM_DRAFT")))?;
-    let mut form = form_file::stored(&text, &kinds()).map_err(|e| e.to_string())?.read_at(&path);
-    if form.id != id { return Err(format!("{id} ≠ {}", form.id)); }
+    let (mut form, path) = draft_at(id)?;
     super::personal::answer(&mut form, claim, value)?;
+    form.draft_review = None;
     write(&path, &form)?;
     Ok((form, path))
+}
+
+pub(super) fn keep_as_measured(id: &str, claim: &str) -> Result<(Form, PathBuf), String> {
+    let mut form = open_finished(id)?;
+    if !form.personal { return Err(format!("{id} · {}", tr("geen eigen bron met deze naam", "no own source with this name"))); }
+    super::personal::keep_as_measured(&mut form, claim)?;
+    let text = serde_json::to_string_pretty(&form).map_err(|e| e.to_string())?;
+    save(&form, &text).map(|saved| (saved.form, saved.path))
+}
+
+pub(super) fn draft_at(id: &str) -> Result<(Form, PathBuf), String> {
+    let path = file(id, false)?;
+    let text = std::fs::read_to_string(&path).map_err(|_| format!("{id} · {}", tr("geen concept, begin met GIS_FORM_DRAFT", "no draft, start with GIS_FORM_DRAFT")))?;
+    let form = form_file::stored(&text, &kinds()).map_err(|e| e.to_string())?;
+    if form.id != id { return Err(format!("{id} ≠ {}", form.id)); }
+    Ok((form.read_at(&path), path))
 }
 
 pub(super) fn personal_draft(id: &str) -> Option<PathBuf> {
@@ -382,6 +397,7 @@ pub fn delete(id: &str) -> Result<(), String> {
             std::fs::remove_file(&path).map_err(|e| format!("{} · {e}", path.display()))?;
         }
     }
+    super::draft_copy::forget(id);
     reader::forget(id)?;
     let saved = keys();
     let used: BTreeSet<usize> = list().iter().filter(|kept| kept.key.is_some()).filter_map(|kept| open(&kept.id).ok()).filter_map(|(form, _)| best_for(&saved, &form)).collect();
@@ -597,10 +613,18 @@ fn no_longer_asked_for(asked: &mut Vec<String>, address: &str) {
 
 pub fn ask_for_key(address: &str) {
     if let Some(address) = service(address) {
-        let mut asked = ASKED_FOR.lock().unwrap();
-        no_longer_asked_for(&mut asked, &address);
-        asked.push(address);
+        {
+            let mut asked = ASKED_FOR.lock().unwrap();
+            no_longer_asked_for(&mut asked, &address);
+            asked.push(address);
+        }
+        crate::panel::asks();
     }
+}
+
+pub fn key_was_refused_at(address: &str) -> bool {
+    let asked_again = service(address).is_some_and(|address| ASKED_FOR.lock().unwrap().iter().any(|asked| steps_shared_within_one_supplier(asked, &address).is_some()));
+    asked_again && key_at(address).is_some()
 }
 
 pub fn asked_for_keys() -> Vec<String> {

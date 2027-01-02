@@ -1046,7 +1046,7 @@ pub fn delivers(name: &str) -> bool {
     named(name).is_ok_and(|f| f.is_some())
 }
 
-pub(crate) fn place(target: crate::bridge::Target, site: Option<crate::gis::site::Site>, reply: Option<crate::civiel::api::Reply>, a: &crate::civiel::api::Args) {
+pub(crate) fn place(target: crate::bridge::Target, site: Option<crate::gis::site::Site>, reply: Option<crate::civiel::api::Reply>, a: &crate::civiel::api::Args, added: Option<super::window::Added>) {
     use crate::civiel::levering::Choice;
     let Some(site) = site else {
         return crate::bridge::with_command_context(target, None, reply, || {
@@ -1073,9 +1073,12 @@ pub(crate) fn place(target: crate::bridge::Target, site: Option<crate::gis::site
     let estimate = crate::things::estimate(a);
     std::thread::spawn(move || {
         crate::bridge::with_command_context(target, Some(site.clone()), reply, || {
+            if added.is_some() { crate::bridge::require_current_project(); }
             let outcome = if estimate { seen(&wish, &site) } else { lay(&site, wish, &choice) };
             drop(placing);
             match outcome {
+                Ok(_) if added.is_some() => crate::bridge::info(&added.unwrap().drawn(None, &[])),
+                Err(_) if added.is_some() => crate::bridge::error(&super::window::failed_drawing(None)),
                 Ok(says) => crate::bridge::info(&says),
                 Err(e) => crate::bridge::error(&e),
             }
