@@ -2884,6 +2884,41 @@ fn data_f64(e: &EntityType, key: &str) -> Option<f64> {
     super::data_value(e, key).and_then(|v| v.parse().ok())
 }
 
+struct CutDesign {
+    points: Vec<(f64, f64)>,
+    start: Option<f64>,
+    end: Option<f64>,
+}
+
+impl CutDesign {
+    fn to_the_alignment(points: &[(f64, f64)], length: f64) -> CutDesign {
+        let height_between = |a: (f64, f64), b: (f64, f64), s: f64| a.1 + (b.1 - a.1) * (s - a.0) / (b.0 - a.0);
+        let pairs = || points.windows(2).map(|pair| (pair[0], pair[1]));
+        let start = pairs().find(|(a, b)| a.0 < 0.0 && b.0 >= 0.0).map(|(a, b)| height_between(a, b, 0.0));
+        let end = pairs().find(|(a, b)| a.0 <= length && b.0 > length).map(|(a, b)| height_between(a, b, length));
+        let within = points.iter().copied().filter(|(s, _)| (0.0..=length).contains(s));
+        let mut points: Vec<(f64, f64)> = start.map(|z| (0.0, z)).into_iter().chain(within).chain(end.map(|z| (length, z))).collect();
+        points.dedup_by(at_one_station);
+        CutDesign { points, start, end }
+    }
+
+    fn is_cut(&self) -> bool {
+        self.start.is_some() || self.end.is_some()
+    }
+
+    fn told(&self, stations: &Stationing, length: f64) -> String {
+        let height = |z: f64| format!("{z:.3}").with_decimal_mark();
+        let start = self.start.map(|z| tr_format!("het begin van de as (station {}, hoogte {} m)", "the start of the alignment (station {}, height {} m)", stations.shown(0.0), height(z)));
+        let end = self.end.map(|z| tr_format!("het einde van de as (station {}, hoogte {} m)", "the end of the alignment (station {}, height {} m)", stations.shown(length), height(z)));
+        let places = start.into_iter().chain(end).collect::<Vec<_>>().join(tr(" en ", " and "));
+        if places.is_empty() { places } else { tr_format!(" Het ontwerp is afgesneden op {places}.", " The design was cut off at {places}.") }
+    }
+}
+
+fn at_one_station(a: &mut (f64, f64), b: &mut (f64, f64)) -> bool {
+    (a.0 - b.0).abs() < STORED_TO_M
+}
+
 pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, axis_h: Option<Handle>, pvi: Option<Vec<(Typed, f64)>>) -> Result<String, String> {
     if drawn_line.is_some() && pvi.is_some() {
         return Err(tr("geef LIJN= of PVI= voor de ontwerplijn, niet beide", "give LIJN= or PVI= for the design line, not both").into());
@@ -2896,11 +2931,13 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
         .filter_map(|e| Some((e, long_section(e)?)))
         .collect();
     let mut from = None;
+    let mut alignment_length = None;
     let (frame, drawn): (&EntityType, Result<Vec<(Typed, f64)>, Vec<XY>>) = match pvi {
         Some(list) => {
             let (al, h, _) = axis(&doc, axis_h)?;
             let frame = section_of(&doc, h, &al.name)
                 .ok_or_else(|| tr_format!("maak eerst een lengteprofiel van {} (CIV_LONG_PROFILE)", "make a long section of {} first (CIV_LONG_PROFILE)", if al.name.is_empty() { tr("deze as", "this alignment") } else { &al.name }))?;
+            alignment_length = Some(al.length());
             (frame, Ok(list))
         }
         None => {
@@ -2959,10 +2996,13 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     }
     let length = data_f64(frame, "lengte_m").ok_or_else(|| lacks("lengte_m"))?;
     let stations = Stationing::of_section(&doc, frame, place.f, place.start);
+    let became_longer = alignment_length.is_some_and(|now| now / place.f > length + 0.01);
+    let onto_an_end_nearby = |s: f64| if (-STORED_TO_M..=length + STORED_TO_M).contains(&s) { s.clamp(0.0, length) } else { s };
+    let typed = drawn.is_ok();
     let mut pts: Vec<(f64, f64)> = match drawn {
         Ok(typed) => typed.into_iter().map(|(at, z)| {
             let s = stations.distance(at)?;
-            if stations.has_equations() && s > length + 0.01 {
+            if (stations.has_equations() || became_longer) && s > length + 0.01 {
                 return Err(tr_format!(
                     "station {} ligt voorbij het lengteprofiel, dat tot {} loopt: de as is langer geworden nadat het is getekend. Maak eerst het lengteprofiel opnieuw (CIV_LONG_PROFILE)",
                     "station {} is past the long section, which runs to {}: the alignment became longer after it was drawn. Make the long section again first (CIV_LONG_PROFILE)",
@@ -2970,16 +3010,28 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
                     stations.shown(length)
                 ));
             }
-            Ok((s.clamp(0.0, length), z))
+            Ok((onto_an_end_nearby(s), z))
         }).collect::<Result<_, String>>()?,
-        Err(drawn) => drawn.iter().map(|[x, y]| (((x - place.x_nul) / place.f).clamp(0.0, length), place.basis + (y - place.y_basis) / (place.v * place.f))).collect(),
+        Err(drawn) => drawn.iter().map(|[x, y]| (onto_an_end_nearby((x - place.x_nul) / place.f), place.basis + (y - place.y_basis) / (place.v * place.f))).collect(),
     };
     pts.sort_by(|a, b| a.0.total_cmp(&b.0));
-    pts.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-3);
-    if pts.len() < 2 {
+    pts.dedup_by(at_one_station);
+    let cut = CutDesign::to_the_alignment(&pts, length);
+    if cut.points.len() < 2 {
         return Err(tr("de ontwerplijn heeft minstens twee punten op verschillende stations nodig", "the design line needs at least two points at different stations").into());
     }
-    let pvis = fit_curves(&pts, opt.vertical_curve.max(0.0));
+    let pvis = fit_curves(&cut.points, opt.vertical_curve.max(0.0));
+    if typed && cut.is_cut() {
+        let as_given = fit_curves(&pts, opt.vertical_curve.max(0.0));
+        if cut.points.iter().any(|(s, _)| (design_z(&as_given, *s) - design_z(&pvis, *s)).abs() > STORED_TO_M) {
+            return Err(tr_format!(
+                "een deel van het ontwerp ligt buiten de as, die van station {} tot {} loopt. Afsnijden zou daar een verticale boog veranderen, en dus de hoogten. Geef punten binnen de as, of BOOG=0",
+                "part of the design lies outside the alignment, which runs from station {} to {}. Cutting it off there would change a vertical curve, and so the heights. Give points within the alignment, or BOOG=0",
+                stations.shown(0.0),
+                stations.shown(length)
+            ));
+        }
+    }
     let of = ProfiledAxis { name: super::data_value(frame, "as").unwrap_or_default(), handle: super::data_value(frame, "as_handle") };
     let as_name = &of.name;
     let points = pvis.iter().map(|p| format!("{:.3}:{:.3}", p.s, p.z)).collect::<Vec<_>>().join(";");
@@ -2988,7 +3040,7 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     super::api::note("pvi", pvis.iter().map(|p| stations.beside(serde_json::json!({"station": stations.raw(p.s), "hoogte": p.z, "boog_m": p.l}), &[("station", p.s)])).collect::<Vec<_>>());
     super::api::note("hellingen_pct", pvis.windows(2).map(|w| grade(&w[0], &w[1]) * 100.0).collect::<Vec<_>>());
     let grades: Vec<String> = pvis.windows(2).map(|w| format!("{:+.2} %", grade(&w[0], &w[1]) * 100.0).with_decimal_mark()).collect();
-    Ok(tr_format!("Ontwerpprofiel {as_name}: {} PVI's, hellingen {} — {n} elementen.", "Design profile {as_name}: {} PVIs, grades {} — {n} elements.", pvis.len(), grades.join(" / ")))
+    Ok(tr_format!("Ontwerpprofiel {as_name}: {} PVI's, hellingen {} — {n} elementen.{}", "Design profile {as_name}: {} PVIs, grades {} — {n} elements.{}", pvis.len(), grades.join(" / "), cut.told(&stations, length)))
 }
 
 fn is_out_of_place(line: &EntityType, drawn: &[XY], frame: &EntityType, place: &Graph) -> bool {
