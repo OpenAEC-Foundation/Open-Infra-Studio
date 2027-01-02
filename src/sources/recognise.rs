@@ -138,6 +138,26 @@ pub fn clean(text: &str) -> (Vec<String>, Option<String>) {
     (found, layer)
 }
 
+fn key_the_panel_can_send() -> &'static str {
+    tr("In dit adres staat een sleutel. Iedereen met je tekening zou die kunnen lezen, dus er is niets opgevraagd of toegevoegd. Haal de sleutel uit het adres en probeer het opnieuw. Vraagt de bron erom, vul hem dan in op het paneel Objecten.", "This address contains a key. Anyone with your drawing could read it, so nothing was requested or added. Take the key out of the address and try again. If the source asks for it, enter it in the Objects panel.")
+}
+
+fn key_only_in_the_address() -> &'static str {
+    tr("In dit adres staat een sleutel of wachtwoord. Iedereen met je tekening zou die kunnen lezen, dus er is niets opgevraagd of toegevoegd. Download het bestand zelf en kies het hier, of vraag de aanbieder om een adres zonder sleutel.", "This address contains a key or password. Anyone with your drawing could read it, so nothing was requested or added. Download the file yourself and choose it here, or ask the provider for an address without a key.")
+}
+
+pub(super) fn key_in_the_address(address: &str) -> Option<&'static str> {
+    http::lets_somebody_in(address).then(|| if http::lets_somebody_in(&http::without(address, KEY_NAME)) { key_only_in_the_address() } else { key_the_panel_can_send() })
+}
+
+pub(super) fn is_about_a_key_in_the_address(why: &str) -> bool {
+    [key_the_panel_can_send(), key_only_in_the_address()].contains(&why)
+}
+
+pub(super) fn key_refused() -> &'static str {
+    tr("De leverancier weigert de bewaarde sleutel. Controleer hem en vul hem opnieuw in op het paneel Objecten.", "The supplier refuses the saved key. Check it and enter it again on the Objects panel.")
+}
+
 fn refused(error: http::Error) -> Found {
     match error.status {
         _ if error.withheld => Found::Elsewhere(error.in_plain_words()),
@@ -190,7 +210,7 @@ fn describes_the_standard(link: &str) -> bool {
     ["opengeospatial.org", "opengis.net", "ogc.org"].iter().any(|owner| host == *owner || host.ends_with(&format!(".{owner}")))
 }
 
-fn asks_for_a_key(error: &http::Error) -> bool {
+pub(super) fn asks_for_a_key(error: &http::Error) -> bool {
     error.is_locked() && !error.withheld && !error.is_closed_page()
 }
 
@@ -199,7 +219,7 @@ pub fn technique_of(address: &str) -> Option<&'static str> {
 }
 
 pub const KEY_NAME: &str = "token";
-const ACCEPTED: &str = "application/json, application/geo+json;q=0.9, text/html;q=0.5, */*;q=0.1";
+pub(super) const ACCEPTED: &str = "application/json, application/geo+json;q=0.9, text/html;q=0.5, */*;q=0.1";
 
 fn on_this_computer(path: PathBuf) -> Found {
     const HEAD: u64 = 1 << 16;
@@ -283,13 +303,26 @@ fn catalogue_behind(caller: &Caller, text: &str, spot: &Spot) -> Option<Catalogu
     catalogue::read(caller, address, &json).filter(Catalogue::says_where_files_lie)
 }
 
-fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
-    let caller = caller.with_key(key.map(|k| http::Credential {
+pub(super) fn may_still_be_a_service(error: &http::Error) -> bool {
+    matches!(error.status, Some(400 | 405 | 406 | 422 | 500 | 501))
+}
+
+pub(super) fn lists_files(address: &str, table: &str) -> bool {
+    !table.lines().next().is_some_and(crate::gis::files::csv_with_coordinates)
+        && Shape::Csv.rows(table, address).is_ok_and(|rows| catalogue::index(address, Shape::Csv, &rows).is_some())
+}
+
+pub(super) fn carrying(caller: &Caller, address: &str, key: Option<&str>) -> Caller {
+    caller.with_key(key.map(|k| http::Credential {
         name: KEY_NAME.into(),
         secret: Secret::new(k),
         in_query: true,
         origins: http::origin(address).into_iter().collect(),
-    }));
+    }))
+}
+
+fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
+    let caller = carrying(caller, address, key);
     let asked = match key {
         Some(_) => http::with_params(address, &[("f", "json".into())]),
         None if address.contains('?') || !address.to_ascii_lowercase().contains("/rest/services") => address.to_owned(),
@@ -298,7 +331,7 @@ fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
     let fetched = match caller.get_start(&asked, &[("Accept", ACCEPTED)], 8 << 20) {
         Ok(fetched) => fetched,
         Err(error) if asks_for_a_key(&error) => return Found::NeedsKey { spot: known(address, Some(&Answer { json: &Json::Null, text: "" })), refusal: Some(error.in_plain_words()) },
-        Err(error) if matches!(error.status, Some(400 | 405 | 406 | 422 | 500 | 501)) => {
+        Err(error) if may_still_be_a_service(&error) => {
             return by_capabilities(&caller, address).unwrap_or_else(|| refused(error));
         }
         Err(error) => return refused(error),
@@ -343,10 +376,7 @@ fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
             }
         }
         let safe = |url: &str| {
-            let plain = decoded(url);
-            let query = plain.split_once('?').map_or("", |(_, query)| query);
-            caller.to_be_kept(url) == url && http::without_the_signature(&plain) == plain
-                && !query.split('&').any(|pair| matches!(pair.split('=').next().unwrap_or("").to_ascii_lowercase().as_str(), "key" | "api_key" | "apikey" | "api-key" | "password" | "secret"))
+            caller.to_be_kept(url) == url && !http::lets_somebody_in(url)
         };
         let links = clean(&whole.replace("&amp;", "&")).0;
         let linked: Vec<Spot> = links.iter().filter(|link| !describes_the_standard(link) && safe(link)).filter_map(|a| known(a, None)).collect();
@@ -386,6 +416,9 @@ fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
     } else if let Some(shape) = shape {
         if let Some(found) = shape.rows(&whole, &fetched.url).ok().and_then(|rows| catalogue::index(address, shape, &rows)) {
             return Found::Recognised(found.into());
+        }
+        if shape == Shape::Csv {
+            return Found::Recognised(Spot { technique: "file", url: address.to_owned(), ..Spot::default() });
         }
     }
     Found::NotRecognised(shown(&caller, &fetched))

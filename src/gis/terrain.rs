@@ -550,8 +550,14 @@ pub(crate) fn likely_empty(z: &[f32]) -> Vec<(f32, usize)> {
     }
     let gap = (high - low).max(500.0);
     markers.retain(|&(value, _)| low - value > gap || value - high > gap);
-    if zeros >= 3 && zeros >= measured.div_ceil(100) && zeros < measured {
-        markers.push((0.0, zeros));
+    if zeros > 0 && zeros < measured {
+        let frequent = zeros >= 3 && zeros >= measured.div_ceil(100);
+        let isolated = || {
+            let (lo, hi) = z.iter().copied().filter(|v| v.is_finite() && *v != 0. && !markers.iter().any(|(m, _)| m == v))
+                .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
+            lo.is_finite() && lo.signum() == hi.signum() && lo.abs().min(hi.abs()) > 5. * (hi - lo).max(1.)
+        };
+        if frequent || isolated() { markers.push((0.0, zeros)); }
     }
     markers
 }

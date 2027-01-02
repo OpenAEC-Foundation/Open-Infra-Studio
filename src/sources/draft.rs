@@ -57,6 +57,7 @@ pub fn start(spot: &Spot, up_to: Nearness) -> Form {
     Form {
         draft_columns: Default::default(),
         draft_sample: None,
+        draft_review: None,
         kind_names: Default::default(),
         kinds: Default::default(),
         reading: 0,

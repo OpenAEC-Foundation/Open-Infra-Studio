@@ -39,6 +39,33 @@ pub struct Header {
     pub project_area: String,
     #[serde(skip)]
     pub file_modified: Option<u128>,
+    #[serde(skip)]
+    pub left_out: Vec<String>,
+}
+
+const STARTS_A_LINE: char = '-';
+const GOES_ON: char = '+';
+const LEFT_OUT: i32 = 309;
+
+fn left_out(lines: &[String]) -> Vec<XRecordEntry> {
+    lines.iter().flat_map(|line| {
+        let letters: Vec<char> = line.chars().collect();
+        letters.chunks(240).enumerate().map(|(n, part)| {
+            let mark = if n == 0 { STARTS_A_LINE } else { GOES_ON };
+            XRecordEntry::string(LEFT_OUT, std::iter::once(mark).chain(part.iter().copied()).collect::<String>())
+        }).collect::<Vec<_>>()
+    }).collect()
+}
+
+fn read_left_out(entries: &[XRecordEntry]) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for part in entries.iter().filter(|e| e.code == LEFT_OUT).filter_map(|e| e.value.as_string()) {
+        match (part.strip_prefix(GOES_ON), lines.last_mut()) {
+            (Some(more), Some(line)) => line.push_str(more),
+            _ => lines.push(part.strip_prefix(STARTS_A_LINE).unwrap_or(part).to_owned()),
+        }
+    }
+    lines
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -96,6 +123,7 @@ pub fn header(h: &Header) -> Named {
     if let Some(time) = h.file_modified {
         e.push(XRecordEntry::string(308, time.to_string()));
     }
+    e.extend(left_out(&h.left_out));
     ("HEADER".into(), e)
 }
 
@@ -119,6 +147,7 @@ pub fn read_header(entries: &[XRecordEntry]) -> Option<Header> {
         layer: entries[8..].iter().find(|e| e.code == 305).and_then(|e| e.value.as_string()).unwrap_or_default().to_string(),
         project_area: entries[8..].iter().find(|e| e.code == 307).and_then(|e| e.value.as_string()).unwrap_or_default().to_string(),
         file_modified: entries[8..].iter().find(|e| e.code == 308).and_then(|e| e.value.as_string()?.parse().ok()),
+        left_out: read_left_out(&entries[8..]),
         said: entries[8..]
             .iter()
             .filter(|e| e.code == 304)

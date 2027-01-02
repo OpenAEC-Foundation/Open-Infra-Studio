@@ -458,7 +458,7 @@ impl Sheet {
             edge.common_mut().line_weight = look.line_weight;
             if pictures.shaded {
                 let [a, b, c, d] = corners.map(|p| Vector3::new(p[0], p[1], 0.0));
-                let mut face = EntityType::Solid(Solid::new(a, b, d, c));
+                let mut face = EntityType::Solid(Solid::new(a, b, d, c).into());
                 face.common_mut().color = look.color;
                 face.common_mut().transparency = look.transparency;
                 out.push((face, layer));

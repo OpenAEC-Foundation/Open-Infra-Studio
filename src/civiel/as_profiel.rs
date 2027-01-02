@@ -797,10 +797,14 @@ fn line_given(doc: &CadDocument, handle: Option<Handle>, meant: Meant) -> Result
 pub fn axis_or_section_line(doc: &CadDocument, handle: Option<Handle>) -> Result<(Alignment, Handle, String), String> {
     let given = handle.map_or_else(crate::bridge::selection, |h| Ok(vec![h]))?;
     let section_line = match given.as_slice() {
-        [h] => doc.get_entity(*h).filter(|e| super::data_value(e, "dwarsprofiel").is_some()).and_then(as_drawn),
+        [h] => doc.get_entity(*h).filter(|e| is_section_line(e)).and_then(as_drawn),
         _ => None,
     };
     section_line.map_or_else(|| axis(doc, handle), Ok)
+}
+
+pub(super) fn is_section_line(e: &EntityType) -> bool {
+    super::data_value(e, "dwarsprofiel").is_some()
 }
 
 type Line = (Alignment, Handle, String);

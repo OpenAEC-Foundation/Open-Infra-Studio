@@ -320,16 +320,19 @@ pub fn merge_thin(mut bands: Vec<Band>, min: f64) -> Vec<Band> {
     bands
 }
 
-pub fn parse_layers(text: &str) -> Result<Vec<(f64, String)>, String> {
+pub fn parse_layers(text: &str, own: &BTreeMap<String, Vec<(String, f64)>>) -> Result<Vec<(f64, String)>, String> {
     let mut out: Vec<(f64, String)> = Vec::new();
     for part in text.split(';').map(str::trim).filter(|p| !p.is_empty()) {
         let (z, code) = part.split_once(':').ok_or_else(|| format!("LAGEN: {} '{part}'", crate::lang::tr("verwacht bovenkant:grondsoort, kreeg", "expected top:soil unit, got")))?;
         let z: f64 = z.trim().replace(',', ".").parse().map_err(|_| format!("LAGEN: '{z}'"))?;
-        let r = soil::row(code.trim()).ok_or_else(|| soil::unknown_code(code))?;
+        let code = soil::code(code);
+        if soil::row(&code).is_none() && !own.contains_key(&code) {
+            return Err(soil::unknown_code(&code));
+        }
         if out.last().is_some_and(|l| l.0 <= z) {
             return Err(crate::lang::tr("LAGEN: de bovenkanten moeten van hoog naar laag lopen", "LAGEN: the tops must run from high to low").into());
         }
-        out.push((z, r.code.to_string()));
+        out.push((z, code));
     }
     if out.is_empty() {
         return Err("LAGEN: top:code;top:code".into());
@@ -463,9 +466,9 @@ mod tests {
         );
         assert_eq!(l.len(), 2);
         assert_eq!((l[0].top, l[0].bottom, l[0].code.as_str()), (0.0, -3.0, "klei_schoon_slap"));
-        let lt = parse_layers("0:klei_schoon_slap;-2.5:veen_slap;-6:zand_schoon_vast").unwrap();
+        let lt = parse_layers("0:klei_schoon_slap;-2.5:veen_slap;-6:zand_schoon_vast", &BTreeMap::new()).unwrap();
         assert_eq!(lt[1], (-2.5, "veen_slap".to_string()));
-        assert!(parse_layers("0:klei_schoon_slap;1:veen_slap").is_err());
+        assert!(parse_layers("0:klei_schoon_slap;1:veen_slap", &BTreeMap::new()).is_err());
         let s = Subsoil::Layers { tops: lt, base: -20.0, units: BTreeMap::new() };
         let b = clip_to_surface(&s.at(Metric::default()), 1.2);
         assert_eq!((b[0].top, b.len(), b[2].bottom), (1.2, 3, -20.0));

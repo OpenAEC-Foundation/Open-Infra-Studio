@@ -116,6 +116,7 @@ struct Group {
     for_the_project: Vec<(Vec<Area>, String)>,
     items: Vec<Item>,
     to_another_reference: bool,
+    left_out: Vec<String>,
 }
 
 impl Group {
@@ -873,6 +874,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
         let looked_at = (|| -> Result<Option<Group>, String> {
             let Some(form) = forms.remove(&(form_id.clone(), layer.clone())) else { return Ok(None) };
             let form = form?;
+            crate::sources::draft_copy::forget(&form.id);
             let meaning_of = form.meaning(layer).cloned().unwrap_or_default();
             let deliveries: BTreeSet<Uuid> = list.iter().filter_map(|&i| here.things[i].record.as_ref()?.origin.as_ref().map(|o| o.delivery)).collect();
             let headers: Vec<&originals::Header> = deliveries.iter().filter_map(|d| here.headers.get(d)).collect();
@@ -912,6 +914,8 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
             let (mut complete, mut crs_new, mut stored, mut at, mut updated) = (true, String::new(), None, String::new(), None);
             let (mut without_position, mut nameless_without_position) = (BTreeSet::new(), false);
             let mut personal_descriptions: Option<String> = None;
+            let mut rows_left_out: Option<fetch::LeftOutRows> = None;
+            let mut scene_warning: Option<String> = None;
             for area in &areas {
                 progress(format!("{form_id} · {layer} · {}", tr("opnieuw ophalen…", "fetching again…")));
                 let clock = Instant::now();
@@ -929,7 +933,13 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 without_position.extend(delivery.identifiers_without_position().cloned());
                 nameless_without_position |= delivery.has_nameless_rows_without_position();
                 personal_descriptions = personal_descriptions.or_else(|| delivery.personal_descriptions());
-                for said in delivery.short.iter().map(fetch::Short::says).chain(delivery.without_position()).chain(delivery.scene_warning()).chain(delivery.interiors()).chain(delivery.heights_disagree()).chain(delivery.personal_descriptions()).chain(delivery.not_listed()).chain(delivery.filed_in_one_square()).map(|said| format!("{form_id}: {said}")) {
+                scene_warning = scene_warning.or_else(|| delivery.scene_warning());
+                let rows_of_this_area = delivery.rows_left_out();
+                rows_left_out = Some(match rows_left_out.take() {
+                    Some(rows) => rows.of_every_area(rows_of_this_area),
+                    None => rows_of_this_area,
+                });
+                for said in delivery.short.iter().map(fetch::Short::says).chain(delivery.without_position().filter(|_| !form.personal)).chain(delivery.scene_warning()).chain(delivery.interiors()).chain(delivery.heights_disagree()).chain(delivery.personal_descriptions()).chain(delivery.not_listed()).chain(delivery.filed_in_one_square()).map(|said| format!("{form_id}: {said}")) {
                     if !notes.contains(&said) {
                         notes.push(said);
                     }
@@ -1072,6 +1082,16 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
             }
             notes.extend(outcome.without_start().into_iter().map(|(why, count)| format!("{form_id}: {}", why.says(count))));
             notes.extend(outcome.left_without_area().into_iter().map(|said| format!("{form_id}: {said}")));
+            if form.personal {
+                notes.extend(outcome.left_unknown(&form.kinds).into_iter().map(|said| format!("{form_id}: {said}")));
+            }
+            let mut left_out = Vec::new();
+            if form.personal {
+                let recognised: HashSet<String> = c.pairs.iter().filter_map(|(_, new, _)| news[*new].identifier.clone()).filter(|id| traced_ids.contains(id)).collect();
+                let rows_left_out = rows_left_out.unwrap_or_default().without(&recognised);
+                notes.extend(rows_left_out.in_short().map(|said| format!("{form_id}: {said}")));
+                left_out.extend(rows_left_out.in_full().into_iter().chain(outcome.left_out_in_full(&form.kinds)).chain(scene_warning));
+            }
             let unplaced = without_position.iter().map(|id| (id.as_str(), tr("zonder positie", "without a position")));
             let unreadable: HashMap<&str, &str> = unplaced.chain(outcome.refused.iter().filter_map(|r| Some((r.identifier.as_deref()?, r.reason.as_str())))).collect();
             let left_ids: Vec<Option<String>> = left.iter().map(|f| meaning::identifier_of(&form, layer, f)).collect();
@@ -1163,7 +1183,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 let t = &here.things[old_list[*i].index];
                 let r = t.record.as_ref().ok_or("record")?;
                 let mut d = d.clone();
-                let mut columns = place::source_columns(&form, layer, &kept_features[outcome.things[*j].row]);
+                let mut columns = place::source_columns(&form, layer, &kept_features[outcome.things[*j].row], &outcome.things[*j]);
                 columns.retain(|name, value| !r.columns_left_out().any(|(left_out, bytes)| left_out == name && value.to_string().len() == bytes));
                 for (name, old) in r.source_columns() {
                     let new = columns.remove(name).unwrap_or_default();
@@ -1369,7 +1389,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 warnings.insert(format!("{form_id} · {}", tr("Dit bestand heeft een eerdere wijzigingsdatum dan het bestand waarmee deze objecten zijn bijgewerkt. Controleer de versie voordat je wijzigingen overneemt.", "This file has an earlier modification time than the file used for these objects. Check the version before taking changes.")));
             }
             let features = kept_features.into_iter().map(|feature| form.only_what_is_read(layer, feature)).collect();
-            Ok(Some(Group { form, file, file_modified, layer: layer.clone(), crs: crs_new, position, areas, at, updated, complete, features, things: outcome.things, shapes, bounds, bounds_of_new, for_the_project, items, to_another_reference: to_another_reference.is_some() }))
+            Ok(Some(Group { form, file, file_modified, layer: layer.clone(), crs: crs_new, position, areas, at, updated, complete, features, things: outcome.things, shapes, bounds, bounds_of_new, for_the_project, items, to_another_reference: to_another_reference.is_some(), left_out }))
         })();
         if cancelled() {
             return Err(place::cancelled_text());
@@ -1994,7 +2014,7 @@ fn origin_of(g: &Group, j: usize, delivery: Uuid, row: usize) -> Origin {
         source: t.identifier.clone().or_else(|| meaning::id(&g.features[t.row]["id"])),
         version: t.version.clone(),
         quality: t.quality.clone(),
-        more: place::origin_details(&g.form, &g.layer, &g.features[t.row]),
+        more: place::origin_details(&g.form, &g.layer, &g.features[t.row], t),
     }
 }
 
@@ -2124,7 +2144,7 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
         r.origin = Some(origin);
     } else if whole && !it.difference.columns.is_empty() {
         if let Some(origin) = &mut r.origin {
-            origin.more = place::origin_details(&g.form, &g.layer, &g.features[g.things[j].row]);
+            origin.more = place::origin_details(&g.form, &g.layer, &g.features[g.things[j].row], &g.things[j]);
         }
     }
     r.leave_out_columns_that_do_not_fit(id, &kind)?;
@@ -2419,6 +2439,7 @@ fn take_over(first: &FirstLook<Option<Look>>, a: &Args) -> Result<(Json, String)
             said: originals::Said::of(g.form.meaning(&g.layer)),
             layer: g.layer.clone(),
             file_modified: g.file_modified,
+            left_out: g.left_out.clone(),
             project_area: g.for_the_project.iter().find(|(areas, _)| areas == bounds).map(|(_, project)| project.clone()).unwrap_or_default(),
         };
         puts.push((store.clone(), originals::header(&header)));
@@ -2559,7 +2580,7 @@ fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
             continue;
         };
         let feature: Json = serde_json::from_str(&feature).map_err(|e| e.to_string())?;
-        let read = |layer: &str| -> Result<Option<meaning::Thing>, String> { Ok(meaning::objects(form, layer, &form.kinds, std::slice::from_ref(&feature))?.things.into_iter().next()) };
+        let read = |layer: &str| meaning::one_as_it_was_delivered(form, layer, &form.kinds, &feature, &header.left_out);
         let recorded = Some(header.layer.clone()).filter(|l| !l.is_empty()).or_else(|| here.things.iter().filter_map(|o| o.record.as_ref()?.origin.as_ref()).find(|o| o.delivery == delivery).map(|o| o.layer.clone()));
         let read_as = match recorded {
             Some(layer) => read(&layer)?.map(|thing| (layer, thing)),
@@ -2594,7 +2615,7 @@ fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
             continue;
         }
         let feature = form.only_what_is_read(&layer, feature);
-        let g = Group { form: form.clone(), file: None, file_modified: header.file_modified, layer, crs, position: header.position.clone(), areas: areas_of(&header.area), bounds: HashMap::new(), bounds_of_new: HashMap::new(), for_the_project: Vec::new(), at: header.time.clone(), updated: Some(header.updated.clone()).filter(|u| !u.is_empty()), complete: header.complete, features: vec![feature], things: vec![thing], shapes: vec![shape], items: Vec::new(), to_another_reference: false };
+        let g = Group { form: form.clone(), file: None, file_modified: header.file_modified, layer, crs, position: header.position.clone(), areas: areas_of(&header.area), bounds: HashMap::new(), bounds_of_new: HashMap::new(), for_the_project: Vec::new(), at: header.time.clone(), updated: Some(header.updated.clone()).filter(|u| !u.is_empty()), complete: header.complete, features: vec![feature], things: vec![thing], shapes: vec![shape], items: Vec::new(), to_another_reference: false, left_out: Vec::new() };
         let mut origin = origin_of(&g, 0, delivery, row as usize);
         origin.form = header.form.clone();
         let mut w = placed_new(&here, &g, 0, t.id, origin, &looks, &Borders::new(&site, here.unit_factor), view)?;

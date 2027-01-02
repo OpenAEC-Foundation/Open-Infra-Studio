@@ -183,12 +183,16 @@ pub(crate) fn draw(doc: &mut CadDocument) -> Drawn {
         originals::Said { property: "planted".into(), field: "dateplantation".into(), unit: String::new() },
         originals::Said { property: "roots".into(), field: "hauteurtotale_m".into(), unit: "m".into() },
         originals::Said { property: "guard".into(), field: "naturerevetement".into(), unit: String::new() },
-    ], layer: "0".into(), project_area: r#"{"crs":"EPSG:28992","bbox":[0.1,0.2,100.3,100.4]}"#.into(), file_modified: None };
+    ], layer: "0".into(), project_area: r#"{"crs":"EPSG:28992","bbox":[0.1,0.2,100.3,100.4]}"#.into(), file_modified: None, left_out: left_out() };
     let store: Vec<String> = originals::path(&delivery);
     let store: Vec<&str> = store.iter().map(String::as_str).collect();
     journal::put_in(doc, &store, vec![originals::header(&header), originals::row(0, &rows).unwrap()]).unwrap();
     journal::put_in(doc, &["OPENINFRA", "DELIVERY"], vec![("LIST".into(), vec![ocs_plugin_api::host::XRecordEntry::string(1, delivery.to_string())])]).unwrap();
     Drawn { things, journal: journal::Journal { next: 2, reader_needed: 1, checkpoint: cp, changes: vec![import, edit] }, rows, delivery }
+}
+
+fn left_out() -> Vec<String> {
+    vec!["-9999: Hauteur inconnue".into(), format!("3 arbres sans géométrie: {}", "Érable plane, ".repeat(40))]
 }
 
 pub(crate) fn save_and_read(doc: &CadDocument, version: DxfVersion, name: &str) -> CadDocument {
@@ -226,6 +230,7 @@ fn check(back: &CadDocument, drawn: &Drawn, version: DxfVersion) {
     let header = rows.iter().find(|(n, _)| n == "HEADER").and_then(|(_, e)| originals::read_header(e)).unwrap();
     assert_eq!((header.count, header.complete, header.attribution.as_str(), header.position.as_str()), (drawn.rows.len() as u32, true, "Métropole de Lyon", "Converted EPSG:4326 → EPSG:2154: within about 2 m"), "{version:?}");
     assert_eq!(header.quality, ["Les positions sont relevées au GPS"], "{version:?}: the supplier's quality statement is lost");
+    assert_eq!(header.left_out, left_out(), "{version:?}: what was not taken over is lost");
     assert!(header.credit().ends_with(" 2022-08-24"), "{version:?}: the licence asks for the date of the data's last update: {}", header.credit());
     let said = originals::Sayings::new(open_infra::things::store::of(back)).of(&drawn.things[0].record);
     assert_eq!(said, BTreeMap::from([("planted".to_string(), "9999-12-31".to_string()), ("roots".to_string(), "6 m".to_string())]), "{version:?}: what the supplier wrote beside an unknown value is lost");

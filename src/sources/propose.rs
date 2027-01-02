@@ -189,21 +189,47 @@ fn one_of(found: Vec<Unit>) -> Option<Unit> {
 }
 
 pub fn unit(field: &Field, property: &Property) -> Option<(Unit, String)> {
-    let named_so = |word: &str| Unit::known(word).filter(|unit| property.reads(unit)).or_else(|| one_of(units::named(word).into_iter().filter(|unit| property.reads(unit)).collect()));
-    let name = field.name.trim();
-    let parts = tokens(name);
-    let possibly_cut = name.chars().count() == 10 && !name.ends_with([')', ']']);
-    let named = parts.last().filter(|last| parts.len() > 1 && !possibly_cut && closed_brackets(name)
-        && !(last.as_str() == "in" && property.quantity == Some(crate::things::kinds::Quantity::Elevation))).and_then(|last| Some((last, named_so(last)?)))
-        .map(|(word, unit)| (unit, format!("{} «_{word}»", tr("de veldnaam eindigt op", "the field name ends in"))));
-    let written = [&field.alias, &field.description].into_iter().flatten().filter(|text| closed_brackets(text)).filter_map(|text| {
-        let spelled = || tokens(text).iter().filter(|word| word.chars().count() > 2).find_map(|word| named_so(word));
-        let unit = bracketed(text).find_map(named_so).or_else(spelled)?;
-        Some((unit, format!("{} «{}»", tr("de leverancier schrijft", "the supplier writes"), text.chars().take(60).collect::<String>())))
-    });
-    let mut said = named.into_iter().chain(written);
-    let first = said.next()?;
-    said.all(|(unit, _)| unit.means(&first.0)).then_some(first)
+    let of_a_level = property.quantity == Some(crate::things::kinds::Quantity::Elevation);
+    let named_so = |word: &str| {
+        let says_where_it_enters = of_a_level && word.trim().eq_ignore_ascii_case("in");
+        if says_where_it_enters { return None; }
+        Unit::known(word).filter(|unit| property.reads(unit))
+            .or_else(|| one_of(units::named(word).into_iter().filter(|unit| property.reads(unit)).collect()))
+    };
+    let explicit = |text: &str| {
+        let text = text.trim();
+        if let Some(unit) = named_so(text) { return Some(unit); }
+        let (word, rest) = text.split_once(char::is_whitespace)?;
+        if !of_a_level { return None; }
+        crate::gis::crs::height_code(rest)?;
+        named_so(word)
+    };
+    let mut stated = Vec::new();
+    for (heading, metadata) in std::iter::once((&field.name, false))
+        .chain(field.alias.iter().map(|s| (s, false))).chain(field.description.iter().map(|s| (s, true))) {
+        let text = heading.trim();
+        if !closed_brackets(text) { continue; }
+        let mut add = |unit| stated.push((unit, format!("{} «{}»", tr("de leverancier schrijft", "the supplier writes"), text.chars().take(60).collect::<String>())));
+        bracketed(text).filter_map(explicit).for_each(&mut add);
+        if let Some((_, suffix)) = text.rsplit_once([',', '/']) {
+            if let Some(unit) = explicit(suffix) { add(unit); }
+        }
+        let words = tokens(text);
+        if metadata {
+            if let Some(unit) = explicit(text) { add(unit); }
+            words.iter().filter(|word| word.chars().count() > 2).filter_map(|word| named_so(word)).for_each(&mut add);
+        }
+        let [.., quantity, symbol] = words.as_slice() else { continue };
+        let possibly_cut = text.chars().count() == 10 && !text.contains(char::is_whitespace) && !text.ends_with([')', ']']);
+        if possibly_cut || text.ends_with([')', ']']) { continue; }
+        let names_quantity = property.words.iter().flatten().any(|w| w == quantity || w.len() >= 4 && quantity.ends_with(w));
+        if names_quantity {
+            if let Some(unit) = named_so(symbol) { add(unit); }
+        }
+    }
+    let mut stated = stated.into_iter();
+    let first = stated.next()?;
+    stated.all(|(unit, _)| unit.means(&first.0)).then_some(first)
 }
 
 fn marker(text: &str) -> Json {

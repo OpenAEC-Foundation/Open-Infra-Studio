@@ -8,7 +8,7 @@ use crate::gis::routes;
 use crate::lang::tr;
 use crate::sources::detail::size;
 use crate::sources::form::{Delivery, Subject};
-use crate::sources::{points, store};
+use crate::sources::{meaning, points, store};
 
 const CONFLICTS_SHOWN: usize = 20;
 
@@ -372,7 +372,8 @@ fn home(panel: &Panel, out: &mut Out) {
             "Choose a source and put it in the drawing. Each object takes along what the supplier says about it; what it does not demonstrably say stays unknown.")));
     }
     for supplier in store::asked_for_keys() {
-        out.controls.push(said(TextStyle::Warning, format!("{supplier} {}", tr("vraagt een sleutel. Je krijgt hem bij de leverancier. Hij blijft op deze computer, alleen voor jou leesbaar.", "asks for a key. You get it from the supplier. It stays on this computer, readable only by you."))));
+        let refused = store::key_was_refused_at(&supplier);
+        out.controls.push(said(TextStyle::Warning, format!("{supplier} {}", if refused { tr("weigert de bewaarde sleutel. Controleer hem bij de leverancier en vul hem hier opnieuw in.", "refuses the saved key. Check it with the supplier and enter it here again.") } else { tr("vraagt een sleutel. Je krijgt hem bij de leverancier. Hij blijft op deze computer, alleen voor jou leesbaar.", "asks for a key. You get it from the supplier. It stays on this computer, readable only by you.") })));
         out.controls.push(DialogControl::Password { id: format!("key:{supplier}"), label: tr("Sleutel", "Key").into(), default: String::new() });
         out.controls.push(button(&format!("key_save:{supplier}"), tr("Sleutel bewaren", "Keep the key"), true));
     }
@@ -388,7 +389,7 @@ fn home(panel: &Panel, out: &mut Out) {
         0 => tr("— geen bron past bij het zoeken —", "— no source fits the search —").to_owned(),
         _ => tr("— kies een bron —", "— choose a source —").to_owned(),
     }];
-    options.extend(shown.iter().map(|&i| &mine[i]).map(|k| if k.finished() { k.name.clone() } else { format!("{} ({})", k.name, tr("nog niet af", "not finished")) }));
+    options.extend(shown.iter().map(|&i| &mine[i]).map(|k| if k.finished() { format!("{}{}", k.name, if k.own { tr(" (eigen bron)", " (your own)") } else { "" }) } else { format!("{} ({})", k.name, tr("nog niet af", "not finished")) }));
     out.controls.push(choice("mine", tr("Bron", "Source"), options, panel.picked));
     if let Some(kept) = kept.as_ref() {
         let about: Vec<String> = [kept.subject.map(|s| subject_name(s).to_owned()), (!kept.provider.is_empty()).then(|| kept.provider.clone())].into_iter().flatten().collect();
@@ -532,6 +533,13 @@ fn here(panel: &Panel, out: &mut Out) {
     }
     if p.incomplete > 0 {
         out.controls.push(said(TextStyle::Warning, format!("{} ({} {} {})", tr("Onvolledig geleverd", "Delivered incomplete"), p.incomplete, tr("van", "of"), p.deliveries.len())));
+    }
+    for (time, lines) in p.left_out.iter().rev() {
+        out.controls.push(said(TextStyle::Strong, format!("{} {}", tr("Niet overgenomen bij het ophalen op", "Not taken over when fetched on"), when(time))));
+        out.controls.extend(lines.iter().map(|line| said(TextStyle::Warning, if panel.all_left_out { line.clone() } else { meaning::in_short(line) })));
+    }
+    if p.left_out.values().flatten().any(|line| meaning::in_short(line) != *line) {
+        out.controls.push(button("left_out", if panel.all_left_out { tr("Minder", "Less") } else { tr("Alles tonen", "Show all") }, false));
     }
     if let Some(home::Asking::Remove) = &panel.asking {
         out.controls.push(said(TextStyle::Warning, format!("{} {} «{}» {}", p.count, tr("objecten van", "objects from"), p.name, tr("weghalen? Ongedaan maken zet ze terug.", "remove? Undo puts them back."))));

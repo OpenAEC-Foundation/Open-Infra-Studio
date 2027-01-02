@@ -245,6 +245,7 @@ impl Technique for Reader {
             }).collect();
         fields.extend(domains.fields());
         Ok(Offered {
+            city: None,
             objects_in: None,
             sheet: None,
             pixels: None,

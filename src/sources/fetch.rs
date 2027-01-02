@@ -106,7 +106,7 @@ struct Kept {
 }
 
 const LARGEST_KEPT_ANSWER: usize = 4 << 20;
-const MUCH: u64 = 100_000_000;
+pub(super) const MUCH: u64 = 100_000_000;
 const WORTH_TELLING: u64 = 1_000_000;
 
 impl Together {
@@ -332,6 +332,17 @@ impl Delivery {
         }
     }
 
+    pub fn rows_left_out(&self) -> LeftOutRows {
+        let mut left = LeftOutRows { outside: self.outside.clone(), ..LeftOutRows::default() };
+        for note in &self.notes {
+            if let Note::WithoutPosition { rows, called, .. } = note {
+                left.without_position += rows;
+                left.without_position_called.extend(called.iter().cloned());
+            }
+        }
+        left
+    }
+
     pub fn interiors(&self) -> Option<String> {
         let (mut objects, mut names) = (0, Vec::new());
         for note in &self.notes {
@@ -462,6 +473,106 @@ pub struct Delivery {
     pub complete: bool,
     pub short: Vec<Short>,
     pub notes: Vec<Note>,
+    #[serde(skip)]
+    pub outside: Option<OutsideRows>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LeftOutRows {
+    without_position: u64,
+    without_position_called: Vec<String>,
+    outside: Option<OutsideRows>,
+}
+
+impl LeftOutRows {
+    pub fn of_every_area(self, other: LeftOutRows) -> LeftOutRows {
+        let outside = self.outside.as_ref().zip(other.outside.as_ref()).map(|(one, another)| one.outside_both(another));
+        let fullest = if other.without_position > self.without_position { other } else { self };
+        LeftOutRows { outside, ..fullest }
+    }
+
+    pub fn without(mut self, recognised: &HashSet<String>) -> LeftOutRows {
+        if let Some(outside) = &mut self.outside {
+            outside.recognised += recognised.len() as u64;
+            for file in outside.files.values_mut() {
+                file.called.retain(|_, called| !recognised.contains(called));
+            }
+        }
+        self
+    }
+
+    pub fn in_short(&self) -> Option<String> {
+        let said = self.naming(meaning::some_of);
+        (!said.is_empty()).then(|| format!("{}: {}.", tr("Niet in de tekening", "Not in the drawing"), said.join(", ")))
+    }
+
+    pub fn in_full(&self) -> Vec<String> {
+        self.naming(meaning::listed_of).into_iter().map(|said| format!("{}: {said}.", tr("Niet in de tekening", "Not in the drawing"))).collect()
+    }
+
+    fn naming(&self, named: fn(&[String], usize) -> String) -> Vec<String> {
+        let counted = |rows: u64, called: &[String], one: &str, more: &str| (rows > 0).then(|| {
+            let which = if called.is_empty() { String::new() } else { format!(" ({})", named(called, rows as usize)) };
+            format!("{rows} {}{which}", if rows == 1 { one } else { more })
+        });
+        let (outside, outside_called) = self.outside.as_ref().map(|outside| (outside.count(), outside.called())).unwrap_or_default();
+        [
+            counted(self.without_position, &self.without_position_called, tr("rij zonder bruikbare coördinaten", "row without usable coordinates"), tr("rijen zonder bruikbare coördinaten", "rows without usable coordinates")),
+            counted(outside, &outside_called, tr("rij buiten het projectgebied", "row outside the project area"), tr("rijen buiten het projectgebied", "rows outside the project area")),
+        ].into_iter().flatten().collect()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OutsideRows {
+    files: BTreeMap<String, RowsOfAFile>,
+    beside: u64,
+    recognised: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RowsOfAFile {
+    at: BTreeSet<usize>,
+    called: BTreeMap<usize, String>,
+}
+
+impl RowsOfAFile {
+    pub fn see(&mut self, at: usize, called: impl FnOnce() -> Option<String>) {
+        self.at.insert(at);
+        if self.called.len() < meaning::LISTED_AT_MOST {
+            self.called.extend(called().map(|called| (at, called)));
+        }
+    }
+
+    pub fn of(self, file: String) -> OutsideRows {
+        OutsideRows { files: BTreeMap::from([(file, self)]), ..OutsideRows::default() }
+    }
+}
+
+impl OutsideRows {
+    pub fn and(mut self, more: OutsideRows) -> OutsideRows {
+        self.files.extend(more.files);
+        self.beside += more.beside;
+        self
+    }
+
+    fn outside_both(&self, other: &OutsideRows) -> OutsideRows {
+        let files = self.files.iter().filter_map(|(file, one)| {
+            let another = other.files.get(file)?;
+            let at: BTreeSet<usize> = one.at.intersection(&another.at).copied().collect();
+            let called = one.called.iter().chain(&another.called).filter(|(row, _)| at.contains(row)).map(|(row, called)| (*row, called.clone())).collect();
+            Some((file.clone(), RowsOfAFile { at, called }))
+        }).collect();
+        OutsideRows { files, ..OutsideRows::default() }
+    }
+
+    fn count(&self) -> u64 {
+        (self.files.values().map(|file| file.at.len() as u64).sum::<u64>() + self.beside).saturating_sub(self.recognised)
+    }
+
+    fn called(&self) -> Vec<String> {
+        self.files.values().flat_map(|file| file.called.values().cloned()).collect()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -483,6 +594,8 @@ pub struct Tally {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Offered {
+    #[serde(skip)]
+    pub city: Option<super::city::Measurements>,
     pub name: String,
     pub title: String,
     pub description: String,
@@ -646,6 +759,9 @@ pub trait Session {
     fn left_out(&self) -> Vec<Short> {
         Vec::new()
     }
+    fn outside(&self) -> Option<OutsideRows> {
+        None
+    }
     fn updated(&self) -> Option<String> {
         None
     }
@@ -720,6 +836,7 @@ pub enum Fault {
     OnlyWhole(String),
     Failed(String),
     Large { source: String, bytes: u64 },
+    NoSystem { says: String, places: Vec<[f64; 2]> },
 }
 
 impl Fault {
@@ -728,7 +845,7 @@ impl Fault {
             Fault::Large { .. } => format!("{} {} LARGE=yes.", self.how_large().unwrap_or_default(), tr("Toch ophalen:", "To fetch it anyway:")),
             Fault::Cancelled => tr("Afgebroken.", "Cancelled.").to_owned(),
             Fault::Locked(says) => format!("{} {says}", tr("De leverancier laat je niet binnen: de sleutel ontbreekt of klopt niet.", "The supplier does not let you in: the key is missing or wrong.")).trim_end().to_owned(),
-            Fault::Answered { says, .. } | Fault::Refused(says) | Fault::Keyless(says) | Fault::Withheld(says) | Fault::Asks(says) | Fault::Page(says) | Fault::Unreachable(says) | Fault::Axes(says) | Fault::Renewed(says) | Fault::OnlyWhole(says) | Fault::Failed(says) => says,
+            Fault::Answered { says, .. } | Fault::Refused(says) | Fault::Keyless(says) | Fault::Withheld(says) | Fault::Asks(says) | Fault::Page(says) | Fault::Unreachable(says) | Fault::Axes(says) | Fault::Renewed(says) | Fault::OnlyWhole(says) | Fault::Failed(says) | Fault::NoSystem { says, .. } => says,
         }
     }
 
@@ -767,6 +884,7 @@ impl Fault {
             Fault::Renewed(says) => Fault::Renewed(change(&says)),
             Fault::OnlyWhole(says) => Fault::OnlyWhole(change(&says)),
             Fault::Failed(says) => Fault::Failed(change(&says)),
+            Fault::NoSystem { says, places } => Fault::NoSystem { says: change(&says), places },
         }
     }
 }
@@ -991,6 +1109,7 @@ impl<'a> Server<'a> {
         if self.asks_before_much && bytes > MUCH {
             return Err(Fault::Large { source, bytes });
         }
+        super::draft_copy::note_much(bytes);
         if bytes >= WORTH_TELLING {
             self.tell(format!("{source}: {} {}…", megabytes(bytes), tr("op te halen", "to fetch")));
         }
@@ -1329,7 +1448,7 @@ impl<'a> Server<'a> {
                 heard.answers().any = true;
             }
             attempt += 1;
-            if attempt == attempts || !worth_repeating(&error) || error.retry_after.is_some() {
+            if attempt == attempts || super::draft_copy::refused().is_some() || !worth_repeating(&error) || error.retry_after.is_some() {
                 let silent = error.unanswered && error.silence > LONGEST_SILENCE_WORTH_REPEATING;
                 let fault = Fault::from(error);
                 if let Some(host) = http::origin(url).filter(|_| silent) {
@@ -2391,6 +2510,10 @@ pub fn count(request: Request) -> Result<Counted, Fault> {
 }
 
 pub fn count_layers(form: &Form, layers: &[String], area: &Area, key: Option<&str>, cancelled: &dyn Fn() -> bool) -> Result<Counted, Fault> {
+    let draft = super::draft_copy::Draft::counting(form);
+    if let Some(n) = draft.as_ref().and_then(|draft| draft.count(layers, area)) {
+        return Ok(Counted { objects: Some(n), ..Counted::default() });
+    }
     let together = Together::of(layers);
     let mut total: Option<Counted> = None;
     for layer in layers {
@@ -2573,6 +2696,8 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         notes.push(Note::NothingHere { covers, beside, filtered, left_out, more });
         notes.extend(unseen.then_some(Note::EnclosingAreaUnseen));
     }
+    let read_once = boxes.len() == 1 && run.splits == 0 && run.short.iter().all(|short| matches!(short, Short::Limit { .. }));
+    let outside = session.outside().filter(|_| read_once).map(|outside| outside.and(OutsideRows { beside: beside as u64, ..OutsideRows::default() }));
     let asked = Asked {
         area: request.area,
         crs: area_crs,
@@ -2595,5 +2720,6 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         complete: run.short.is_empty(),
         short: run.short,
         notes,
+        outside,
     })
 }

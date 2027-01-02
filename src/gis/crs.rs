@@ -80,7 +80,7 @@ struct Datum {
 }
 
 enum Method {
-    Helmert { t: [f64; 3], r: [f64; 3], s: f64, pivot: Option<[f64; 3]> },
+    Helmert { t: [f64; 3], rotation: [[f64; 3]; 3], s: f64, pivot: Option<[f64; 3]> },
     Grid { file: &'static str, inverse: bool },
     Rdnap,
     Identity,
@@ -98,6 +98,12 @@ struct Op {
     areas: Vec<u32>,
     superseded: bool,
     has_a_successor: bool,
+}
+
+impl Op {
+    fn contains(&self, t: &Table, lon: f64, lat: f64) -> bool {
+        self.areas.is_empty() || self.areas.iter().any(|&a| t.areas.get(a as usize).is_some_and(|a| a.contains(lon, lat)))
+    }
 }
 
 struct Area {
@@ -248,9 +254,9 @@ impl Table {
                 ["O", key, kind, name, source, target, accuracy, areas, flag, params] => {
                     let values: Vec<f64> = params.split(' ').filter(|p| !p.is_empty()).map(number).collect();
                     let method = match *kind {
-                        "h" if values.len() >= 7 => Method::Helmert {
+                        "h" | "m" if values.len() >= 7 => Method::Helmert {
                             t: [values[0], values[1], values[2]],
-                            r: [values[3], values[4], values[5]].map(|arcsec| (arcsec / 3600.0).to_radians()),
+                            rotation: rotation([values[3], values[4], values[5]].map(|arcsec| (arcsec / 3600.0).to_radians()), *kind == "m"),
                             s: values[6] * 1e-6,
                             pivot: (values.len() >= 10).then(|| [values[7], values[8], values[9]]),
                         },
@@ -316,7 +322,9 @@ impl Table {
         if a == b {
             return Some(0.0);
         }
-        (self.system(a) == self.system(b)).then(|| self.versions.get(a).map_or(0.0, |(_, metres)| *metres))
+        (self.system(a) == self.system(b)).then(|| {
+            [a, b].iter().filter_map(|d| self.versions.get(d).map(|&(_, metres)| metres)).fold(0.0, f64::max)
+        })
     }
 
     fn ops_around(&self, datum: &'static str) -> &[usize] {
@@ -829,6 +837,39 @@ pub(crate) fn covers_metres(code: &str, mut points: impl Iterator<Item = XY>) ->
     points.all(|p| projection.inverse(p.map(|x| x / unit)).is_ok_and(|[x, y]| reaches(code, x, y)))
 }
 
+pub(crate) fn height_code(input: &str) -> Option<String> {
+    let name = input.trim();
+    let digits = name.split_once(':').filter(|_| is_code(name)).map_or(name, |(_, digits)| digits);
+    if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+        let code = normalize(name);
+        return is_vertical(&code).then_some(code);
+    }
+    static NAMES: OnceLock<HashMap<String, Option<&'static str>>> = OnceLock::new();
+    let names = NAMES.get_or_init(|| {
+        let mut names = HashMap::new();
+        for (&code, c) in &table().crs {
+            if c.kind != Kind::Vertical || c.axes != "u" || c.deprecated || !code.starts_with("EPSG:") { continue; }
+            for label in [Some(c.name), c.name.strip_suffix(" height")].into_iter().flatten() {
+                names.entry(label.to_lowercase()).and_modify(|entry| *entry = None).or_insert(Some(code));
+            }
+        }
+        names
+    });
+    names.get(&name.to_lowercase()).copied().flatten().map(str::to_owned)
+}
+
+pub(crate) fn height_systems(lon: f64, lat: f64) -> Vec<&'static str> {
+    let local = suggest(lon, lat);
+    let paired: Vec<_> = table().crs.values().filter(|c| !c.deprecated && c.horizontal == local).filter_map(|c| c.vertical).collect();
+    let mut codes = table().crs.iter().filter_map(|(&code, c)| {
+        if c.kind != Kind::Vertical || c.axes != "u" || c.deprecated || !code.starts_with("EPSG:") { return None; }
+        let area = area_at(code, lon, lat);
+        area.is_finite().then_some((code, area))
+    }).collect::<Vec<_>>();
+    codes.sort_by(|(a, x), (b, y)| paired.contains(b).cmp(&paired.contains(a)).then(x.total_cmp(y)).then(a.cmp(b)));
+    codes.into_iter().map(|(code, _)| code).collect()
+}
+
 pub(crate) fn planes_on(datum: &str) -> Vec<&'static str> {
     let Some((_, base)) = find(datum) else { return Vec::new() };
     if base.kind != Kind::Geographic { return Vec::new(); }
@@ -1222,10 +1263,7 @@ struct Path {
 
 impl Path {
     fn contains(&self, t: &Table, lon: f64, lat: f64) -> bool {
-        self.named.iter().all(|&op| {
-            let areas = &t.ops[op].areas;
-            areas.is_empty() || areas.iter().any(|&a| t.areas.get(a as usize).is_some_and(|a| a.contains(lon, lat)))
-        })
+        self.named.iter().all(|&op| t.ops[op].contains(t, lon, lat))
     }
 
     fn official_in(&self, t: &Table, territory: &str) -> bool {
@@ -1247,7 +1285,7 @@ impl Path {
     fn steps(&self, t: &Table) -> usize {
         self.legs.iter().filter(|l| match t.ops[l.op].method {
             Method::Identity => false,
-            Method::Helmert { t, r, s, .. } => t != [0.0; 3] || r != [0.0; 3] || s != 0.0,
+            Method::Helmert { t, rotation: m, s, .. } => t != [0.0; 3] || m != rotation([0.0; 3], false) || s != 0.0,
             _ => true,
         }).count()
     }
@@ -1279,8 +1317,19 @@ fn geodetic(p: [f64; 3], a: f64, rf: f64) -> XY {
     [p[1].atan2(p[0]).to_degrees(), lat.to_degrees()]
 }
 
-fn helmert(p: [f64; 3], t: [f64; 3], r: [f64; 3], s: f64, pivot: [f64; 3], forward: bool) -> [f64; 3] {
-    let m = [[1.0, -r[2], r[1]], [r[2], 1.0, -r[0]], [-r[1], r[0], 1.0]];
+fn rotation([x, y, z]: [f64; 3], full: bool) -> [[f64; 3]; 3] {
+    if !full {
+        return [[1.0, -z, y], [z, 1.0, -x], [-y, x, 1.0]];
+    }
+    let [(sx, cx), (sy, cy), (sz, cz)] = [x, y, z].map(f64::sin_cos);
+    [
+        [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
+        [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
+        [-sy, cy * sx, cy * cx],
+    ]
+}
+
+fn helmert(p: [f64; 3], t: [f64; 3], m: [[f64; 3]; 3], s: f64, pivot: [f64; 3], forward: bool) -> [f64; 3] {
     let k = 1.0 + s;
     if forward {
         let q = [p[0] - pivot[0], p[1] - pivot[1], p[2] - pivot[2]];
@@ -1295,10 +1344,10 @@ fn run(t: &Table, leg: Leg, ll: XY) -> Result<XY, String> {
     let op = &t.ops[leg.op];
     let (from, to) = if leg.forward { (op.source, op.target) } else { (op.target, op.source) };
     match &op.method {
-        Method::Helmert { t: shift, r, s, pivot } => {
+        Method::Helmert { t: shift, rotation, s, pivot } => {
             let (Some(a), Some(b)) = (t.datums.get(from), t.datums.get(to)) else { return Err(format!("{}: datum", op.code)) };
             let p = geocentric(ll[0], ll[1], a.a, a.rf);
-            Ok(geodetic(helmert(p, *shift, *r, *s, pivot.unwrap_or_default(), leg.forward), b.a, b.rf))
+            Ok(geodetic(helmert(p, *shift, *rotation, *s, pivot.unwrap_or_default(), leg.forward), b.a, b.rf))
         }
         Method::Grid { file, inverse } => {
             let grid = loaded_grid(file).ok_or_else(|| format!("{file}: {}", tr("correctiegrid niet geladen", "correction grid not loaded")))?;
@@ -1593,7 +1642,7 @@ impl Towgs84 {
     fn apply(&self, ll: XY, to_wgs84: bool) -> XY {
         let wgs84 = table().datums.get(WGS84_DATUM).map_or((6_378_137.0, 298.257_223_563), |d| (d.a, d.rf));
         let ((a, rf), (b, brf)) = if to_wgs84 { ((self.a, self.rf), wgs84) } else { (wgs84, (self.a, self.rf)) };
-        geodetic(helmert(geocentric(ll[0], ll[1], a, rf), self.t, self.r, self.s, [0.0; 3], to_wgs84), b, brf)
+        geodetic(helmert(geocentric(ll[0], ll[1], a, rf), self.t, rotation(self.r, false), self.s, [0.0; 3], to_wgs84), b, brf)
     }
 }
 
@@ -1677,6 +1726,7 @@ struct Decisions {
     waits: bool,
     grids: Arc<Mutex<HashMap<&'static str, Arc<Answer>>>>,
     unreachable: Arc<AtomicBool>,
+    warned_unshifted: Arc<AtomicBool>,
     tallies: Mutex<Vec<Arc<Tally>>>,
     in_objects: AtomicBool,
 }
@@ -1697,6 +1747,7 @@ impl Placement {
                 waits: command.waits,
                 grids: command.grids.clone(),
                 unreachable: command.unreachable.clone(),
+                warned_unshifted: command.warned_unshifted.clone(),
                 ..Decisions::default()
             }), publishing),
             None => Self::waiting(),
@@ -1826,6 +1877,11 @@ impl Placement {
     pub fn position(&self, from: &str, site_crs: &str) -> Position {
         let (from, to) = [from, site_crs].map(|code| normalize(&without_height(code))).into();
         let told = self.told(&from, site_crs);
+        if let Some(warning) = told.as_ref().filter(|t| t.before_drawing) {
+            if !self.0.warned_unshifted.swap(true, Ordering::Relaxed) {
+                crate::bridge::push_info(&warning.text);
+            }
+        }
         Position(Some(if from == to {
             told.filter(|told| told.worth_a_warning).map_or_else(|| crate::lang::tr_format!(
                 "Geleverd in {to}, het stelsel van de tekening; niet omgerekend.",
@@ -1902,6 +1958,21 @@ impl Placement {
         } else {
             format!("{} {from} → {to}: {}", tr("Omgerekend", "Converted"), worst.describe())
         };
+        let before_drawing = used.iter().any(|(route, _)| route.unshifted);
+        if before_drawing {
+            let known = tallies.iter().any(|t| t.routes.len() > 1);
+            text = format!("{from} → {to}. {} {}", if known {
+                tr("Er is hier geen bruikbare datumtransformatie.", "No usable datum conversion is available here.")
+            } else {
+                tr("Voor deze datums is geen omzetting bekend.", "No conversion is known between these datums.")
+            }, tr("Zonder die verschuiving kan de ligging honderden meters afwijken", "Without that shift the position may be hundreds of metres off"));
+        }
+        for code in used.iter().filter_map(|(route, _)| route.fallback).collect::<BTreeSet<_>>() {
+            text += &crate::lang::tr_format!(
+                "; het correctiegrid ontbreekt, daarom is de eerdere omzetting {code} gebruikt",
+                "; the correction grid is missing, so the earlier operation {code} was used"
+            );
+        }
         if let Some(published) = tallies.iter().find_map(|t| t.published.clone()) {
             text += &format!("; {published}");
         }
@@ -1928,7 +1999,7 @@ impl Placement {
             };
         }
         let ensemble = tallies.iter().find_map(|t| t.ensemble.clone());
-        if let Some(note) = &ensemble {
+        if let Some(note) = ensemble.as_ref().filter(|_| !before_drawing) {
             text += &format!("; {note}");
         }
         let named = |mut grids: Vec<&str>| {
@@ -1961,12 +2032,13 @@ impl Placement {
             }
         }
         let published = tallies.iter().any(|t| t.published.is_some());
-        Some(Told { text: format!("{text}."), worth_a_warning: worst != Accuracy::Exact || ensemble.is_some() || later.is_some() || published })
+        Some(Told { text: format!("{text}."), before_drawing, worth_a_warning: worst != Accuracy::Exact || ensemble.is_some() || later.is_some() || published })
     }
 }
 
 struct Told {
     text: String,
+    before_drawing: bool,
     worth_a_warning: bool,
 }
 
@@ -1980,7 +2052,8 @@ impl Position {
 
     pub fn after(from: Option<&str>, to: &str, conversions: &[&Transformer]) -> Self {
         let tallies = Mutex::new(conversions.iter().map(|conversion| conversion.tally.clone()).collect());
-        Placement(Arc::new(Decisions { tallies, ..Decisions::default() }), None).position_of_a_file(from.is_some(), from.unwrap_or(to), to)
+        let warned_unshifted = Placement::current().0.warned_unshifted.clone();
+        Placement(Arc::new(Decisions { tallies, warned_unshifted, ..Decisions::default() }), None).position_of_a_file(from.is_some(), from.unwrap_or(to), to)
     }
 
     pub fn of_objects(self, count: usize) -> Self {
@@ -2024,6 +2097,8 @@ pub fn position(from: &str, site_crs: &str) -> Position {
 struct Route {
     accuracy: Accuracy,
     grids: Vec<&'static str>,
+    unshifted: bool,
+    fallback: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -2046,9 +2121,16 @@ impl Tally {
     fn of(t: &Transformer) -> Self {
         let custom = t.custom();
         let mut routes: Vec<Route> = t.paths.iter()
-            .map(|p| Route { accuracy: if custom { Accuracy::Unknown } else { p.accuracy }, grids: p.grids.clone() })
+            .map(|p| Route {
+                accuracy: if custom { Accuracy::Unknown } else { p.accuracy },
+                grids: p.grids.clone(),
+                unshifted: false,
+                fallback: p.legs.iter().map(|leg| &table().ops[leg.op])
+                    .find(|op| op.has_a_successor && matches!(op.method, Method::Helmert { .. })).map(|op| op.code),
+            })
             .collect();
-        routes.push(Route { accuracy: Accuracy::Unknown, grids: vec![] });
+        let unshifted = !custom && t.paths.iter().all(|p| !p.grids.is_empty()) && !(earth_centred(&t.from) && earth_centred(&t.to));
+        routes.push(Route { accuracy: Accuracy::Unknown, grids: vec![], unshifted, fallback: None });
         let counters = || routes.iter().map(|_| AtomicUsize::new(0)).collect::<Vec<_>>();
         Tally {
             from: t.from.clone(),
@@ -2368,8 +2450,11 @@ impl Transformer {
             }
             Some(hit) => hit,
             None => match self.paths.iter().find(|path| path.grids.is_empty()) {
-                Some(path) => (path.run(t, ll)?, self.paths.len()),
-                None => (ll, self.paths.len()),
+                Some(path) if path.legs.iter().all(|leg| {
+                    let op = &t.ops[leg.op];
+                    !matches!(op.method, Method::Offsets { lat: 0.0, .. }) || op.contains(t, ll[0], ll[1])
+                }) => (path.run(t, ll)?, self.paths.len()),
+                _ => (ll, self.paths.len()),
             },
         };
         Ok((self.dst.forward(self.shifts[1].map_or(out, |s| s.apply(out, false)))?, route))
@@ -2534,21 +2619,28 @@ pub fn transform(from: &str, to: &str, p: XY) -> Result<XY, String> {
 pub enum ShiftLeftOut {
     NoConversionKnown,
     GridMissing,
+    SavedWithoutShift,
 }
 
 pub fn datum_shift_left_out(lon_lat: XY, code: &str, placed: XY) -> Option<ShiftLeftOut> {
     const STORED_ROUNDING: f64 = 0.0006;
     const SAME_PLACE_IN_METRES: f64 = 0.01;
-    let t = Transformer::build("EPSG:4326", code).ok()?;
-    if t.custom() || earth_centred(&t.to) || t.paths.iter().any(|p| p.grids.is_empty()) {
+    let mut t = Transformer::build("EPSG:4326", code).ok()?;
+    if t.custom() || earth_centred(&t.to) {
         return None;
     }
     let unshifted = t.dst.forward(lon_lat).ok()?;
     let tolerance = STORED_ROUNDING.max(SAME_PLACE_IN_METRES / metres_per_unit(&t.to)?);
-    if (0..2).any(|axis| (unshifted[axis] - placed[axis]).abs() > tolerance) {
+    let matches_origin = |xy: XY| (0..2).all(|axis| (xy[axis] - placed[axis]).abs() <= tolerance);
+    if !matches_origin(unshifted) {
         return None;
     }
-    let covered = t.paths.iter().any(|p| p.contains(table(), lon_lat[0], lon_lat[1]));
+    let covers = |p: &Path| p.contains(table(), lon_lat[0], lon_lat[1]);
+    let covered = t.paths.iter().any(covers);
+    t.paths.retain(|p| p.grids.is_empty() || covers(p) && p.grids.iter().all(|file| grid_available(file)));
+    if !t.paths.is_empty() {
+        return (!matches_origin(t.probe(lon_lat).ok()?)).then_some(ShiftLeftOut::SavedWithoutShift);
+    }
     Some(if covered { ShiftLeftOut::GridMissing } else { ShiftLeftOut::NoConversionKnown })
 }
 

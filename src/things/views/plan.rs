@@ -133,10 +133,7 @@ fn label(kind: &Kind, words: &str, turn: Option<f64>, placed: &Placed, layer: &L
             let lift = height * LIFT_ABOVE_A_LINE;
             ([mid[0] - side.sin() * lift, mid[1] + side.cos() * lift], r, false)
         }
-        Placed::Areas(polygons) => {
-            let rings = polygons.iter().max_by(|a, b| area(&a[0]).total_cmp(&area(&b[0])))?;
-            (crate::plannen::label_point(rings)?, turn.map_or(0.0, crate::emit::readable), false)
-        }
+        Placed::Areas(polygons) => (area_anchor(polygons)?, turn.map_or(0.0, crate::emit::readable), false),
     };
     let mut e = crate::emit::text(at, words, height, rotation, &layer.name, None);
     if let (true, EntityType::Text(t)) = (left, &mut e) {
@@ -289,11 +286,16 @@ pub fn views(kind: &Kind, looks: &Looks, id: Uuid, record: Uuid, status: Status,
     out
 }
 
+pub(crate) fn area_anchor(polygons: &[Vec<Vec<XY>>]) -> Option<XY> {
+    let exterior = |rings: &Vec<Vec<XY>>| rings.first().map_or(0., |r| area(r));
+    crate::plannen::label_point(polygons.iter().max_by(|a, b| exterior(a).total_cmp(&exterior(b)))?)
+}
+
 pub fn anchor(placed: &Placed) -> Option<XY> {
     match placed {
         Placed::Point { at, .. } => Some(*at),
         Placed::Lines(lines) => crate::emit::label_spot(lines.iter().max_by(|a, b| length(a).total_cmp(&length(b)))?).map(|(mid, _)| mid),
-        Placed::Areas(polygons) => crate::plannen::label_point(polygons.iter().max_by(|a, b| area(&a[0]).total_cmp(&area(&b[0])))?),
+        Placed::Areas(polygons) => area_anchor(polygons),
     }
 }
 
@@ -347,6 +349,19 @@ pub(crate) fn dressed(made: &EntityType, old: &EntityType) -> EntityType {
     }
     crate::identity::dress_as_view(&mut n, made);
     n
+}
+
+pub(crate) fn label_inside(views: &mut [EntityType], id: Uuid, placed: &Placed, border: &crate::things::border::Border) -> Result<(), String> {
+    let Placed::Areas(polygons) = placed else { return Ok(()) };
+    for label in views {
+        let Some(mut marks) = crate::identity::marks_of(label) else { continue };
+        if border.holds(&Placed::Point { at: marks.at, radius: 0. })? { continue; }
+        if let Some(at) = area_anchor(&border.cut_areas(polygons)?) {
+            marks.at = at;
+            *label = moved(label, label, at, &marks, id);
+        }
+    }
+    Ok(())
 }
 
 fn moved(old: &EntityType, made: &EntityType, to: XY, marks: &Marks, id: Uuid) -> EntityType {
@@ -501,6 +516,9 @@ pub fn follow_placed(kind: &Kind, looks: &Looks, id: Uuid, status: Status, value
                 let made = Drawn { layer: first.layer.clone(), entity: spots::lowered(&first.entity, lines) };
                 let rule = spot(&made.entity).unwrap_or(a);
                 let n = match (marks, spot(v)) {
+                    (Some(m), Some(p)) if matches!(placed, Placed::Areas(_)) && !m.hand && near(a, m.of) && near(p, m.at) && !near(m.at, m.of) => {
+                        dressed(&moved(&made.entity, &made.entity, m.at, &m, id), v)
+                    }
                     (Some(m), Some(p)) => {
                         let (to, by_rule) = if near(p, m.at) {
                             if m.hand { (plus(a, m.at, m.of), false) } else { (rule, true) }

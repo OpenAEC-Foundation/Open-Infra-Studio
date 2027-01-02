@@ -25,13 +25,29 @@ use crate::things::moment::{self, DateFrom};
 use crate::things::record::{Reason, Status};
 
 const CHECKED: u64 = 5000;
-const SAMPLE: u64 = 200;
+pub(super) const SAMPLE: u64 = CHECKED;
+const SAMPLE_OF_A_FILE: u64 = 20_000;
+
+fn sampled(form: &Form) -> u64 {
+    if form.technique == "file" { SAMPLE_OF_A_FILE } else { SAMPLE }
+}
 
 pub fn crs_name(code: &str) -> String {
     match crate::gis::crs::known(code) {
         Some(info) if info.name != code => format!("{} ({code})", info.name),
         _ => code.to_owned(),
     }
+}
+
+pub(crate) fn local_systems(area: &Area) -> Vec<String> {
+    let mut systems = vec!["EPSG:4326".to_owned(), crs::without_height(&area.crs)];
+    if let Some([w, s, e, n]) = area.lonlat() {
+        let (lon, lat) = ((w + e) / 2.0, (s + n) / 2.0);
+        systems.extend([crs::suggest(lon, lat), crs::utm_code_for(lon, lat)]);
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    systems.retain(|code| seen.insert(code.clone()));
+    systems
 }
 
 pub struct Verdict {
@@ -281,8 +297,8 @@ fn reaches(form: &Form, layer: &str, delivery: &fetch::Delivery, rounded: f64, p
 }
 
 pub(super) struct Failed {
-    message: String,
-    data: Json,
+    pub(super) message: String,
+    pub(super) data: Json,
 }
 
 pub(super) fn failed(message: impl Into<String>) -> Failed {
@@ -694,7 +710,7 @@ fn evidence_verdict(claim: &str, evidence: &Evidence, meaning: &form::Meaning, d
 }
 
 fn first_of(read: &[Json]) -> Vec<Json> {
-    read.iter().take(SAMPLE as usize).cloned().collect()
+    read.iter().take(200).cloned().collect()
 }
 
 fn check(reference: &str, by: &str, values: Option<&str>, cancelled: &dyn Fn() -> bool) -> Result<Json, Failed> {
@@ -1108,14 +1124,15 @@ fn other_kinds(form: &Form) -> String {
 }
 
 fn answer_draft(id: &str, args: &Args) -> Result<Json, Failed> {
-    if !args.words.is_empty() {
+    if !args.words.is_empty() || args.keys().any(|key| !matches!(key, "FORM" | "QUESTION" | "ANSWER")) {
         return Err(failed(tr("Gebruik komma's tussen kolomnummers, bijvoorbeeld 3,5,8. Zet een antwoord met spaties tussen dubbele aanhalingstekens.",
             "Separate column numbers with commas, for example 3,5,8. Put an answer with spaces in double quotes.")));
     }
     let (Some(claim), Some(value)) = (args.str("QUESTION"), args.str("ANSWER")) else {
         return Err(failed(format!("GIS_FORM_SAVE FORM={id} QUESTION=… ANSWER=…")));
     };
-    let (form, path) = store::answer_draft(id, claim, value).map_err(failed)?;
+    let in_a_saved_source = value == "no" && claim.contains(".missing.") && store::draft_at(id).is_err();
+    let (form, path) = if in_a_saved_source { store::keep_as_measured(id, claim) } else { store::answer_draft(id, claim, value) }.map_err(failed)?;
     Ok(json!({
         "form": id, "personal": true, "file": path, "questions": form.questions,
         "meaning": form.meaning, "notice": form.terms_note(), "summary": super::personal::summary(&form),
@@ -1123,7 +1140,7 @@ fn answer_draft(id: &str, args: &Args) -> Result<Json, Failed> {
     }))
 }
 
-fn save(reference: &str, confirm_units: bool) -> Result<Json, Failed> {
+pub(super) fn save(reference: &str, confirm_units: bool) -> Result<Json, Failed> {
     let draft = store::personal_draft(reference);
     let Loaded { form, text, .. } = load(draft.as_deref().and_then(Path::to_str).unwrap_or(reference))?;
     if let Some(why) = why_not_finished(&form, &text, true) {
@@ -1140,6 +1157,7 @@ fn save(reference: &str, confirm_units: bool) -> Result<Json, Failed> {
         }
     }
     let saved = store::save(&form, &text).map_err(failed)?;
+    super::draft_copy::finish(&form.id);
     Ok(json!({
         "personal": form.personal, "notice": form.terms_note(),
         "form": form.id, "revision": saved.form.revision, "saved": saved.path.display().to_string(), "checked_by": form.check.as_ref().and_then(|check| check.by.as_ref()), "filled_by": form.filled_by, "reads_from": near::hosts(&form),
@@ -1511,10 +1529,10 @@ fn keyed_as(spot: &recognise::Spot) -> Result<form::Key, String> {
     Ok(techniques::find(spot.technique)?.key().unwrap_or_else(|| form::Key { name: recognise::KEY_NAME.into(), place: form::KeyIn::Query, origins: Vec::new() }))
 }
 
-fn needs_key(spot: Option<recognise::Spot>, refusal: Option<String>) -> Failed {
+fn needs_key(address: &str, spot: Option<recognise::Spot>, refusal: Option<String>) -> Failed {
     let technique = spot.as_ref().map(|s| s.technique);
     Failed {
-        message: Found::NeedsKey { spot, refusal }.says(),
+        message: if store::key_was_refused_at(address) { format!("{} {}", recognise::key_refused(), refusal.unwrap_or_default()).trim_end().to_owned() } else { Found::NeedsKey { spot, refusal }.says() },
         data: json!({"found": "needs_key", "technique": technique, "next": tr("Vraag de gebruiker de sleutel in te vullen op het paneel Bronnen (GIS_SOURCE); geef daarna dezelfde opdracht opnieuw. Vraag niet om de sleutel zelf.", "Ask the person to fill in the key on the Sources panel (GIS_SOURCE); then give the same command again. Do not ask for the key itself.")}),
     }
 }
@@ -1532,6 +1550,7 @@ pub(super) fn with_a_key_once_refused<T>(spot: &recognise::Spot, form: &mut Form
 }
 
 pub(super) fn column_sample(form: &Form, sample: &Sample, field: &str) -> Result<(Field, Vec<Json>), String> {
+    let _draft = super::draft_copy::Draft::continuing(form);
     let source = Form { meaning: None, ..form.clone() };
     let layer = source.layers.first().ok_or_else(|| tr("Kies eerst een laag.", "Choose a layer first.").to_owned())?;
     let area = Area { bbox: sample.area, crs: sample.crs.clone() };
@@ -1540,7 +1559,7 @@ pub(super) fn column_sample(form: &Form, sample: &Sample, field: &str) -> Result
     let described = server.describe().map_err(|f| f.says())?;
     let column = described.fields.into_iter().find(|f| f.name == field).unwrap_or_else(|| Field { name: field.into(), ..Field::default() });
     let delivery = fetched(Request { form: &source, layer: &layer.name, together: &Together::default(), area,
-        key: key.as_deref(), most: Some(SAMPLE), large: true, cancelled: &|| false, progress: &|_| {} }).map_err(|f| f.says())?;
+        key: key.as_deref(), most: Some(sampled(&source)), large: true, cancelled: &|| false, progress: &|_| {} }).map_err(|f| f.says())?;
     if let Some(why) = delivery.nothing_here() { return Err(why.to_string()); }
     Ok((column, delivery.features))
 }
@@ -1555,9 +1574,16 @@ fn fetched(request: Request) -> Result<fetch::Delivery, Fault> {
 }
 
 pub(super) fn refused_at(spot: &recognise::Spot, fault: Fault) -> Failed {
-    let Fault::Locked(says) = fault else { return failed(fault) };
-    store::ask_for_key(&spot.url);
-    needs_key(Some(spot.clone()), Some(says))
+    match fault {
+        Fault::Locked(says) => locked_at(&spot.url, Some(spot.clone()), says),
+        Fault::NoSystem { says, places } => Failed { data: json!({"places": places}), ..failed(says) },
+        fault => failed(fault),
+    }
+}
+
+fn locked_at(address: &str, spot: Option<recognise::Spot>, says: String) -> Failed {
+    store::ask_for_key(address);
+    needs_key(address, spot, Some(says))
 }
 
 fn find(address: &str, search: Option<&str>, here: Option<Area>, by_a_person: bool) -> Result<Json, Failed> {
@@ -1566,7 +1592,7 @@ fn find(address: &str, search: Option<&str>, here: Option<Area>, by_a_person: bo
     let found = recognise::recognise(&caller, address);
     let spot = match &found {
         Found::Recognised(spot) => spot.clone(),
-        Found::NeedsKey { spot, refusal } => return Err(needs_key(spot.clone(), refusal.clone())),
+        Found::NeedsKey { spot, refusal } => return Err(needs_key(address, spot.clone(), refusal.clone())),
         Found::Choose(spots) => {
             return Err(Failed { message: found.says(), data: json!({"found": "choose", "addresses": spots.iter().map(|s| json!({"url": s.url, "technique": s.technique, "layer": s.layer})).collect::<Vec<_>>()}) });
         }
@@ -1664,7 +1690,7 @@ fn listed(listing: &Listing, search: Option<&str>) -> Json {
 }
 
 pub(super) fn question(claim: impl Into<String>, ask: impl Into<String>, seen: Vec<Evidence>) -> Question {
-    Question { multiple: false, claim: claim.into(), ask: ask.into(), seen, choices: Vec::new() }
+    Question { multiple: false, claim: claim.into(), ask: ask.into(), seen, choices: Vec::new(), codes: Vec::new() }
 }
 
 const LISTED: usize = 40;
@@ -1722,7 +1748,7 @@ fn days_in_a_zone(seen: &[Json], date: Option<&DateFrom>, near: Option<[f64; 2]>
     moment::zone_of_the_days(&read, near?)
 }
 
-fn propose_meaning(d: &mut Drafted, kind: &Kind) {
+fn propose_meaning(d: &mut Drafted, kind: &Kind, whole: bool) {
     let fields = {
         let mut fields = d.described.fields.clone();
         for feature in &d.sample {
@@ -1733,10 +1759,17 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
             }
         }
         fields.retain(|field| {
+            if d.form.personal && field.name == super::gml::OTHER_GEOMETRIES { return false; }
             let private = super::columns::private(field, &d.sample);
             if d.form.personal {
                 let excluded = if private { Some(form::DraftColumn { private, ..Default::default() }) } else { super::columns::keep_only(field, &d.sample) };
                 if let Some(info) = excluded {
+                    d.form.draft_columns.insert(field.name.clone(), info);
+                    return false;
+                }
+                if whole && d.sample.iter().all(|row| meaning::text(&row["properties"][&field.name]).is_none()) {
+                    let reason = Some(tr("leeg in het hele gebied", "empty throughout this area").into());
+                    let info = form::DraftColumn { alias: field.alias.clone(), reason, ..Default::default() };
                     d.form.draft_columns.insert(field.name.clone(), info);
                     return false;
                 }
@@ -1764,7 +1797,15 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind) {
     meaning.evidence.insert("kind".into(), Evidence::words(d.described.title.clone(), "layer"));
     let mut taken: Vec<String> = Vec::new();
     if personal {
-        let columns = super::columns::propose(kind, &fields, &d.sample, meaning, &mut questions);
+        let columns = super::columns::propose(kind, &fields, &d.sample, d.described.city.as_ref(), meaning, &mut questions);
+        if let Some(vertical) = d.described.storage.as_deref().and_then(crs::vertical_part) {
+            for choice in questions.iter_mut().flat_map(|q| &mut q.choices) {
+                if let Some(source) = choice.source.as_mut().filter(|s| s.geometry.is_some()) {
+                    source.datum = Some(vertical.into());
+                    choice.then.retain(|q| !q.claim.ends_with(".datum"));
+                }
+            }
+        }
         form.draft_columns.extend(columns);
         taken.extend(meaning.fields_read());
     }
@@ -1986,7 +2027,11 @@ pub(super) fn own_file_question() -> Question {
 }
 
 fn typed(address: &str, by_a_person: bool) -> Result<Nearness, Failed> {
-    let found = recognise::clean(address).0.iter().filter_map(|address| Nearness::of_the_host_in(address)).min().unwrap_or_default();
+    let addresses = recognise::clean(address).0;
+    if let Some(why) = addresses.iter().find_map(|address| recognise::key_in_the_address(address)) {
+        return Err(failed(why));
+    }
+    let found = addresses.iter().filter_map(|address| Nearness::of_the_host_in(address)).min().unwrap_or_default();
     if by_a_person || found == Nearness::Internet {
         return Ok(found);
     }
@@ -2051,12 +2096,86 @@ fn kind_asked(args: &Args, spot: &recognise::Spot) -> Result<(Kind, String), Fai
     Ok((kind, canonical))
 }
 
-fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dyn Fn() -> bool) -> Result<Json, Failed> {
+pub fn table_for_draft(address: &str, by_a_person: bool, cancelled: &dyn Fn() -> bool) -> Result<Option<String>, String> {
+    use std::io::Read;
+    const HEAD: usize = 128 << 10;
+    if cancelled() {
+        return Err(crate::things::place::cancelled_text().into());
+    }
+    let bytes = if let Some(path) = own_file::pointed_at(address) {
+        if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("csv")) {
+            return Ok(None);
+        }
+        own_file::name_of(&path)?;
+        let mut bytes = Vec::new();
+        http::Place::picked(&path).open().and_then(|f| f.take(HEAD as u64).read_to_end(&mut bytes)).map_err(|e| e.to_string())?;
+        bytes
+    } else {
+        let up_to = typed(address, by_a_person).map_err(|e| e.message)?;
+        let addresses = recognise::clean(address).0;
+        let [url] = addresses.as_slice() else { return Ok(None) };
+        if recognise::technique_of(url).is_some() && !url.split('?').next().unwrap_or("").to_ascii_lowercase().ends_with(".csv") {
+            return Ok(None);
+        }
+        let _draft = super::draft_copy::Draft::starting(address);
+        let caller = Caller::no_nearer_than(up_to).guessing();
+        let asked = |key: Option<&str>| recognise::carrying(&caller, url, key).get_start(url, &[("Accept", recognise::ACCEPTED)], 8 << 20);
+        let answer = match asked(None) {
+            Err(error) if recognise::asks_for_a_key(&error) => store::key_at(url).map_or(Err(error), |key| asked(Some(&key))),
+            answer => answer,
+        };
+        let mut answer = match answer {
+            Ok(answer) => answer,
+            Err(error) if recognise::asks_for_a_key(&error) => return Ok(None),
+            Err(error) if recognise::may_still_be_a_service(&error) => return Ok(None),
+            Err(error) => return Err(error.in_plain_words()),
+        };
+        if recognise::lists_files(url, &http::decode_text(answer.body.clone())) {
+            return Ok(None);
+        }
+        answer.body.truncate(HEAD);
+        answer.body
+    };
+    let text = http::decode_text(bytes);
+    Ok((super::answers::Shape::of(&text) == Some(super::answers::Shape::Csv)).then_some(text))
+}
+
+pub fn resume_sample(form: &Form, area: Area, cancelled: &dyn Fn() -> bool) -> Result<(fetch::Delivery, Option<u64>), String> {
+    let mut copy = super::draft_copy::Draft::continuing(form);
+    let layer = &form.layers.first().ok_or_else(|| tr("Kies eerst een laag.", "Choose a layer first.").to_owned())?.name;
+    let key = store::key_for(form).released();
+    let delivery = fetched(Request { form, layer, together: &Together::default(), area: area.clone(), key: key.as_deref(), most: Some(sampled(form)), large: true, cancelled, progress: &|_| {} }).map_err(|fault| match fault {
+        Fault::Locked(says) => locked_at(&form.url, None, says).message,
+        fault => fault.message(),
+    })?;
+    if let Some(copy) = &mut copy {
+        copy.named(form, &area, if delivery.complete { Some(delivery.features.len() as u64) } else { delivery.count });
+    }
+    Ok((delivery, super::draft_copy::much()))
+}
+
+#[derive(Default)]
+pub(super) struct Preview {
+    pub total: Option<u64>,
+    pub rows: Vec<Json>,
+    pub crs: String,
+    pub left_out: Vec<String>,
+    pub much: Option<u64>,
+}
+
+pub(super) fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dyn Fn() -> bool, preview: Option<&mut Preview>) -> Result<Json, Failed> {
     let address = args.str("ADDRESS").ok_or_else(|| failed("ADDRESS=…"))?;
     if here.is_none() && args.str("AREA").is_none() && args.str("BY").is_none_or(|by| by.trim().is_empty()) {
         return Err(failed(tr("Je hebt nog geen projectlocatie ingesteld. Gebruik eerst GIS_SITE of geef AREA=… op.", "You have not set a project location. Use GIS_SITE first, or give AREA=…")));
     }
     let up_to = typed(address, by_a_person)?;
+    if preview.is_none() && by_a_person && args.str("AREA").is_none() && args.str("X").is_none() && args.str("Y").is_none() && args.str("CRS").is_none() {
+        let text = table_for_draft(address, by_a_person, cancelled).map_err(failed)?;
+        if let Some(hint) = here.as_ref().zip(text.as_deref()).and_then(|(area, text)| super::coordinates::Coordinates::read(text, area)).and_then(|c| c.hint()) {
+            return Err(failed(hint));
+        }
+    }
+    let mut copy = super::draft_copy::Draft::starting(address);
     let asking = |address: &str| typed(address, by_a_person).map(|up_to| Caller::no_nearer_than(up_to).guessing());
     let caller = asking(address)?;
     let by = args.str("BY").map(str::trim).filter(|b| !b.is_empty());
@@ -2095,9 +2214,13 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
     let mut spot = match (found, args.str("LAYER")) {
         (Found::Recognised(spot), Some(layer)) if spot.lists_collections() => chosen_from_a_catalogue(spot, layer),
         (Found::Recognised(spot), _) => spot,
+        (Found::NeedsKey { spot, refusal }, _) => return Err(needs_key(address, spot, refusal)),
         (other, _) => return Err(failed(other.says())),
     };
     super::image_draft::select(args, &mut spot);
+    if let Some(why) = recognise::key_in_the_address(&spot.url) {
+        return Err(failed(why));
+    }
     if spot.technique == "arcgis_layer" && spot.url.to_ascii_lowercase().ends_with("/mapserver") && spot.layer.is_none() && args.str("KIND").is_none() && args.str("LAYER").is_none() {
         let mut candidate = draft::start(&spot, up_to);
         let unnamed = form::Layer::default();
@@ -2108,7 +2231,7 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
     }
     let dataset = dataset.or_else(|| portals::holding(&caller, address));
     let (spot, mut form) = started(spot, up_to, cancelled)?;
-    form.crs = args.str("CRS").map(str::to_owned);
+    form.crs = args.str("CRS").map(|text| crs::code_for_name(text).unwrap_or_else(|| text.to_owned()));
     form.csv_columns = crate::gis::files::csv_columns(args.str("X"), args.str("Y")).map_err(failed)?;
     if form.csv_columns.is_some() && form.technique != "file" {
         return Err(failed(tr("X= en Y= zijn voor een CSV-bestand.", "X= and Y= are for a CSV file.")));
@@ -2170,9 +2293,9 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
         Some(area) => area,
         None => here.clone().or_else(|| around(described.objects_in)).or_else(|| middle_of(described.extent)).ok_or_else(|| failed(tr("Geen gebied: geef AREA=…, of zet de locatie van de tekening.", "No area: give AREA=…, or set the drawing's location.")))?,
     };
-    let mut delivery = with_a_key_once_refused(&spot, &mut form, |form, key| fetched(Request { form, layer: &layer_name, together: &Together::default(), area: area.clone(), key, most: Some(SAMPLE), large: true, cancelled, progress: &|_| {} })).map_err(|fault| refused_at(&spot, fault))?;
+    let mut delivery = with_a_key_once_refused(&spot, &mut form, |form, key| fetched(Request { form, layer: &layer_name, together: &Together::default(), area: area.clone(), key, most: Some(sampled(form)), large: true, cancelled, progress: &|_| {} })).map_err(|fault| refused_at(&spot, fault))?;
     let key = store::key_at(&spot.url);
-    if let Some((grid, sharper)) = draft::written_sharper(Request { form: &form, layer: &layer_name, together: &Together::default(), area: area.clone(), key: key.as_deref(), most: Some(SAMPLE), large: true, cancelled, progress: &|_| {} }, &delivery) {
+    if let Some((grid, sharper)) = draft::written_sharper(Request { form: &form, layer: &layer_name, together: &Together::default(), area: area.clone(), key: key.as_deref(), most: Some(sampled(&form)), large: true, cancelled, progress: &|_| {} }, &delivery) {
         form.request_crs = Some(grid);
         delivery = sharper;
     }
@@ -2200,9 +2323,10 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
             format!("{doubt:.2}"), tr("m, en zo onzeker blijft de ligging.", "m, and the position stays that uncertain.")),
             seen.into_iter().map(|s| Evidence::words(s, "layer")).collect()));
     }
-    let whole = delivery.complete;
+    let whole = delivery.complete && delivery.count.is_none_or(|n| n <= delivery.features.len() as u64);
+    let left_out = delivery.rows_left_out().in_full();
     let mut d = Drafted { form, described, sample: delivery.features, area, count: delivery.count };
-    propose_meaning(&mut d, &kind);
+    propose_meaning(&mut d, &kind, whole);
     let Drafted { mut form, described, sample, area, count } = d;
     let said = described.said.clone();
     let attribution = sentences(&said, &["©", "copyright", "credit", "source:", "bron:", "attribution"]);
@@ -2217,6 +2341,17 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
     draft::finish_search(&mut form);
     super::personal::prepare(&mut form, &sample, here.as_ref().unwrap_or(&area));
     let store::Saved { form, path, said: kinds_said, .. } = store::keep(&form).map_err(failed)?;
+    if let Some(copy) = &mut copy {
+        copy.named(&form, &area, if whole { Some(n as u64) } else { count });
+    }
+    if let Some(preview) = preview {
+        preview.total = count;
+        preview.crs = delivery.crs;
+        preview.rows = sample;
+        preview.left_out = left_out;
+        preview.much = super::draft_copy::much();
+        return Ok(json!({"form": form.id, "sample":{"complete": whole}}));
+    }
     let fields: Vec<Json> = described.fields.iter().filter(|f| form.draft_columns.get(&f.name).is_none_or(|c| c.selectable(&f.name))).map(|f| {
         let seen = if form.personal { Vec::new() } else { draft::distinct(&sample, &f.name, &[]) };
         json!({"name": f.name, "alias": f.alias, "description": f.description, "number": f.number, "values": f.values.iter().take(if form.personal { 0 } else { 30 }).collect::<Vec<_>>(), "sample": seen.iter().take(8).collect::<Vec<_>>()})
@@ -2232,7 +2367,7 @@ fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, cancelled: &dy
         "layer": {"name": described.name, "title": described.title, "description": described.description, "crs": described.crs, "extent": described.extent.map(globe::rolled), "links": pages_of(&said)},
         "terms_first": terms_seen(&described, &owner, dataset.as_ref()),
         "fields": fields,
-        "sample": {"area": area, "count_at_supplier": count, "fetched": n, "rows": sample.iter().take(if form.personal { 0 } else { 5 }).map(|f| f["properties"].clone()).collect::<Vec<_>>()},
+        "sample": {"area": area, "count_at_supplier": count, "fetched": n, "complete": whole, "rows": sample.iter().take(if form.personal { 0 } else { 5 }).map(|f| f["properties"].clone()).collect::<Vec<_>>()},
         "next": super::personal::next(&form, &path),
     }))
 }
@@ -2353,31 +2488,44 @@ fn told_of_the_form(verb: &str, data: &Json) -> String {
         "GIS_FORM_FIND" => format!("{} · {} {}, {} {}", text("technique"), data["layers_offered"], tr("lagen", "layers"), count("layers"), tr("getoond", "listed")),
         "GIS_FORM_DRAFT" | "GIS_FORM_SAVE" if data["personal"] == true && data["questions"].is_array() => {
             let mut lines = vec![text("file"), text("notice")];
+            if data["sample"]["complete"] == false {
+                let n = &data["sample"]["fetched"];
+                lines.push(format!("{} {n} {}", tr("Voor de vragen zijn", "The questions are based on"), tr("rijen bekeken, een deel van de bron.", "rows, only part of the source.")));
+            }
             lines.extend(data["summary"].as_array().into_iter().flatten().filter_map(|line| line.as_str().map(str::to_owned)));
-            for q in data["questions"].as_array().into_iter().flatten() {
+            for (i, q) in data["questions"].as_array().into_iter().flatten().enumerate() {
                 let Some(ask) = q["ask"].as_str() else { continue };
-                lines.push(format!("{} · {ask}", q["claim"].as_str().unwrap_or_default()));
+                lines.push(format!("{}. {ask}", i + 1));
+                if let Some(codes) = q["codes"].as_array() {
+                    for code in codes {
+                        lines.push(format!("  «{}» ×{}", code[0].as_str().unwrap_or_default(), code[1]));
+                    }
+                    lines.push(tr("Geef per waarde één keuzenummer in deze volgorde, gescheiden door komma's. Kies none om de hele eigenschap weg te laten.",
+                        "Give one choice number per value in this order, separated by commas. Choose none to leave out the whole property.").into());
+                }
                 if q["multiple"] == true {
-                    lines.push(tr("Kies nummers of reeksen zoals 3,5,8-12. Kies none voor geen kolommen. Met map,3 kies je een eigenschap voor kolom 3.",
-                        "Choose numbers or ranges such as 3,5,8-12. Choose none for no columns. Use map,3 to assign a property to column 3.").into());
+                    lines.push(tr("Kies kolomnummers of reeksen zoals 3,5,8-12, of kies een van de woorden hieronder.",
+                        "Choose column numbers or ranges such as 3,5,8-12, or choose one of the words below.").into());
                 }
                 let mut row = String::new();
-                for choice in q["choices"].as_array().into_iter().flatten() {
+                for (j, choice) in q["choices"].as_array().into_iter().flatten().enumerate() {
                     let value = choice["value"].as_str().unwrap_or_default();
-                    let name = choice["label"].as_str().filter(|s| *s != value).map(|name| format!(" · {name}")).unwrap_or_default();
+                    let name = choice["label"].as_str().unwrap_or(value);
                     let samples = choice["samples"].as_array().into_iter().flatten().filter_map(Json::as_str).collect::<Vec<_>>().join(", ");
                     if q["multiple"] == true && value.parse::<usize>().is_ok() {
-                        let item = format!("{value}{name}  {samples}");
+                        let item = format!("{value} · {name}  {samples}");
                         if !row.is_empty() && row.chars().count() + item.chars().count() > 90 {
                             lines.push(std::mem::take(&mut row));
                         }
                         row.push_str(if row.is_empty() { "  " } else { "   |   " });
                         row.push_str(item.trim_end());
                     } else {
-                        lines.push(format!("  ANSWER={}{name}  {samples}", crate::civiel::api::quoted(value)).trim_end().to_owned());
+                        let key = if q["multiple"] == true { value.to_owned() } else { (j + 1).to_string() };
+                        lines.push(format!("  {key} · {name}  {samples}").trim_end().to_owned());
                     }
                 }
                 if !row.is_empty() { lines.push(row); }
+                if q["claim"] == "assign" { break; }
             }
             lines.push(text("next"));
             lines.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")
@@ -2449,16 +2597,20 @@ fn answer(outcome: Result<Json, Failed>, says: &str) {
 }
 
 fn reading_source<T>(read: impl FnOnce() -> T) -> T {
+    let Some(target) = crate::bridge::target() else { return read() };
+    while_reading(read, move |seconds| target.post_info(&format!("{} · {seconds} s…", tr("Bron lezen", "Reading source"))))
+}
+
+pub(super) fn while_reading<T>(read: impl FnOnce() -> T, waiting: impl Fn(u64) + Send) -> T {
     use std::sync::mpsc::{channel, RecvTimeoutError};
     use std::time::{Duration, Instant};
 
-    let Some(target) = crate::bridge::target() else { return read() };
     let started = Instant::now();
     std::thread::scope(|scope| {
         let (done, wait) = channel::<()>();
         scope.spawn(move || {
             while let Err(RecvTimeoutError::Timeout) = wait.recv_timeout(Duration::from_secs(5)) {
-                target.post_info(&format!("{} · {} s…", tr("Bron lezen", "Reading source"), started.elapsed().as_secs()));
+                waiting(started.elapsed().as_secs());
             }
         });
         let result = read();
@@ -2491,7 +2643,7 @@ pub fn command(host: &mut dyn HostApi, cmd: &str, by_a_person: bool) {
                         Some(address) => reading_source(|| find(address, args.str("SEARCH"), here, by_a_person)),
                         None => Err(failed("ADDRESS=…")),
                     },
-                    "GIS_FORM_DRAFT" => reading_source(|| draft_form(&args, here, by_a_person, &closed)),
+                    "GIS_FORM_DRAFT" => reading_source(|| draft_form(&args, here, by_a_person, &closed, None)),
                     "GIS_FORM_CHECK" => match (args.str("FORM"), args.str("BY").filter(|b| !b.trim().is_empty())) {
                         (Some(reference), Some(by)) => check(reference, by, args.str("VALUES"), &closed),
                         _ => Err(failed(tr("FORM=<id of bestand> BY=<wie controleert>", "FORM=<id or file> BY=<who checks>"))),
