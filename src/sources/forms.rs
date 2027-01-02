@@ -2205,6 +2205,7 @@ pub(super) fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, can
     let mut spot = match (found, args.str("LAYER")) {
         (Found::Recognised(spot), Some(layer)) if spot.lists_collections() => chosen_from_a_catalogue(spot, layer),
         (Found::Recognised(spot), _) => spot,
+        (Found::NeedsKey { spot, refusal }, _) => return Err(needs_key(address, spot, refusal)),
         (other, _) => return Err(failed(other.says())),
     };
     super::image_draft::select(args, &mut spot);

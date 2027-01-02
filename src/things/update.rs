@@ -915,6 +915,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
             let (mut without_position, mut nameless_without_position) = (BTreeSet::new(), false);
             let mut personal_descriptions: Option<String> = None;
             let mut rows_left_out: Option<fetch::LeftOutRows> = None;
+            let mut scene_warning: Option<String> = None;
             for area in &areas {
                 progress(format!("{form_id} · {layer} · {}", tr("opnieuw ophalen…", "fetching again…")));
                 let clock = Instant::now();
@@ -932,6 +933,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 without_position.extend(delivery.identifiers_without_position().cloned());
                 nameless_without_position |= delivery.has_nameless_rows_without_position();
                 personal_descriptions = personal_descriptions.or_else(|| delivery.personal_descriptions());
+                scene_warning = scene_warning.or_else(|| delivery.scene_warning());
                 let rows_of_this_area = delivery.rows_left_out();
                 rows_left_out = Some(match rows_left_out.take() {
                     Some(rows) => rows.of_every_area(rows_of_this_area),
@@ -1088,7 +1090,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 let recognised: HashSet<String> = c.pairs.iter().filter_map(|(_, new, _)| news[*new].identifier.clone()).filter(|id| traced_ids.contains(id)).collect();
                 let rows_left_out = rows_left_out.unwrap_or_default().without(&recognised);
                 notes.extend(rows_left_out.in_short().map(|said| format!("{form_id}: {said}")));
-                left_out.extend(rows_left_out.in_full().into_iter().chain(outcome.left_out_in_full(&form.kinds)));
+                left_out.extend(rows_left_out.in_full().into_iter().chain(outcome.left_out_in_full(&form.kinds)).chain(scene_warning));
             }
             let unplaced = without_position.iter().map(|id| (id.as_str(), tr("zonder positie", "without a position")));
             let unreadable: HashMap<&str, &str> = unplaced.chain(outcome.refused.iter().filter_map(|r| Some((r.identifier.as_deref()?, r.reason.as_str())))).collect();

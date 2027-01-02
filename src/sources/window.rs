@@ -123,8 +123,16 @@ fn tell_what_it_waits_for(just_interrupted: bool) {
     static ONE_AFTER_THE_OTHER: Mutex<()> = Mutex::new(());
     let in_turn = ONE_AFTER_THE_OTHER.lock().unwrap();
     let Some((own, front)) = interrupted_in().zip(bridge::in_front()) else { return };
+    if own.is_closed() {
+        let Some(Interrupted { window, .. }) = INTERRUPTED.lock().unwrap().take() else { return };
+        let says = its_drawing_is_closed(window.session.is_some());
+        return bridge::with_command_context(front, None, None, || {
+            bridge::panel_updated(title(), HashMap::from([("notice".into(), Value::Text(says.into()))]));
+            bridge::push_info(says);
+        });
+    }
     let here = own.opened() == front.opened();
-    let waits_for = if own.is_closed() { its_drawing_is_closed().into() } else if here { another_command().into() } else { belongs_to(&own) };
+    let waits_for = if here { another_command().into() } else { belongs_to(&own) };
     bridge::with_command_context(front, None, None, || {
         let shown = bridge::panel_updated(title(), HashMap::from([("notice".into(), Value::Text(waits_for))]));
         {
@@ -145,7 +153,7 @@ fn tell_what_it_waits_for(just_interrupted: bool) {
 
 pub(crate) fn notice_of_the_host(host: &mut dyn HostApi, notification: &HostNotification) {
     match notification {
-        HostNotification::TabActivated { .. } if interrupted_in().is_some() => {
+        HostNotification::TabActivated { .. } | HostNotification::DocumentTabClosed { .. } if interrupted_in().is_some() => {
             std::thread::spawn(|| tell_what_it_waits_for(false));
         }
         HostNotification::CommandStateChanged { tab_id, command: None } => {
@@ -160,16 +168,23 @@ pub(crate) fn notice_of_the_host(host: &mut dyn HostApi, notification: &HostNoti
 
 fn another_command() -> &'static str {
     tr(
-        "Een andere opdracht onderbrak dit venster. Maak die opdracht af of druk op Esc, dan ga je hier verder. Je antwoorden blijven bewaard.",
-        "Another command interrupted this window. Finish that command or press Esc to carry on here. Your answers are kept.",
+        "Een andere opdracht onderbrak dit venster. Klik op de blauwe knop om hier verder te gaan. Je antwoorden blijven bewaard.",
+        "Another command interrupted this window. Click the blue button to carry on here. Your answers are kept.",
     )
 }
 
-fn its_drawing_is_closed() -> &'static str {
-    tr(
-        "De tekening van dit venster is gesloten. Open die tekening en kies Bron toevoegen. Je bron staat daar onder eerder begonnen bronnen.",
-        "The drawing of this window was closed. Open that drawing and choose Add a source. Your source is listed there as unfinished.",
-    )
+fn its_drawing_is_closed(started: bool) -> &'static str {
+    if started {
+        tr(
+            "De tekening van dit venster is gesloten. Er is niets getekend. Je bron is bewaard: kies Bron toevoegen en dan «Doorgaan met een eerder begonnen bron».",
+            "The drawing of this window was closed. Nothing was drawn. Your source is kept: choose Add a source and then “Continue an unfinished source”.",
+        )
+    } else {
+        tr(
+            "De tekening van dit venster is gesloten. Er is niets getekend. Kies Bron toevoegen om opnieuw te beginnen.",
+            "The drawing of this window was closed. Nothing was drawn. Choose Add a source to start again.",
+        )
+    }
 }
 
 fn belongs_to(own: &bridge::Target) -> String {
@@ -476,6 +491,7 @@ impl Window {
                     self.input.layer = usize::MAX;
                     return Ok(self.replace());
                 }
+                Err(Failure::Message(why)) if is_about_a_key(&why) => return self.start(),
                 Err(Failure::Message(why)) => {
                     self.failure = Some(problem(&why));
                     return Ok(self.replace());
@@ -591,6 +607,11 @@ fn speaks_of_a_command(why: &str) -> bool {
     why.trim().is_empty() || why.contains("GIS_") || why.split_whitespace().any(sets_a_word)
 }
 
+fn is_about_a_key(why: &str) -> bool {
+    let lower = why.to_lowercase();
+    !recognise::is_about_a_key_in_the_address(why) && ["een sleutel", "de sleutel", "bewaarde sleutel", "saved key", "needs a key", "key is missing", "api key", "api-key"].iter().any(|words| lower.contains(words))
+}
+
 fn problem(why: &str) -> String {
     if recognise::is_about_a_key_in_the_address(why) {
         return why.into();
@@ -606,7 +627,7 @@ fn problem(why: &str) -> String {
     let code = why.split_once("HTTP ").and_then(|(_, part)| part.get(..3)).filter(|n| n.bytes().all(|c| c.is_ascii_digit()));
     let reason = match code {
         Some("429") => tr("De bron krijgt te veel verzoeken (429). Er is niets toegevoegd. Probeer het later opnieuw.", "The source has received too many requests (429). Nothing was added. Try again later."),
-        _ if says(&["een sleutel", "de sleutel", "needs a key", "key is missing", "api key", "api-key"]) => tr("Deze bron vraagt een sleutel. Er is niets toegevoegd. Vul de sleutel in op het paneel Objecten en probeer het opnieuw.", "This source needs a key. Nothing was added. Enter the key in the Objects panel and try again."),
+        _ if is_about_a_key(why) => tr("Deze bron vraagt een sleutel. Er is niets toegevoegd. Vul de sleutel in op het paneel Objecten en probeer het opnieuw.", "This source needs a key. Nothing was added. Enter the key in the Objects panel and try again."),
         Some("403") => tr("Deze bron weigert het verzoek (403). Er is niets toegevoegd. Misschien moet je inloggen of staat de bron geen programma’s toe. Open het adres in je browser om dit te controleren of kies een andere bron.", "This source refuses the request (403). Nothing was added. It may need a login or not allow programs. Open the address in your browser to check, or use another source."),
         _ if code==Some("401") || says(&["login", "inloggen"]) => tr("Deze bron vraagt om aanmelding. Er is niets toegevoegd. Controleer bij de aanbieder hoe je toegang krijgt.", "This source requires a login. Nothing was added. Check with the provider how to get access."),
         Some("404" | "410") => tr("Dit adres is niet gevonden. Er is niets toegevoegd. Ga terug en controleer het adres.", "The address was not found. Nothing was added. Go back and check the address."),
