@@ -883,8 +883,10 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
     let ext = if verb == "GIS_EXPORT_GEOJSON" { "geojson" } else { "gpkg" };
     let path = given.map(std::path::PathBuf::from).unwrap_or_else(|| bridge::beside_drawing(&format!("export.{ext}")));
     let everything = flag("ALLES") || flag("ALL");
-    let opt = geoexport::Options { selection: None, layers: args.str("LAGEN").map(str::to_string), annotation: everything, round_trip: true, whole_things: settings::things() && !everything };
+    let opt = geoexport::Options { selection: None, left_out: Default::default(), layers: args.str("LAGEN").map(str::to_string), annotation: everything, round_trip: true, whole_things: settings::things() && !everything };
     let selection = flag("SELECTIE") || flag("SELECTION");
+    let moved_into = args.str("STELSEL").map(str::to_string);
+    let command = civiel::api::split(cmd).into_iter().filter(|w| !["STELSEL=", "ID="].iter().any(|key| w.to_uppercase().starts_with(key))).map(|w| civiel::api::quoted(&w)).collect::<Vec<_>>().join(" ");
     bridge::tell(host, &format!("[Open Infra] {} {} …", lang::tr("Exporteren naar", "Exporting to"), path.display()));
     bridge::spawn_command(move || {
         let run = || -> Result<String, String> {
@@ -894,11 +896,18 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
             if selection {
                 opt.selection = Some(bridge::selection()?.into_iter().collect());
             }
-            let geoexport::Report { features: feats, things, hatches_left_out: left_out, kinds_left_out: kinds, unmarked_in_frames: unmarked } = geoexport::features_reporting(&doc, &site, t.unit_factor, &opt)?;
+            let mut elsewhere = civiel::herkomst::Elsewhere::find(&doc, &site, t.unit_factor, moved_into.as_deref(), civiel::herkomst::DrawnTogether::read)?;
+            let to_convert = elsewhere.to_convert();
+            let brought = (!to_convert.is_empty()).then(|| geoexport::brought_into_the_project(&doc, &site, t.unit_factor, to_convert)).transpose()?;
+            elsewhere.could_not_be_rebuilt(brought.iter().flat_map(|brought| &brought.not_rebuilt).copied());
+            opt.left_out = elsewhere.place_not_known();
+            let of_other_systems = elsewhere.told(&doc, &site, t.unit_factor, &command, &|h| doc.get_entity(h).is_some_and(|e| opt.asks_for(e)));
+            let doc = brought.as_ref().map_or(&doc, |brought| &brought.doc);
+            let geoexport::Report { features: feats, things, hatches_left_out: left_out, kinds_left_out: kinds, unmarked_in_frames: unmarked } = geoexport::features_reporting(doc, &site, t.unit_factor, &opt)?;
             if feats.is_empty() && things.is_empty() {
-                return Err(lang::tr("niets om te exporteren (lege tekening, selectie of filter)", "nothing to export (empty drawing, selection or filter)").to_string() + &hatches_left_out(&left_out) + &kinds_left_out(&kinds));
+                return Err(lang::tr("niets om te exporteren (lege tekening, selectie of filter)", "nothing to export (empty drawing, selection or filter)").to_string() + &of_other_systems + &hatches_left_out(&left_out) + &kinds_left_out(&kinds));
             }
-            let styles = geoexport::styles(&doc, &feats, &things, t.unit_factor);
+            let styles = geoexport::styles(doc, &feats, &things, t.unit_factor);
             let geojson = path.extension().and_then(|e| e.to_str()).is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "geojson" | "json"));
             let path = if geojson {
                 let mut out = output::create(&path)?;
@@ -920,7 +929,7 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
                 lang::tr("lijnen", "lines"),
                 lang::tr("vlakken", "areas"),
                 if geojson { "WGS 84".to_string() } else { site.crs.clone() }
-            ) + &hatches_left_out(&left_out) + &kinds_left_out(&kinds) + &unmarked_in_frames(&unmarked))
+            ) + &of_other_systems + &hatches_left_out(&left_out) + &kinds_left_out(&kinds) + &unmarked_in_frames(&unmarked))
         };
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|p| Err(panic_text(p.as_ref()))) {
             Ok(m) => bridge::info(&m),

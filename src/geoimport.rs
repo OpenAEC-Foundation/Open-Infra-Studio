@@ -9,7 +9,7 @@ use ocs_plugin_api::host::codec::entities::{
     TextHorizontalAlignment, TextVerticalAlignment,
 };
 use ocs_plugin_api::host::codec::types::Transform;
-use ocs_plugin_api::host::codec::{Color, EntityType, LineWeight, Vector2, Vector3};
+use ocs_plugin_api::host::codec::{Color, EntityType, Handle, LineWeight, Vector2, Vector3};
 use serde_json::Value;
 
 use crate::geoexport::{self, GeoFeature, Geom, LayerStyle, Layers, LinetypeDef, P3};
@@ -606,9 +606,20 @@ fn geojson_geom(g: &Value, z: &Value, shift: &Shift) -> Result<Vec<Geom>, String
     })
 }
 
+pub(crate) fn carried_over(features: Vec<GeoFeature>, own: &Site, site: &Site, unit_factor: f64) -> Result<Rebuilt, String> {
+    let shift = Shift::new(&own.crs, &site.crs)?;
+    let mut x = Export { version: geoexport::FORMAT_VERSION, shape_crs: Some(own.crs.clone()), frame: Some(Frame { site: own.clone(), unit_factor }), ..Default::default() };
+    for feature in features {
+        x.features.push(GeoFeature { geom: shift.geom(feature.geom)?, props: feature.props });
+        restore_survey_height(x.features.last_mut().unwrap(), true);
+    }
+    entities(&x, site, unit_factor, "", 1.0, &mut |_| true)
+}
+
 #[derive(Debug, Default)]
 pub struct Rebuilt {
     pub entities: Vec<EntityType>,
+    pub exported_from: Vec<Option<Handle>>,
     pub without_block: usize,
     pub approximated: usize,
     pub circles_as_polylines: usize,
@@ -654,6 +665,12 @@ pub fn entities(x: &Export, site: &Site, unit_factor: f64, fallback_layer: &str,
                 if let Some(moved) = moved {
                     e.as_entity_mut().apply_transform(&moved);
                 }
+                if let Some(alignment) = b.alignment_with_its_records(&e, shape_crs) {
+                    e = alignment;
+                }
+                if !exact && crate::civiel::herkomst::came_in(&e, shape_crs) {
+                    crate::civiel::herkomst::now_in_the_project(&mut e, site);
+                }
                 match (nth, outer) {
                     (Some((0, new)), _) => {
                         let area = match Part::of(&e) {
@@ -670,6 +687,7 @@ pub fn entities(x: &Export, site: &Site, unit_factor: f64, fallback_layer: &str,
                     _ => {}
                 }
                 out.entities.push(e);
+                out.exported_from.push(b.prop("cad_handle").and_then(|h| u64::from_str_radix(h, 16).ok()).map(Handle::from));
             }
             None => out.warnings.push(format!(
                 "{} {} ({}): {}",
@@ -738,6 +756,21 @@ struct Builder<'a> {
 }
 
 impl Builder<'_> {
+    fn alignment_with_its_records(&self, e: &EntityType, shape_crs: &str) -> Option<EntityType> {
+        let EntityType::LwPolyline(line) = e else { return None };
+        let without_a_frame = || Frame { site: Site { crs_proj4: String::new(), absolute: true, drawing_scale: None, ..self.site.clone() }, unit_factor: self.f };
+        let Frame { site, unit_factor: drawn_in } = self.from.cloned().unwrap_or_else(without_a_frame);
+        crate::civiel::herkomst::axis_on_any_layer(e).filter(|_| !self.exact || self.f != drawn_in)?;
+        let own = Site { crs: shape_crs.to_owned(), ..site };
+        let mut as_exported = line.clone();
+        for vertex in &mut as_exported.vertices {
+            let at = self.back.xy(self.site.from_drawing([vertex.location.x, vertex.location.y], self.f)).ok()?;
+            [vertex.location.x, vertex.location.y] = own.to_drawing(at, drawn_in);
+        }
+        let place = |p: [f64; 2]| self.shift.xy(own.from_drawing(p, drawn_in)).map(|q| self.site.to_drawing(q, self.f));
+        crate::civiel::landxml::alignment_placed_by(&EntityType::LwPolyline(as_exported), drawn_in, self.f, &place).ok()
+    }
+
     fn prop(&self, k: &str) -> Option<&str> {
         self.feat.props.get(k).map(String::as_str)
     }
