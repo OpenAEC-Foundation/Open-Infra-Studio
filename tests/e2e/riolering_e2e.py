@@ -119,7 +119,7 @@ def main():
             if b["bob_van"] > a["bob_naar"] + 1e-6:
                 problems.append(f"BOB stijgt in put {a['naar']}")
         lay = ocs.layers()
-        for want in ["N-XX-RI-DWA_RIOOLLEIDING_PVC_250-G", "N-XX-RI-DWA_RIOOLPUT_INSPECTIEPUT-G", "N-XX-RI-DWA_PUTNUMMER-T", "N-XX-RI-DWA_BOB-T", "N-XX-RI-DWA_PUTDEKSELNIVEAU-T", "N-XX-RI-DWA_STROMINGSRICHTING-G"]:
+        for want in ["N-WE-RI-DWA_RIOOLLEIDING_PVC_250-G", "N-WE-RI-DWA_RIOOLPUT_INSPECTIEPUT-G", "N-WE-RI-DWA_PUTNUMMER-T", "N-WE-RI-DWA_BOB-T", "N-WE-RI-DWA_PUTDEKSELNIVEAU-T", "N-WE-RI-DWA_STROMINGSRICHTING-G"]:
             if want not in lay:
                 problems.append(f"laag {want} ontbreekt")
         x = xd(leidingen[0]["handle"])
@@ -150,7 +150,7 @@ def main():
     def tweede():
         r = run_id(f"CIV_SEWER PUNTEN={pts(HWA)} STELSEL=HWA DIAMETER=315 PUTNR=H1 NAAM=HWA1", "riool_hwa")
         layers = ocs.layers()
-        return r["ok"] and "N-XX-RI-HWA_RIOOLLEIDING_PVC_315-G" in layers, r["message"]
+        return r["ok"] and "N-WE-RI-HWA_RIOOLLEIDING_PVC_315-G" in layers, r["message"]
 
     step("tweede riool (HWA) dat het eerste kruist", tweede)
 
@@ -211,7 +211,7 @@ def main():
         state["bijgewerkt"] = r2
         l = next(q for q in r2["data"]["leidingen"] if q["naam"] == "P104-P105")
         e = ocs.entity(l["handle"])
-        bigger = l["diameter"] == 315 and e.get("layer") == "N-XX-RI-DWA_RIOOLLEIDING_PVC_315-G"
+        bigger = l["diameter"] == 315 and e.get("layer") == "N-WE-RI-DWA_RIOOLLEIDING_PVC_315-G"
         stale = len(ocs.handles("OI-RIOOLTOETS")) == 0
         return moved and changed and bigger and abs(float(x.get("x", 0)) - p3["x"]) < 0.01, f"{r['message'][:200]} | {r2['message'][:120]} | P104-P105 op {e.get('layer')}; oude markeringen weg: {stale}"
 
@@ -267,7 +267,7 @@ def main():
         r = run_id(f"CIV_SEWER_IMPORT {ttl}", "riool_import")
         if not r["ok"]:
             return False, r["message"]
-        pipes = ocs.handles("N-XX-RI-DWA_RIOOLLEIDING_PVC_250-G") + ocs.handles("N-XX-RI-DWA_RIOOLLEIDING_PVC_315-G")
+        pipes = ocs.handles("N-WE-RI-DWA_RIOOLLEIDING_PVC_250-G") + ocs.handles("N-WE-RI-DWA_RIOOLLEIDING_PVC_315-G")
         bobs = {}
         for h in pipes:
             x = xd(h)
@@ -283,9 +283,9 @@ def main():
         r = run_id("CIV_SEWER_GWSW NAAM=Terug", "riool_gwsw")
         if not r["ok"]:
             return False, r["message"]
-        left = ocs.handles("N-XX-RI-DWA_RIOOLLEIDING_PVC_250-G") + ocs.handles("N-XX-RI-DWA_RIOOLLEIDING_PVC_315-G")
+        left = ocs.handles("N-WE-RI-DWA_RIOOLLEIDING_PVC_250-G") + ocs.handles("N-WE-RI-DWA_RIOOLLEIDING_PVC_315-G")
         data = [xd(h) for h in left]
-        on_b = ocs.handles("B-XX-RI-DWA_RIOOLLEIDING_PVC_250-G") + ocs.handles("B-XX-RI-DWA_RIOOLLEIDING_PVC_315-G")
+        on_b = ocs.handles("B-WE-RI-DWA_RIOOLLEIDING_PVC_250-G") + ocs.handles("B-WE-RI-DWA_RIOOLLEIDING_PVC_315-G")
         bobs = {x.get("leiding"): (float(x.get("bob_van", "nan")), float(x.get("bob_naar", "nan"))) for x in data}
         want = {l["naam"]: (l["bob_van"], l["bob_naar"]) for l in state["bijgewerkt"]["data"]["leidingen"]}
         kept = set(bobs) == set(want) and all(abs(bobs[n][0] - b[0]) < 0.002 and abs(bobs[n][1] - b[1]) < 0.002 for n, b in want.items())

@@ -8,7 +8,7 @@ use super::file;
 use super::located::{patterned, Locator};
 use crate::gis::crs::{self, Transformer};
 use crate::gis::http::Standing;
-use crate::gis::pointcloud::{self, RangeReader, Sample};
+use crate::gis::pointcloud::{self, Projection, RangeReader, Sample};
 use crate::gis::site::envelope;
 use crate::gis::units::Stated;
 use crate::gis::{copc, downloads};
@@ -72,13 +72,16 @@ fn surface(b: [f64; 4]) -> f64 {
     (b[2] - b[0]).max(0.0) * (b[3] - b[1]).max(0.0)
 }
 
-fn system_of<const N: usize>(header: Option<&las::Header>, otherwise: [&Option<String>; N]) -> Result<String, String> {
+fn system_of<const N: usize>(projection: Option<&Projection>, otherwise: [&Option<String>; N]) -> Result<String, String> {
     let in_the_form = otherwise.into_iter().flatten().next().cloned();
-    match (in_the_form, header.map_or(Ok(None), pointcloud::stated_system)) {
+    match (in_the_form, projection.map_or(Ok(None), Projection::system)) {
         (form, Ok(Some(stated))) => Ok(form.filter(|_| crs::known(&stated).is_none()).unwrap_or(stated)),
         (Some(code), _) => Ok(code),
         (None, Ok(None)) => Err(on_no_ground().to_owned()),
-        (None, Err(said)) => Err(crate::lang::tr_format!("deze puntenwolk staat in een stelsel dat niet herkend is, «{}»: zet in crs van het formulier het stelsel van de punten", "this point cloud is in a system that is not recognised, «{}»: put the system of the points in crs of the form", said.name)),
+        (None, Err(said)) => Err(match said.explanation() {
+            Some(why) => format!("{why} {}", tr("Zet in crs van het formulier het stelsel van de punten.", "Put the system of the points in crs of the form.")),
+            None => crate::lang::tr_format!("deze puntenwolk staat in een stelsel dat niet herkend is, «{}»: zet in crs van het formulier het stelsel van de punten", "this point cloud is in a system that is not recognised, «{}»: put the system of the points in crs of the form", said.name),
+        }),
     }
 }
 
@@ -96,9 +99,10 @@ impl Sheet {
         read.read_exact(&mut mark).and_then(|()| read.rewind()).map_err(|e| faulty(e.to_string()))?;
         let is_zip = mark == *b"PK";
         let header = if is_zip { None } else { Some(las::Header::new(&mut read).map_err(|e| faulty(e.to_string()))?) };
-        let its = system_of(header.as_ref(), [&place.crs, &server.form.crs]).map_err(&faulty)?;
+        let projection = header.as_ref().map(|header| Projection::stated_in(header, &mut read));
+        let its = system_of(projection.as_ref(), [&place.crs, &server.form.crs]).map_err(&faulty)?;
         crs::ensure(&its)?;
-        let stated = header.as_ref().and_then(pointcloud::las_height_unit).and_then(|stated| if let Stated::Metres(metres) = stated { Some(metres) } else { None });
+        let stated = projection.as_ref().and_then(Projection::height_unit).and_then(|stated| if let Stated::Metres(metres) = stated { Some(metres) } else { None });
         let metres_per_height = stated.or_else(|| heights::metres_per_height(server.form, server.layer)).unwrap_or(1.0);
         let within = area.within(&its)?;
         let has_colours = header.as_ref().map(|header| header.point_format().has_color);
@@ -399,8 +403,9 @@ impl Technique for Reader {
         let mut offered = Offered { name: "file".into(), title: file::file_name(url), crs: server.form.crs.iter().cloned().collect(), storage: server.form.crs.clone(), ..Offered::default() };
         if !patterned(url) && server.form.find.is_empty() && file::is_cloud(url) {
             let size = server.standing(url)?.size.unwrap_or_default();
-            let header = las::Header::new(RangeReader::of(server.caller().clone(), url, size, Arc::new(AtomicU64::new(0)))).map_err(|e| Fault::Failed(e.to_string()))?;
-            if let Ok(its) = system_of(Some(&header), [&server.form.crs]) {
+            let mut read = RangeReader::of(server.caller().clone(), url, size, Arc::new(AtomicU64::new(0)));
+            let header = las::Header::new(&mut read).map_err(|e| Fault::Failed(e.to_string()))?;
+            if let Ok(its) = system_of(Some(&Projection::stated_in(&header, &mut read)), [&server.form.crs]) {
                 crs::ensure(&its)?;
                 offered.sheet = Some(extent(&header));
                 offered.extent = Transformer::new(&its, "EPSG:4326").and_then(|t| envelope(extent(&header), &t)).ok();

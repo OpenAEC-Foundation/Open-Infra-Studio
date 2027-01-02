@@ -211,6 +211,7 @@ pub enum Note {
     Interiors { objects: usize, called: Vec<String> },
     EarlierCompanion { says: String },
     SheetOrder { says: String },
+    Scene { says: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -278,6 +279,10 @@ fn left_out_at_the_supplier(request: &Request) -> Option<(Vec<LeftOut>, bool)> {
 }
 
 impl Delivery {
+    pub fn scene_warning(&self) -> Option<String> {
+        self.notes.iter().find_map(|note| if let Note::Scene { says } = note { Some(says.clone()) } else { None })
+    }
+
     pub fn nothing_here(&self) -> Option<String> {
         let (covers, beside, left_out, more) = self.notes.iter().find_map(|note| match note {
             Note::NothingHere { covers, beside, left_out, more, .. } => Some((covers, *beside, left_out, *more)),
@@ -293,7 +298,7 @@ impl Delivery {
             left_out.iter().map(LeftOut::says).collect::<Vec<_>>().join(", ")));
         let sent = (beside > 0).then(|| format!("{beside} {}", tr("objecten stuurde de leverancier mee van buiten het gebied.", "objects the supplier sent along lie outside the area.")));
         let unseen = self.notes.iter().any(|note| matches!(note, Note::EnclosingAreaUnseen)).then(|| tr("Niets gevonden. Dat bewijst niet dat het er niet is: een vlak dat het hele gebied omvat, zoals een groot meer, meldt deze server niet.", "Nothing found. That does not prove it is not there: this server does not report an area that encloses the whole site, such as a large lake.").to_owned());
-        let why: Vec<String> = outside.into_iter().chain(dropped).chain(sent).chain(unseen).collect();
+        let why: Vec<String> = outside.into_iter().chain(dropped).chain(sent).chain(unseen).chain(self.scene_warning()).collect();
         Some(if why.is_empty() { tr("De leverancier heeft in dit gebied geen objecten die het formulier vraagt.", "The supplier has no objects in this area that the form asks for.").to_owned() } else { why.join(" ") })
     }
 
@@ -1394,6 +1399,18 @@ impl<'a> Server<'a> {
 
     pub fn once(&self, url: &str) -> Result<http::Fetched, Fault> {
         self.asked(url, 1, broke_off, || self.caller.get(url, &[("Accept", "application/json, */*;q=0.1")]))
+    }
+
+    pub(super) fn reads_column(&self, name: &str) -> bool {
+        self.form.meaning(&self.layer.name).is_none() || self.read_by_name.contains(name)
+    }
+
+    pub(super) fn get_within(&self, url: &str, allowance: &atomic::AtomicU64, requests_left: &mut usize) -> Result<http::Fetched, Fault> {
+        let before = self.requests.get();
+        let attempts = (*requests_left).min(ATTEMPTS as usize) as u32;
+        let result = self.asked(url, attempts, broke_off, || self.caller.get_within(url, &[("Accept", "application/json, */*;q=0.1")], allowance));
+        *requests_left -= self.requests.get() - before;
+        result
     }
 
     pub fn once_within(&self, url: &str, allowance: &atomic::AtomicU64) -> Result<http::Fetched, Fault> {

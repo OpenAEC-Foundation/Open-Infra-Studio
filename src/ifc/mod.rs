@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 
 use ocs_plugin_api::host::codec::{CadDocument, Color, EntityType, Handle};
 
-use crate::civiel::as_profiel::{Alignment, Pvi};
+use crate::civiel::as_profiel::{Alignment, Pvi, DESIGN_POINTS};
+use crate::civiel::spoor::{CANT_APPLIED, CANT_GIVEN};
 use crate::civiel::heights::{HeightReference, HeightReferences};
 use crate::civiel::terrein::{overlap_within, surfaces_overlap, Tin};
 use crate::gis::gwsw;
@@ -19,7 +20,7 @@ use crate::identity::{self, Identities};
 use crate::library::infra::{host, Item};
 use crate::nlcs::{self, LayerName};
 use crate::profielkader::kind_of_label;
-use crate::object_data::DrawingPoint;
+use crate::object_data::{pieces::cut_by_an_older_version, DrawingPoint};
 use crate::things::views::ifc::{self as things_ifc, Measure, Plan, Solid};
 use alignment::{HSeg, VKind, VSeg};
 use step::{coord, coord_list, index_list, opt_text, real, refs, text, Id, Step};
@@ -57,6 +58,7 @@ pub struct Report {
     pub without_body: BTreeMap<String, usize>,
     pub things_skipped: BTreeMap<String, usize>,
     pub datums: Vec<String>,
+    pub left_out: Vec<String>,
 }
 
 fn left_out(reason: &str) -> &str {
@@ -116,7 +118,7 @@ impl Report {
         if !self.things_skipped.is_empty() {
             s.push_str(&format!("; {}: {}", tr("dingen niet in IFC", "things not in IFC"), listed(&self.things_skipped)));
         }
-        for sentence in &self.datums {
+        for sentence in self.datums.iter().chain(&self.left_out) {
             s.push_str(&format!(". {sentence}"));
         }
         if let Some(warning) = &self.height_warning {
@@ -393,7 +395,7 @@ fn geometry(e: &EntityType, fr: &Frame) -> Result<Geo, &'static str> {
         }
         EntityType::RasterImage(_) => Err("kaartbeeld (raster)"),
         EntityType::Hatch(_) => Err("arcering"),
-        EntityType::Insert(i) if crate::civiel::data_value(e, "code").is_some() || crate::basisdata::is_bgt_symbol(&i.block_name) => Ok(Geo::point(p(&i.insert_point))),
+        EntityType::Insert(i) if crate::civiel::data_value(e, "code").is_some() || crate::basisdata::is_imported_symbol(&i.block_name) => Ok(Geo::point(p(&i.insert_point))),
         EntityType::Insert(_) => Err("blokverwijzing"),
         EntityType::Viewport(_) => Err("viewport"),
         EntityType::Dimension(_) => Err("maatvoering"),
@@ -428,6 +430,8 @@ fn annotation(kind: &'static str, object_type: Option<String>) -> Class {
 
 type Data = Vec<(String, String)>;
 
+const LONGEST_LABEL: usize = 255;
+
 fn attributes(data: BTreeMap<String, String>) -> Data {
     data.into_iter()
         .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
@@ -437,6 +441,12 @@ fn attributes(data: BTreeMap<String, String>) -> Data {
 
 fn get<'a>(d: &'a Data, key: &str) -> Option<&'a str> {
     d.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str()).filter(|v| !v.is_empty())
+}
+
+fn without_cut_lists(data: &Data) -> Data {
+    let list_of = |key: &str| [DESIGN_POINTS, CANT_GIVEN, CANT_APPLIED].into_iter().find(|list| key.strip_prefix(list).is_some_and(|rest| rest.is_empty() || rest.starts_with('#')));
+    let cut: HashSet<&str> = data.iter().filter_map(|(k, v)| list_of(k).filter(|list| k != list || cut_by_an_older_version(list, v))).collect();
+    data.iter().filter(|(k, _)| list_of(k).is_none_or(|list| !cut.contains(list))).cloned().collect()
 }
 
 fn shown(d: &Data, key: &str) -> Option<String> {
@@ -1050,15 +1060,21 @@ impl<'a, W: Write> Exporter<'a, W> {
                 let inner_r = if t > 0.0 { real(d / 2.0) } else { "$".into() };
                 self.step.add("IFCSWEPTDISKSOLID", &format!("{line},{},{inner_r},$,$", real(d / 2.0 + t)))?
             }
-            (_, EntityType::Circle(c)) => {
+            (_, EntityType::Circle(_) | EntityType::Insert(_)) => {
                 let top = num("maaiveld").or_else(|| num("maaiveldhoogte"));
                 let bottom = num("bob_laagst").or_else(|| top.zip(num("hoogte_put")).map(|(t, h)| t - h / 1000.0));
                 let (Some(top), Some(bottom)) = (top, bottom) else { return Ok(None) };
                 if top <= bottom || unstated(&e.common().layer, data).size {
                     return Ok(None);
                 }
-                let at = self.fr.p(c.center.x, c.center.y, 0.0);
-                let r = num("breedte_put").filter(|w| *w > 100.0).map(|w| w / 2000.0).unwrap_or(c.radius / self.fr.f);
+                let stated = gwsw::manhole_size(num("breedte_put"), num("lengte_put"), get(data, "vorm_put")).map(|[width, _]| width / 2000.0);
+                let (centre, drawn) = match e {
+                    EntityType::Circle(c) => (c.center, Some(c.radius / self.fr.f)),
+                    EntityType::Insert(i) => (i.insert_point, None),
+                    _ => return Ok(None),
+                };
+                let Some(r) = stated.or(drawn) else { return Ok(None) };
+                let at = self.fr.p(centre.x, centre.y, 0.0);
                 let o = self.step.add("IFCCARTESIANPOINT", &format!("({},{},{})", coord(at[0]), coord(at[1]), coord(bottom)))?;
                 let place = self.step.add("IFCAXIS2PLACEMENT3D", &format!("{o},$,$"))?;
                 let profile = self.step.add("IFCCIRCLEPROFILEDEF", &format!(".AREA.,$,$,{}", real(r)))?;
@@ -1084,7 +1100,7 @@ impl<'a, W: Write> Exporter<'a, W> {
         }
         self.pset(object, &format!("{prefix}nlcs"), "OpenInfra_NLCS", &nlcs_props, owner)?;
         if !data.is_empty() {
-            let read: Data = data.iter().map(|(k, v)| (k.clone(), shown(data, k).unwrap_or_else(|| v.clone()))).collect();
+            let read: Data = without_cut_lists(data).into_iter().map(|(k, v)| (k.clone(), shown(data, &k).unwrap_or(v))).collect();
             self.pset(object, &format!("{prefix}data"), "OpenInfra_ObjectData", &read, owner)?;
         }
         Ok(())
@@ -1295,7 +1311,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                     groups.push(Group {
                         object,
                         class: cl.clone(),
-                        name,
+                        name: name.chars().take(LONGEST_LABEL).collect(),
                         handles: Vec::new(),
                         layer: layer.clone(),
                         ln: ln.clone(),
@@ -1343,7 +1359,12 @@ impl<'a, W: Write> Exporter<'a, W> {
         let mut alignment_ids: HashMap<String, Id> = HashMap::new();
         for (e, data) in &axes {
             let Some(al) = Alignment::from_entity(e) else { continue };
-            let pvis = if al.name.is_empty() { None } else { crate::civiel::corridor::profile_of(doc, e.common().handle, &al.name) };
+            let design = if al.name.is_empty() { Ok(None) } else { crate::civiel::corridor::profile_of(doc, e.common().handle, &al.name) };
+            let pvis = design.unwrap_or_else(|why| {
+                report.left_out.push(crate::panel::view::capital(&why));
+                None
+            });
+            report.left_out.extend(crate::civiel::spoor::why_its_cant_is_left_out(e));
             if let Some(id) = self.alignment(e, &al, data, pvis.as_deref())? {
                 if pvis.is_some() {
                     heights.add(HeightReference::as_ground());
@@ -1686,7 +1707,7 @@ impl<'a, W: Write> Exporter<'a, W> {
                 Some(Measure::Angle(v)) => format!("IFCPLANEANGLEMEASURE({})", real(*v)),
                 Some(Measure::Number(v)) => format!("IFCREAL({})", real(*v)),
                 Some(Measure::Text(t)) => format!("IFCTEXT({})", text(t)),
-                Some(Measure::Label(t)) if t.chars().count() <= 255 => format!("IFCLABEL({})", text(t)),
+                Some(Measure::Label(t)) if t.chars().count() <= LONGEST_LABEL => format!("IFCLABEL({})", text(t)),
                 Some(Measure::Label(t)) => format!("IFCTEXT({})", text(t)),
                 None => "$".into(),
             };
@@ -1993,8 +2014,8 @@ impl<'a, W: Write> Exporter<'a, W> {
             let g = self.guid(object, "vnest");
             self.step.add("IFCRELNESTS", &format!("{g},$,$,$,{vertical},{}", refs(&vs)))?;
         }
-        let (speed, given) = (get(data, "snelheid_kmh"), get(data, "verkanting_mm"));
-        let is_track = speed.or(given).is_some();
+        let (speed, given) = (get(data, "snelheid_kmh"), get(data, CANT_APPLIED));
+        let is_track = speed.or(given).is_some() && crate::civiel::spoor::why_its_cant_is_left_out(e).is_none();
         let speed_kmh = speed.and_then(|v| v.parse().ok()).unwrap_or(0.0);
         let cant = is_track.then(|| crate::civiel::spoor::cant_segments(al, self.fr.f, speed_kmh, given.unwrap_or_default())).unwrap_or_default();
         if let Some(last) = cant.last().cloned() {
@@ -2304,8 +2325,10 @@ fn value(v: &str) -> String {
     let numeric = t.parse::<f64>().is_ok_and(f64::is_finite) && !(t.len() > 1 && t.starts_with('0') && !t.starts_with("0.")) && t.len() < 16 && !t.ends_with('.');
     if numeric {
         format!("IFCREAL({})", real(t.parse::<f64>().unwrap()))
-    } else {
+    } else if v.chars().count() <= LONGEST_LABEL {
         format!("IFCLABEL({})", text(v))
+    } else {
+        format!("IFCTEXT({})", text(v))
     }
 }
 

@@ -11,6 +11,7 @@ use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 use ocs_plugin_api::shm::{DocumentViewDataV4, SharedDocumentReader};
 use ocs_plugin_api::host::codec::tables::normalize_name;
 
+use crate::object_data::pieces;
 use crate::beside::Way;
 use crate::civiel::api::Reply;
 use crate::gis::crs::Position;
@@ -22,7 +23,7 @@ mod operations;
 mod refresh;
 pub(crate) use refresh::{are_around_each_other, corners, corners_read, cut, extent, object_ids, object_key, outline, same_pen, Found, LeftOut, ObjectKey, Unrecorded, reaches, Imported, refresh_import, refresh_map, refresh_own, Delivery, Refreshed, Service, EVERYTHING, union};
 pub(crate) use asking::a_command_of_ours_waits_in;
-pub(crate) use operations::hidden_layers;
+pub(crate) use operations::{all_layer_names, hidden_layers};
 use asking::{Asking, HostStep, OpenCommand};
 use refresh::{Look, Origin};
 
@@ -126,24 +127,66 @@ impl PluginRequestSender for DrawingSender {
                 "the drawing was closed before the work was done",
             ).into()));
         }
+        let req = with_texts_split(req)?;
         if leaves_drawing_alone(&req) {
-            return self.asking.ask(&*self.sender, req);
+            return self.asking.ask(&*self.sender, req).map(with_texts_joined);
         }
         forget_reads(self.tab);
         let answer = self.asking.ask(&*self.sender, req);
         forget_reads(self.tab);
-        answer
+        answer.map(with_texts_joined)
     }
 
     fn post(&self, req: PluginRequest) -> Result<(), PluginRequestError> {
         if self.closed.load(Ordering::Acquire) || !self.asking.arrives_unanswered(&*self.sender)? {
             return self.request(req).map(|_| ());
         }
+        let req = with_texts_split(req)?;
         if !leaves_drawing_alone(&req) {
             forget_reads(self.tab);
         }
         self.asking.post(&*self.sender, req)
     }
+}
+
+fn with_texts_split(mut req: PluginRequest) -> Result<PluginRequest, PluginRequestError> {
+    use PluginRequest as Q;
+    let prepare = |e: &mut EntityType| {
+        pieces::fits(e)?;
+        pieces::split_texts(e);
+        Ok(())
+    };
+    match &mut req {
+        Q::AddEntity(e) | Q::UpdateEntity(e) => prepare(e),
+        Q::AddEntities(entities) | Q::UpdateEntities(entities) | Q::UpdateEntitiesTransaction { entities, .. } => entities.iter_mut().try_for_each(prepare),
+        Q::WriteRecord { record, .. } => match pieces::stored_bytes(record) {
+            bytes if bytes > pieces::RECORD_BYTES => Err(pieces::too_much(bytes, pieces::RECORD_BYTES)),
+            _ => {
+                *record = pieces::split_texts_of(std::mem::replace(record, ExtendedDataRecord::new("")));
+                Ok(())
+            }
+        },
+        _ => Ok(()),
+    }
+    .map_err(PluginRequestError)?;
+    Ok(req)
+}
+
+fn with_texts_joined(mut answer: PluginResponse) -> PluginResponse {
+    use PluginResponse as A;
+    match &mut answer {
+        A::Record(record) => *record = record.take().map(pieces::join_texts_of),
+        A::GetEntitiesBatchResult(Ok(entities)) => entities.iter_mut().flatten().for_each(pieces::join_texts),
+        A::EntityPage(Ok(page)) => page.entities.iter_mut().for_each(pieces::join_texts),
+        _ => {}
+    }
+    answer
+}
+
+pub(crate) fn entity_in(data: &[u8]) -> Option<EntityType> {
+    let mut e: EntityType = bincode::deserialize(data).ok()?;
+    pieces::join_texts(&mut e);
+    Some(e)
 }
 
 #[derive(Default)]
@@ -1533,7 +1576,7 @@ fn view_entities(decode: impl FnOnce(usize) -> bool) -> Option<(Vec<EntityType>,
         return Some((Vec::new(), Vec::new(), size));
     }
     let layers = p.layers.iter().map(|l| l.name.as_str().to_string()).collect();
-    let entities = crate::parallel::map(&p.entities, |e| bincode::deserialize(e.data.as_slice()).ok()).into_iter().flatten().collect();
+    let entities = crate::parallel::map(&p.entities, |e| entity_in(e.data.as_slice())).into_iter().flatten().collect();
     Some((entities, layers, size))
 }
 
@@ -1547,13 +1590,20 @@ pub(crate) fn elements_of_klic(ours: impl Fn(&EntityType) -> bool) -> Result<Vec
 }
 
 pub(crate) fn elements_from(source: &str, ours: impl Fn(&EntityType) -> bool) -> Result<Vec<EntityType>, String> {
+    elements_marked(&format!("bron={source}"), ours)
+}
+
+pub(crate) fn own_elements() -> Result<Vec<EntityType>, String> {
+    elements_marked(XDATA_APP, |entity| entity.common().extended_data.get_record(XDATA_APP).is_some())
+}
+
+fn elements_marked(mark: &str, ours: impl Fn(&EntityType) -> bool) -> Result<Vec<EntityType>, String> {
     let in_model = serde_json::json!({ "xdata_app": XDATA_APP, "layout": "Model" });
     let mut found: Vec<EntityType> = match document_reader().as_ref().and_then(|reader| reader.payload()) {
         Some(payload) => {
-            let mark = format!("bron={source}");
             let written: Vec<&[u8]> = payload.entities.iter().map(|entity| entity.data.as_slice()).collect();
-            let from_source = |bytes: &[u8]| bytes.windows(mark.len()).any(|window| window == mark.as_bytes());
-            printed_where(&written, from_source).into_iter().map(|(entity, _)| entity).filter(&ours).collect()
+            let marked = |bytes: &[u8]| bytes.windows(mark.len()).any(|window| window == mark.as_bytes());
+            printed_where(&written, marked).into_iter().map(|(entity, _)| entity).filter(&ours).collect()
         }
         None => query(in_model)?.into_iter().filter(&ours).collect(),
     };
@@ -1588,11 +1638,16 @@ pub(crate) fn print(bytes: &[u8]) -> u64 {
 }
 
 pub(crate) fn print_of(e: &EntityType) -> u64 {
+    if pieces::has_long_text(e) {
+        let mut as_stored = e.clone();
+        pieces::split_texts(&mut as_stored);
+        return print(&bincode::serialize(&as_stored).unwrap_or_default());
+    }
     print(&bincode::serialize(e).unwrap_or_default())
 }
 
 fn printed_where(all: &[&[u8]], wanted: impl Fn(&[u8]) -> bool + Sync) -> Vec<(EntityType, u64)> {
-    crate::parallel::map(all, |bytes| wanted(bytes).then(|| Some((bincode::deserialize::<EntityType>(bytes).ok()?, print(bytes)))).flatten()).into_iter().flatten().collect()
+    crate::parallel::map(all, |bytes| wanted(bytes).then(|| Some((entity_in(bytes)?, print(bytes)))).flatten()).into_iter().flatten().collect()
 }
 
 pub(crate) fn document_of(entities: Vec<EntityType>, layers: &[String]) -> ocs_plugin_api::host::codec::CadDocument {
@@ -1623,7 +1678,7 @@ pub(crate) fn view_of(handles: &[Handle]) -> Option<Vec<Option<EntityType>>> {
     let reader = document_reader()?;
     let p = reader.payload()?;
     let wanted: HashSet<u64> = handles.iter().map(|h| h.value()).collect();
-    let found: HashMap<u64, EntityType> = p.entities.iter().filter(|e| wanted.contains(&e.handle)).filter_map(|e| Some((e.handle, bincode::deserialize::<EntityType>(e.data.as_slice()).ok()?))).collect();
+    let found: HashMap<u64, EntityType> = p.entities.iter().filter(|e| wanted.contains(&e.handle)).filter_map(|e| Some((e.handle, entity_in(e.data.as_slice())?))).collect();
     Some(handles.iter().map(|h| found.get(&h.value()).cloned()).collect())
 }
 
@@ -1697,7 +1752,7 @@ pub(crate) fn handles_brought_in() -> HashSet<Handle> {
 
 pub fn small_drawing() -> Option<ocs_plugin_api::host::codec::CadDocument> {
     view_entities(|_| false).filter(|(_, _, size)| *size < SNAPSHOT_SAFE)?;
-    Some((*full_snapshot().ok()?).into())
+    Some(drawing_in(*full_snapshot().ok()?))
 }
 
 #[allow(clippy::type_complexity)]
@@ -1709,7 +1764,13 @@ pub fn style_tables() -> Option<(
 }
 
 pub fn snapshot() -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
-    full_snapshot().map(|doc| (*doc).into())
+    full_snapshot().map(|doc| drawing_in(*doc))
+}
+
+fn drawing_in(snapshot: ocs_plugin_api::host::Document) -> ocs_plugin_api::host::codec::CadDocument {
+    let mut doc: ocs_plugin_api::host::codec::CadDocument = snapshot.into();
+    doc.entities_mut().for_each(pieces::join_texts);
+    doc
 }
 
 pub fn partial_document(handles: &[Handle], per_request: usize) -> Result<ocs_plugin_api::host::codec::CadDocument, String> {
@@ -2609,33 +2670,75 @@ pub fn object_data<'a>(pairs: impl IntoIterator<Item = (&'a str, String)>) -> Ex
     object_data_of(XDATA_APP, pairs)
 }
 
+pub(crate) fn whole_object_data<'a>(pairs: impl IntoIterator<Item = (&'a str, String)>) -> Result<ExtendedDataRecord, String> {
+    let (record, unstorable) = every_text(XDATA_APP, pairs);
+    let bytes = object_data_bytes(&record) + unstorable.iter().map(|text| 2 * text.encode_utf16().count()).sum::<usize>();
+    if unstorable.is_empty() && bytes <= ROOM_FOR_TEXTS { Ok(record) } else { Err(pieces::too_much(bytes, ROOM_FOR_TEXTS)) }
+}
+
 pub(crate) fn object_data_of<'a>(app: &str, pairs: impl IntoIterator<Item = (&'a str, String)>) -> ExtendedDataRecord {
+    let (mut record, unstorable) = every_text(app, pairs);
+    texts_left_out().extend(unstorable.iter().map(|text| key_of(text)));
+    leave_out_what_does_not_fit(&mut record);
+    record
+}
+
+fn key_of(text: &str) -> String {
+    text.split_once('=').map_or(text, |(key, _)| key).to_owned()
+}
+
+fn every_text<'a>(app: &str, pairs: impl IntoIterator<Item = (&'a str, String)>) -> (ExtendedDataRecord, Vec<String>) {
     let mut r = ExtendedDataRecord::new(app);
+    let mut unstorable = Vec::new();
     for (k, v) in pairs {
         let v = v.replace(['\n', '\r'], " ");
         if v.trim().is_empty() {
             continue;
         }
-        let mut s = format!("{k}={}", v.trim());
-        if s.len() > 255 {
-            let mut cut = 255;
-            while !s.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            s.truncate(cut);
+        let text = format!("{k}={}", v.trim());
+        if pieces::can_be_stored(&text) {
+            r.add_value(XDataValue::String(text));
+        } else {
+            unstorable.push(text);
         }
-        r.add_value(XDataValue::String(s));
     }
-    r
+    (r, unstorable)
 }
 
-pub(crate) const OBJECT_DATA_MAX_BYTES: usize = i16::MAX as usize;
+const ROOM_FOR_WHAT_IS_ADDED_LATER: usize = 2_000;
+const ROOM_FOR_TEXTS: usize = OBJECT_DATA_MAX_BYTES - ROOM_FOR_WHAT_IS_ADDED_LATER;
+
+fn leave_out_what_does_not_fit(r: &mut ExtendedDataRecord) {
+    while object_data_bytes(r) > ROOM_FOR_TEXTS {
+        let length = |value: &XDataValue| if let XDataValue::String(text) = value { text.len() } else { 0 };
+        let Some(longest) = (0..r.values.len()).max_by_key(|i| length(&r.values[*i])) else { return };
+        if let XDataValue::String(text) = r.values.remove(longest) {
+            texts_left_out().push(key_of(&text));
+        }
+    }
+}
+
+fn texts_left_out() -> std::sync::MutexGuard<'static, Vec<String>> {
+    static LEFT_OUT: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    LEFT_OUT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(crate) fn told_of_texts_left_out() -> Option<String> {
+    let mut left_out: Vec<String> = std::mem::take(&mut *texts_left_out());
+    let times = left_out.len();
+    left_out.sort();
+    left_out.dedup();
+    (times > 0).then(|| crate::lang::tr_format!(
+        "{times} tekst(en) passen niet in de gegevens van hun object en zijn niet in de tekening gezet: {}.",
+        "{times} text(s) do not fit in the data of their object and were not put in the drawing: {}.",
+        left_out.join(", ")
+    ))
+}
+
+pub(crate) const OBJECT_DATA_MAX_BYTES: usize = pieces::RECORD_BYTES;
 
 pub(crate) fn object_data_bytes(record: &ExtendedDataRecord) -> usize {
-    record.values.iter().map(|v| match v {
-        XDataValue::String(s) => 4 + 2 * s.encode_utf16().count(),
-        _ => 25,
-    }).sum()
+    pieces::stored_bytes(record)
 }
 
 pub fn register_object_data(handle: Handle, record: ExtendedDataRecord) {
@@ -2983,6 +3086,14 @@ pub(crate) fn locked_by_hand(label: &str, layers: &[String]) -> Result<Vec<Strin
 
 pub(crate) fn remove_drawn(label: &str, entities: &[(Handle, String)]) -> Result<Vec<Handle>, String> {
     remove_drawn_as(label, entities, true, Locks::Imported)
+}
+
+pub(crate) fn remove_imported(label: &str, entities: &[(Handle, String)]) -> Result<HashSet<Handle>, String> {
+    let removed: HashSet<Handle> = remove_drawn(label, entities)?.into_iter().collect();
+    if !removed.is_empty() {
+        IMPORTED.set(true);
+    }
+    Ok(removed)
 }
 
 pub(crate) fn take_back_drawn(label: &str, handles: &[Handle]) -> Result<(), String> {
@@ -4377,7 +4488,7 @@ fn as_placed(entity: &EntityType) -> std::borrow::Cow<'_, EntityType> {
     use std::borrow::Cow;
 
     if let EntityType::Insert(i) = entity {
-        if !i.attributes.is_empty() && i.attributes.iter().all(|a| a.value.is_empty()) && crate::nlcs::is_bgt_block(&i.block_name) {
+        if !i.attributes.is_empty() && i.attributes.iter().all(|a| a.value.is_empty()) && crate::nlcs::is_official_symbol(&i.block_name) {
             let mut symbol = i.clone();
             symbol.attributes.clear();
             return Cow::Owned(EntityType::Insert(symbol));

@@ -1048,6 +1048,23 @@ pub(super) fn surface_tin(doc: &CadDocument, which: Surface) -> Result<Option<(T
     }
 }
 
+pub fn contour_choices() -> Result<Vec<(String, Vec<Handle>)>, String> {
+    let doc = super::document(&["tin"], &[])?;
+    let selected = selected_faces(&doc)?;
+    let mut choices = Vec::new();
+    if !selected.is_empty() {
+        choices.push((tr("Geselecteerde vlakken", "Selected faces").into(), selected.into_iter().collect()));
+    }
+    let terrains = super::levering::Deliveries::read(&doc)?;
+    for terrain in terrains.all.into_iter().filter(|t| !t.superseded()) {
+        choices.push((terrain.label(), terrain.faces));
+    }
+    if choices.is_empty() {
+        return Err(tr("Maak eerst een terrein of selecteer 3D-vlakken.", "Create a terrain first or select 3D faces.").into());
+    }
+    Ok(choices)
+}
+
 pub fn contours(opt: &super::CivielOptions, which: Surface, progress: &dyn Fn(String)) -> Result<String, String> {
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
@@ -1057,10 +1074,7 @@ pub fn contours(opt: &super::CivielOptions, which: Surface, progress: &dyn Fn(St
     let (lo, hi) = tin.range();
     let (lo, hi) = (lo / ctx.f, hi / ctx.f);
     let interval = opt.interval.max(0.01);
-    let levels = crate::gis::terrain::levels((lo, hi), interval);
-    if levels.len() > 2000 {
-        return Err(tr_format!("{} hoogtelijnen is te veel: kies een groter interval", "{} contours is too many: choose a larger interval", levels.len()));
-    }
+    let levels = crate::gis::terrain::levels((lo, hi), interval)?;
     progress(tr_format!("{} hoogtelijnen berekenen…", "Computing {} contours…", levels.len()));
     let minor = ctx.layer("OG", "HOOGTELIJN_MINOR", Element::G)?;
     let major = ctx.layer("OG", "HOOGTELIJN_MAJOR", Element::G)?;
@@ -1432,7 +1446,7 @@ pub fn earthwork(bbox: [f64; 4], cell: f64, f: f64, mut ground: impl FnMut(XY) -
     w
 }
 
-fn tin_bbox(t: &Tin) -> [f64; 4] {
+pub(super) fn tin_bbox(t: &Tin) -> [f64; 4] {
     t.points.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])])
 }
 

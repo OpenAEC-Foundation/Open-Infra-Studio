@@ -2,7 +2,7 @@ use super::doorsnede::Label;
 use super::levering::Terrains;
 use crate::lang::{tr, tr_format, DecimalMark};
 use crate::things::views::section::{Nearby, Strip};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
@@ -1242,17 +1242,17 @@ fn has_curves(existing: bool) -> String {
     }
 }
 
-pub(super) fn with_name_and_start(axis: &EntityType, al: &Alignment, data: &[(String, String)]) -> Option<EntityType> {
+pub(super) fn with_name_and_start(axis: &EntityType, al: &Alignment, data: &[(String, String)]) -> Result<Option<EntityType>, String> {
     let mut pairs = vec![("as".to_string(), al.name.clone()), ("beginstation".to_string(), format!("{:.3}", al.start))];
     pairs.extend(data.iter().cloned());
     if pairs.iter().all(|(key, value)| super::data_value(axis, key).unwrap_or_default() == *value) {
-        return None;
+        return Ok(None);
     }
     let before = super::grading::data_pairs(axis);
     pairs.extend(before.into_iter().filter(|(key, _)| !["as", "beginstation"].contains(&key.as_str()) && data.iter().all(|(k, _)| k != key)));
     let mut named = axis.clone();
-    named.common_mut().extended_data.upsert_record(record(&pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>()));
-    Some(named)
+    named.common_mut().extended_data.upsert_record(super::whole_record(&pairs.iter().map(|(k, v)| (k.as_str(), v.clone())).collect::<Vec<_>>())?);
+    Ok(Some(named))
 }
 
 pub(super) fn name_taken(name: &str, by: Handle) -> String {
@@ -1310,7 +1310,7 @@ pub fn draw_axis(ctx: &Ctx, al: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec
     let mut pairs: Vec<(&str, String)> = vec![("as", al.name.clone()), ("beginstation", format!("{:.3}", al.start)), ("lengte_m", format!("{:.3}", len / f))];
     pairs.extend(data.iter().map(|(k, v)| (k.as_str(), v.clone())));
     pairs.extend(spiral_data.iter().map(|(k, v)| (k.as_str(), v.clone())));
-    let d = record(&pairs);
+    let d = super::whole_record(&pairs)?;
     let km = ctx.layer("AM", "KILOMETRERING", Element::G)?;
     let km_t = ctx.layer("AM", "KILOMETRERING", Element::T)?;
     let tp = ctx.layer("AM", "TANGENTPUNT", Element::G)?;
@@ -1420,7 +1420,7 @@ pub fn create(opt: &super::CivielOptions, input: AxisInput, name: Option<String>
     let guideline = from.drawn_line().filter(|line| !chosen_before.is_some_and(|axis| super::ontwerpcriteria::chosen_later(axis, line.common().handle))).and_then(guideline_of);
     let drawing = draw_axis(&ctx, &al.clone().in_the_pieces_of(old.as_ref()), &axis, &axis_t, drawn, guideline.as_slice(), &mut out)?;
     let from_file = old.as_ref().filter(|_| drawn).and_then(|e| super::data_value(e, "bron"));
-    let along = from.kept_as_drawn().map(|axis| Along { line: axis.common().handle, changed: with_name_and_start(axis, &al, guideline.as_slice()) });
+    let along = from.kept_as_drawn().map(|axis| Ok::<_, String>(Along { line: axis.common().handle, changed: with_name_and_start(axis, &al, guideline.as_slice())? })).transpose()?;
     let data_changed = along.as_ref().is_some_and(|along| along.changed.is_some());
     let Laid { handles, axis: axis_h, changed, unmatched } = crate::bridge::with_import_undo(&al.name, || {
         let laid = lay(&ctx, &al.name, (&axis, &axis_t), revised.as_ref(), old.as_ref(), along, out)?;
@@ -1589,18 +1589,78 @@ pub(super) fn axis_to_revise(doc: &CadDocument, name: &str, asked: Option<crate:
             ));
         }
     };
-    let mut axes: Vec<(Handle, Alignment)> = named.into_iter().filter(|(_, s, _)| *s == status).map(|(h, _, a)| (h, a)).collect();
+    let others = if asked.is_none() { statuses.into_iter().filter(|s| *s != status).collect() } else { Vec::new() };
+    let axes = named.into_iter().filter(|(_, s, _)| *s == status).map(|(h, _, a)| (h, a)).collect();
+    Ok((the_only_one(axes, name)?, status, others))
+}
+
+fn the_only_one(mut axes: Vec<(Handle, Alignment)>, name: &str) -> Result<Option<(Handle, Alignment)>, String> {
     if axes.len() > 1 {
         let n = axes.len();
-        let list = axes.iter().map(|a| super::api::handle_text(a.0)).collect::<Vec<_>>().join(", ");
+        let list = handles_of(&axes);
         return Err(crate::lang::tr(
             &format!("Er zijn al {n} assen '{name}' met deze status ({list}): welke herzien moet, is niet te weten. Wis de assen die niet meer gelden, of geef een andere NAAM=."),
             &format!("There are already {n} alignments '{name}' with this status ({list}): which one to revise cannot be known. Erase those that no longer hold, or give another NAAM=."),
         )
         .to_string());
     }
-    let others = if asked.is_none() { statuses.into_iter().filter(|s| *s != status).collect() } else { Vec::new() };
-    Ok((axes.pop(), status, others))
+    Ok(axes.pop())
+}
+
+fn handles_of(axes: &[(Handle, Alignment)]) -> String {
+    axes.iter().map(|a| super::api::handle_text(a.0)).collect::<Vec<_>>().join(", ")
+}
+
+pub(super) enum Supplied {
+    Again(Handle, Alignment),
+    New,
+    BesideNamesakes { standing: String, layers: String },
+}
+
+struct Namesake {
+    axis: (Handle, Alignment),
+    layer: String,
+    id: Option<String>,
+}
+
+pub(super) fn axes_supplied(doc: &CadDocument, supplied: &[(&str, Option<&str>)], status: crate::nlcs::Status) -> Result<Vec<Supplied>, String> {
+    let _held = crate::bridge::hold_writes();
+    let id_of = |h: Handle| super::data_value(doc.get_entity(h)?, super::uitwisseling::SOURCE_ID);
+    let mut drawn: BTreeMap<&str, Vec<Namesake>> = BTreeMap::new();
+    for (name, _) in supplied {
+        drawn.entry(name).or_insert_with(|| {
+            let named = axes_named(doc, name).into_iter().filter(|(_, layer, _)| axis_status(layer) == Some(status));
+            named.map(|(h, layer, axis)| Namesake { axis: (h, axis), layer, id: id_of(h) }).collect()
+        });
+    }
+    let mut revised: BTreeMap<usize, (Handle, Alignment)> = BTreeMap::new();
+    let is_revised = |revised: &BTreeMap<usize, (Handle, Alignment)>, namesake: &Namesake| revised.values().any(|(h, _)| *h == namesake.axis.0);
+    for (i, (name, id)) in supplied.iter().enumerate() {
+        let same = drawn[name].iter().filter(|n| n.id.as_deref() == *id && !is_revised(&revised, n)).map(|n| n.axis.clone()).collect();
+        if let Some(axis) = the_only_one(same, name)? {
+            revised.insert(i, axis);
+        }
+    }
+    for (i, (name, _)) in supplied.iter().enumerate() {
+        let unmatched: Vec<usize> = (0..supplied.len()).filter(|j| supplied[*j].0 == *name && !revised.contains_key(j)).collect();
+        if let ([only], true) = (drawn[name].as_slice(), unmatched == [i]) {
+            if only.id.is_none() && !is_revised(&revised, only) {
+                revised.insert(i, only.axis.clone());
+            }
+        }
+    }
+    Ok(supplied.iter().enumerate().map(|(i, (name, _))| match revised.get(&i) {
+        Some((h, axis)) => Supplied::Again(*h, axis.clone()),
+        None if drawn[name].is_empty() => Supplied::New,
+        None => {
+            let left: Vec<&Namesake> = drawn[name].iter().filter(|n| !is_revised(&revised, n)).collect();
+            let layers: BTreeSet<&str> = left.iter().map(|n| n.layer.as_str()).collect();
+            Supplied::BesideNamesakes {
+                standing: left.iter().map(|n| super::api::handle_text(n.axis.0)).collect::<Vec<_>>().join(", "),
+                layers: layers.into_iter().collect::<Vec<_>>().join(", "),
+            }
+        }
+    }).collect())
 }
 
 fn axis_status(layer: &str) -> Option<crate::nlcs::Status> {
@@ -1958,7 +2018,7 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: &super
         Some(place) if placed == wanted => levels_of_the_frame(axis_h, place, v, f)?,
         _ => None,
     };
-    let designed = kept.and_then(|_| super::corridor::profile_of(&drawing.doc, axis_h, &al.name)).unwrap_or_default();
+    let designed = kept.and_then(|_| super::corridor::profile_of(&drawing.doc, axis_h, &al.name).ok().flatten()).unwrap_or_default();
     let (low, high) = designed.iter().fold((low, high), |(a, b), pvi| (a.min(pvi.z), b.max(pvi.z)));
     let hstep = nice_step(((high - low) / 6.0).max(0.1));
     let base = (low / hstep).floor() * hstep - hstep;
@@ -2436,6 +2496,67 @@ pub fn fit_curves(points: &[(f64, f64)], wanted: f64) -> Vec<Pvi> {
         .collect()
 }
 
+pub const DESIGN_POINTS: &str = "pvi";
+
+pub(super) fn design_of(e: &EntityType) -> Result<Vec<Pvi>, String> {
+    let point = |text: &str| {
+        let (s, z) = text.split_once(':')?;
+        Some((s.parse().ok()?, z.parse().ok()?))
+    };
+    let text = super::data_value(e, DESIGN_POINTS);
+    let pieces = crate::object_data::pieces::pieces_left_of(e, DESIGN_POINTS);
+    let unusable = |why: String| {
+        let line = super::api::handle_text(e.common().handle);
+        let axis = super::data_value(e, "as_handle").map(|h| format!(" AS={h}")).unwrap_or_default();
+        Err(tr_format!(
+            "het ontwerpprofiel van {} ({line}) is niet gebruikt: {why}. Maak het opnieuw met alle punten: CIV_DESIGN_PROFILE{axis} PVI=…, of neem de lijn over zoals hij in zijn lengteprofiel getekend is: CIV_DESIGN_PROFILE{axis} LIJN={line} BOOG=0",
+            "the design profile of {} ({line}) was not used: {why}. Make it again with all points: CIV_DESIGN_PROFILE{axis} PVI=…, or take over the line as it is drawn in its long section: CIV_DESIGN_PROFILE{axis} LIJN={line} BOOG=0",
+            super::data_value(e, "as").unwrap_or_default()
+        ))
+    };
+    if pieces > 0 {
+        return unusable(match text {
+            Some(_) => tr("het draagt twee verschillende reeksen punten, een ervan geschreven door een oudere versie", "it carries two different sets of points, one of them written by an older version").into(),
+            None => tr("een deel van zijn punten ontbreekt", "some of its points are missing").into(),
+        });
+    }
+    if let Some(cut) = text.as_deref().filter(|text| crate::object_data::pieces::cut_by_an_older_version(DESIGN_POINTS, text)) {
+        let in_millimetres = |number: &str| number.rsplit_once('.').is_some_and(|(_, decimals)| decimals.len() == 3);
+        let whole_point = |text: &str| point(text).filter(|_| text.split(':').all(in_millimetres));
+        let whole = cut.split(';').filter_map(whole_point).count();
+        return unusable(match cut.split(';').next_back().and_then(whole_point) {
+            Some((s, z)) => {
+                let [s, z] = [s, z].map(|metres| format!("{metres:.3}").with_decimal_mark());
+                tr_format!(
+                    "een oudere versie bewaarde hooguit 255 tekens van zijn punten; {whole} staan er nog in, het laatste {s} m na het begin van de as op hoogte {z}, en of daarna nog punten ontbreken is niet te zien",
+                    "an older version kept at most 255 characters of its points; {whole} are still there, the last one {s} m after the start of the alignment at height {z}, and whether more points are missing after it cannot be seen"
+                )
+            }
+            None => tr_format!(
+                "een oudere versie bewaarde niet al zijn punten; {whole} staan er nog in, de rest is weg",
+                "an older version did not keep all its points; {whole} are still there, the rest is gone"
+            ),
+        });
+    }
+    let points: Vec<(f64, f64)> = text.iter().flat_map(|text| text.split(';')).filter_map(point).collect();
+    if points.len() < 2 {
+        return Err(tr("het ontwerpprofiel mist zijn PVI's (objectgegevens 'pvi')", "the design profile lacks its PVIs (object data 'pvi')").into());
+    }
+    Ok(fit_curves(&points, data_f64(e, "boog_m").unwrap_or(0.0)))
+}
+
+pub(super) fn unusable_designs<'a>(lines: impl IntoIterator<Item = &'a EntityType>) -> String {
+    let why: std::collections::BTreeSet<String> = lines.into_iter().filter(|e| super::data_value(e, "ontwerpprofiel").is_some()).filter_map(|e| design_of(e).err()).collect();
+    why.into_iter().map(|why| tr_format!(
+        " Let op: {why}. Teken daarna opnieuw wat ervan gemaakt is (corridor, labels, bladen).",
+        " Note: {why}. After that, draw again what was made from it (corridor, labels, sheets)."
+    )).collect()
+}
+
+pub(super) fn design_line<'a>(doc: &'a CadDocument, axis: Handle, axis_name: &str) -> Option<&'a EntityType> {
+    doc.model_space_entities().filter(|e| super::data_value(e, "ontwerpprofiel").is_some() && made_for(e, axis, axis_name)).last()
+}
+
 fn grade(a: &Pvi, b: &Pvi) -> f64 {
     (b.z - a.z) / (b.s - a.s).max(1e-9)
 }
@@ -2565,8 +2686,10 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     let pvi_text = pvis.iter().map(|p| format!("{:.3}:{:.3}", p.s, p.z)).collect::<Vec<_>>().join(";");
     let mut pairs = vec![("ontwerpprofiel", format!("Ontwerpprofiel {as_name}")), ("as", as_name.clone())];
     pairs.extend(as_handle.clone().map(|h| ("as_handle", h)));
-    pairs.extend([("pvi", pvi_text), ("boog_m", format!("{}", opt.vertical_curve))]);
-    let data = record(&pairs);
+    pairs.extend([(DESIGN_POINTS, crate::object_data::pieces::complete(DESIGN_POINTS, pvi_text)), ("boog_m", format!("{}", opt.vertical_curve))]);
+    let data = super::whole_record(&pairs).map_err(|_| {
+        tr_format!("{} PVI's passen niet in één ontwerpprofiel; verdeel ze over meer assen", "{} PVIs do not fit in one design profile; divide them over more alignments", pvis.len())
+    })?;
     let tag = record(&[("rol", "profiel".into())]);
     let mut out = Out::default();
     out.put(&spec, crate::emit::polylines(&[(curve, false)], &spec.name, k, Some(&data)));

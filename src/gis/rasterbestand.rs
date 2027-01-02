@@ -474,10 +474,10 @@ fn heights(site: &Site, grid: &Grid, (known, crs): (bool, &str), name: &str, gro
     let relief_layer = bridge::file_layer(group, &format!("{name} relief"))?;
     let mut ents = emit::images(site, &[PlacedImage::of(&shade, file, sbbox)], &relief_layer, f, 0);
     let interval = crate::civiel::nice_step(((hi - lo) / 20.0).max(0.01));
-    let levels = terrain::levels((lo, hi), interval);
+    let levels = terrain::levels((lo, hi), interval)?;
     let lines = terrain::contours(grid, &levels, 4.0 * grid.cell);
     let to = super::vector::data_to_site_in(&placement, site, crs, &[])?;
-    let opt = crate::basisdata::NlcsOptions::default();
+    let opt = crate::basisdata::NlcsOptions::default().following(crate::discipline::DESIGN)?;
     let spec = nlcs::layer(nlcs::object_by_name("OG", "HOOGTELIJN").ok_or(crate::lang::tr("NLCS OG-HOOGTELIJN ontbreekt", "NLCS OG-HOOGTELIJN is missing"))?, opt.status, &opt.discipline, Element::G);
     let k = opt.scale / 1000.0 * f;
     let mut count = 0;
@@ -522,14 +522,20 @@ pub fn point_file_crs(site: &Site, path: &Path, chosen: Option<&str>, typed: Opt
     if let Some(code) = chosen {
         return Ok((super::crs::normalize(code), "opdracht"));
     }
-    Ok(stated_in_or_beside(path, super::pointcloud::file_crs(path), &Asked { typed, project: &site.crs })?.unwrap_or_else(|| (site.crs.clone(), "project")))
+    Ok(declared_point_crs(path, typed, &site.crs)?.unwrap_or_else(|| (site.crs.clone(), "project")))
+}
+
+pub fn system_file(path: &Path) -> std::path::PathBuf { super::files::beside(path, "prj") }
+
+pub fn declared_point_crs(path: &Path, typed: Option<&str>, project: &str) -> Result<Option<(String, &'static str)>, String> {
+    stated_in_or_beside(path, super::pointcloud::file_crs(path), &Asked { typed, project })
 }
 
 fn point_cloud(site: &Site, path: &Path, chosen: Option<&str>, progress: &dyn Fn(String)) -> Result<String, String> {
     let t = bridge::target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let f = t.unit_factor;
     let (crs, crs_from) = point_file_crs(site, path, chosen, Some(&typed(path)))?;
-    let height_unit = super::pointcloud::height_unit(path, site, &crs);
+    let height_unit = super::pointcloud::height_unit(path, Some(site), &crs);
     let placement = super::crs::Placement::start();
     let to = super::vector::data_to_site_in(&placement, site, &crs, &[])?;
     let place = site.placing(f);

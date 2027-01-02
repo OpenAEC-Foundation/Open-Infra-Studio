@@ -401,7 +401,7 @@ pub fn check(opt: &super::CivielOptions, axis_h: Option<Handle>, choice: Option<
     let f = ctx.f;
     let len_m = al.length() / f;
     let mut found = check_plan(&al, f, &g, &l);
-    let pvis = super::corridor::profile_of(&doc, h, &al.name);
+    let pvis = super::corridor::profile_of(&doc, h, &al.name)?;
     if let Some(p) = &pvis {
         found.extend(check_profile(p, &g, &l));
     }

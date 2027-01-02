@@ -212,7 +212,7 @@ fn hoogtelijnen_en_profiel_op_een_dijk() {
     }
     let (lo, hi) = g.range().unwrap();
     assert_eq!((lo, hi), (-2.0, 3.0));
-    let niveaus = terrain::levels((lo, hi), 1.0);
+    let niveaus = terrain::levels((lo, hi), 1.0).unwrap();
     assert_eq!(niveaus, vec![-2.0, -1.0, 0.0, 1.0, 2.0, 3.0]);
     let lijnen = terrain::contours(&g, &niveaus, 5.0);
     for (niveau, verwacht_y) in [(-1.0, [400_009.0, 400_031.0]), (0.0, [400_011.0, 400_029.0]), (1.0, [400_013.0, 400_027.0])] {

@@ -2,6 +2,8 @@ use ocs_plugin_api::host::{codec::EntityType, ExtendedDataRecord, XDataValue};
 
 use crate::gis::vector::AreaId;
 
+pub(crate) mod pieces;
+
 pub const PART_APP: &str = "OPENINFRA-PART";
 pub const BUILDING_APP: &str = "OPENINFRA-BUILDING";
 
