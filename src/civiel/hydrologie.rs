@@ -1183,10 +1183,7 @@ pub fn catchment(opt: &super::CivielOptions, req: CatchmentRequest, progress: &d
                 out.put(&line_l, crate::emit::polylines(&[(pts, true)], &line_l.name, k, Some(&dat)));
             }
             let at = (m.to_drawing)(g.centre(cells[i])).unwrap_or([0.0, 0.0]);
-            let mut mark = EntityType::Circle(Circle::from_center_radius(Vector3::new(at[0], at[1], 0.0), 1.0 * k));
-            mark.common_mut().layer = point_l.name.clone();
-            mark.common_mut().extended_data.add_record(dat.clone());
-            out.put(&point_l, [mark]);
+            out.put(&point_l, crate::emit::markers(&[at], &point_l.name, k, Some(&dat)));
             if let Some((_, ring)) = biggest {
                 let lp = super::percelen::label_point(&ring);
                 let mut t = ctx.text(lp, &format!("{sg} · {} m²", super::percelen::m2(area)), 2.0, 0.0, &line_l, None);
