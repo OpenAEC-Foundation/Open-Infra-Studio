@@ -5361,7 +5361,7 @@ pub fn toets(opt: &super::CivielOptions, naam: Option<String>, t: Toets, progres
         let spec = if b.ernst == "fout" { &red } else { &orange };
         let data = record(&[("riooltoets", net.clone()), ("soort", b.soort.into()), ("ernst", b.ernst.into()), ("object", b.object.clone()), ("bevinding", b.tekst.clone())]);
         let c = ctx.drawn_at(b.xy);
-        out.put(spec, [styled(EntityType::Circle(Circle::from_center_radius(Vector3::new(c[0], c[1], 0.0), 2.5 * k)), spec, 1.0, Some(&data))]);
+        out.put(spec, crate::emit::markers(&[c], &spec.name, 2.5 * k, Some(&data)));
         let t = ctx.text([c[0] + 3.5 * k, c[1] + 3.0 * k], &b.kort, 1.8, 0.0, spec, Some(&data));
         out.put(spec, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
     }

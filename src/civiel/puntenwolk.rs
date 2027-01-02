@@ -446,8 +446,8 @@ fn transformer(from: &str, to: &str) -> Result<Option<crs::Transformer>, String>
     if from.eq_ignore_ascii_case(to) { Ok(None) } else { crs::Transformer::new(from, to).map(Some) }
 }
 
-pub fn area(ctx: &Ctx, gebied: &Option<Vec<XY>>) -> Result<Option<Vec<XY>>, String> {
-    Ok(boundary(ctx, gebied, None, None)?.map(|b| b.ring))
+pub(super) fn area(ctx: &Ctx, gebied: &Option<Vec<XY>>) -> Result<Option<Boundary>, String> {
+    boundary(ctx, gebied, None, None)
 }
 
 fn boundary(ctx: &Ctx, gebied: &Option<Vec<XY>>, picked: Option<Handle>, limit: Option<usize>) -> Result<Option<Boundary>, String> {

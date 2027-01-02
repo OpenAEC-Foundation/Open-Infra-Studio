@@ -4,8 +4,8 @@ use super::terrein::{area_centroid, Plane, Tin, VertexJoin};
 use super::{bounds, tr, P3, XY};
 use crate::gis::vector::{inside, segment_distance, Rect};
 
-pub(super) struct Boundary {
-    pub(super) ring: Vec<XY>,
+pub(in crate::civiel) struct Boundary {
+    pub(in crate::civiel) ring: Vec<XY>,
     bottom: f64,
     step: f64,
     rows: Vec<Vec<usize>>,
@@ -105,6 +105,16 @@ impl Boundary {
         })
     }
 
+    pub fn contains_half_open(&self, p: XY) -> bool {
+        let mut inside = false;
+        for &i in &self.rows[self.row(p[1])] {
+            if crate::gis::vector::crosses_ray(p, self.edge(i)) {
+                inside = !inside;
+            }
+        }
+        inside
+    }
+
     pub fn includes(&self, p: P3) -> bool {
         let [x, y] = xy(p);
         let mut inside = false;
@@ -127,7 +137,7 @@ impl Boundary {
         self.overlapping([x - m, y - m, x + m, y + m]).any(|(_, [a, b])| segment_distance([x, y], a, b) <= m)
     }
 
-    pub fn cut(&self, faces: &[[P3; 3]], limit: usize) -> Result<Cut, String> {
+    pub(super) fn cut(&self, faces: &[[P3; 3]], limit: usize) -> Result<Cut, String> {
         let mut out = Vec::with_capacity(faces.len());
         for &face in faces {
             let mut pieces = self.overlapping(bounds(&face.map(xy))).filter_map(|(_, edge)| clip(edge, face, self.precision)).peekable();

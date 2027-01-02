@@ -170,8 +170,8 @@ const COMMAND: &str = "CIV_MESH BESTAND=";
 pub fn create(opt: &CivielOptions, v: &MeshVraag, progress: &dyn Fn(String)) -> Result<String, String> {
     let ctx = Ctx::new(opt)?;
     let f = ctx.f;
-    let polygon = puntenwolk::area(&ctx, &v.gebied)?.ok_or(tr("selecteer een gesloten polylijn rond het object, of geef GEBIED=x,y;x,y", "select a closed polyline around the object, or give GEBIED=x,y;x,y"))?;
-    let rect = puntenwolk::bounds(&polygon);
+    let boundary = puntenwolk::area(&ctx, &v.gebied)?.ok_or(tr("selecteer een gesloten polylijn rond het object, of geef GEBIED=x,y;x,y", "select a closed polyline around the object, or give GEBIED=x,y;x,y"))?;
+    let rect = puntenwolk::bounds(&boundary.ring);
     let (w, h) = ((rect[2] - rect[0]) / f, (rect[3] - rect[1]) / f);
     if w > MAX_SIDE || h > MAX_SIDE {
         return Err(trf!("het gebied is {:.0} × {:.0} m; een 3D-mesh kan tot {:.0} m: kies een kleiner gebied", "the area is {:.0} × {:.0} m; a 3D mesh takes up to {:.0} m: choose a smaller area", w, h, MAX_SIDE));
@@ -183,7 +183,7 @@ pub fn create(opt: &CivielOptions, v: &MeshVraag, progress: &dyn Fn(String)) -> 
     let mut stride = 1u64;
     let mut seen = 0u64;
     progress(trf!("{} lezen…", "Reading {}…", bron.label()));
-    let pass = bron.stream(Some(rect), Some(&polygon), 0.0, 9, progress, &mut |p, c, edition| {
+    let pass = bron.stream(Some(rect), Some(&boundary.ring), 0.0, 9, progress, &mut |p, c, edition| {
         if matches!(c, Some(7) | Some(18)) {
             return true;
         }
@@ -195,7 +195,7 @@ pub fn create(opt: &CivielOptions, v: &MeshVraag, progress: &dyn Fn(String)) -> 
         if zlo.is_some_and(|z| p[2] < z) || zhi.is_some_and(|z| p[2] > z) {
             return true;
         }
-        if !crate::gis::vector::point_in_ring([p[0], p[1]], &polygon) {
+        if !boundary.contains_half_open([p[0], p[1]]) {
             return true;
         }
         bron.use_points_of(edition);
@@ -217,7 +217,7 @@ pub fn create(opt: &CivielOptions, v: &MeshVraag, progress: &dyn Fn(String)) -> 
     if pts.len() < 50 {
         return Err(bron.too_few(trf!("{} punten in het gebied ({}): te weinig voor een mesh", "{} points in the area ({}): too few for a mesh", pts.len(), bron.label()), COMMAND));
     }
-    let plan = polygon_area(&polygon) / (f * f);
+    let plan = polygon_area(&boundary.ring) / (f * f);
     let voxel = v.voxel.unwrap_or_else(|| {
         let guess = (plan / pts.len() as f64).sqrt();
         spacing(&pts, guess.max(0.01)).map(|s| (2.0 * s).clamp(0.02, 0.5)).unwrap_or_else(|| voxel_for(pts.len(), plan))
