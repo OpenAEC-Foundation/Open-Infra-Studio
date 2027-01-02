@@ -1034,7 +1034,7 @@ fn here(doc: &CadDocument, form: &Form, other_revisions: &[Form], earlier: &Hash
                 }
                 if another_revision(&o.form, form) {
                     by_another_revision.entry(o.delivery).or_default().insert(((kind, o.layer), o.row), o.form);
-                } else if let Some(source) = o.source.map(people::without_address) {
+                } else if let Some(source) = o.source {
                     found.numbers.entry((o.layer.clone(), source.clone())).or_default().push(saved);
                     found.ids.entry((kind, o.layer, source)).or_default().push(saved);
                 }

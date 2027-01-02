@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::datum::Datum;
 use crate::lang::tr;
+use crate::sources::people;
 use crate::things::kinds::Kind;
 
 use super::{packed, Cell, Elevation, Kept, Layer, Origin, Read, Reason, Record, Status, Target, Value};
@@ -158,14 +159,23 @@ pub fn is_store(application: &str) -> bool {
 
 pub fn of(e: &EntityType) -> Option<Read> {
     let text = data(e).filter(|text| text.contains(KIND));
-    match (text, e.common().extended_data.get_record(packed::APP)) {
-        (Some(text), _) => Some(match read(&text) {
+    let read = match (text, e.common().extended_data.get_record(packed::APP)) {
+        (Some(text), _) => match read(&text) {
             Ok(record) => Read::Thing(record),
             Err(why) => Read::Broken(why),
-        }),
-        (None, Some(old)) => Some(packed::read(old)),
-        (None, None) => None,
-    }
+        },
+        (None, Some(old)) => packed::read(old),
+        (None, None) => return None,
+    };
+    Some(match read {
+        Read::Thing(mut record) => {
+            if let Some(origin) = &mut record.origin {
+                origin.source = origin.source.take().map(people::without_address);
+            }
+            Read::Thing(record)
+        }
+        broken => broken,
+    })
 }
 
 pub fn take_from(e: &mut EntityType) {

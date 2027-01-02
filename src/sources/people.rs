@@ -210,6 +210,10 @@ pub(super) fn hide_phones_and_names(rows: &mut [Json]) {
 
 const STANDS_FOR_AN_ADDRESS: &str = "address-";
 
+fn stands_for_an_address(id: &str) -> bool {
+    id.starts_with(STANDS_FOR_AN_ADDRESS)
+}
+
 pub(crate) fn without_address(id: String) -> String {
     if has_address(&id) { format!("{STANDS_FOR_AN_ADDRESS}{:016x}", hash_of(&id)) } else { id }
 }
@@ -225,7 +229,7 @@ pub(crate) fn number_without_address(feature: &mut Json) {
 pub(crate) fn leave_out(form: &Form, layer: &str, rows: &mut [Json]) -> Vec<String> {
     rows.iter_mut().for_each(number_without_address);
     let mut notes = Vec::new();
-    let replaced = rows.iter().filter(|row| row["id"].as_str().is_some_and(|id| id.starts_with(STANDS_FOR_AN_ADDRESS))).count();
+    let replaced = rows.iter().filter(|row| row["id"].as_str().is_some_and(stands_for_an_address)).count();
     if replaced > 0 {
         notes.push(tr_format!(
             "Objectnummer · Aantal e-mailadressen vervangen door een vaste code: {replaced}.",
@@ -252,7 +256,7 @@ pub(crate) fn leave_out(form: &Form, layer: &str, rows: &mut [Json]) -> Vec<Stri
 }
 
 pub(crate) fn kept_in(record: &Record) -> bool {
-    record.origin.as_ref().and_then(|origin| origin.source.as_deref()).is_some_and(has_address)
+    record.origin.as_ref().and_then(|origin| origin.source.as_deref()).is_some_and(stands_for_an_address)
         || record.source_columns().any(|(_, value)| tells_of_a_person(value))
         || record.properties.values().flatten().any(|(_, value)| matches!(value, Value::Text(text) if has_address(text) || has_phone_or_name(text)))
 }

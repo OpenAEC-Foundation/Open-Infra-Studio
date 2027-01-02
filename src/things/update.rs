@@ -585,7 +585,7 @@ fn olds(here: &Here, now: &Form, members: &[usize], layer: &str, site: &Site, fa
             let r = here.things[i].record.as_ref().ok_or("record")?;
             let (status, properties) = supplied(r);
             let shape = compare::shape_of(&thing, &|x, y| transform.apply([x, y]))?;
-            let recorded = r.origin.as_ref().and_then(|o| o.source.clone()).map(people::without_address);
+            let recorded = r.origin.as_ref().and_then(|o| o.source.clone());
             let identifier = number_in(now, layer, &form.key(), &features[thing.row], recorded.clone());
             let numbered_by = if identifier.is_some() { now } else { form };
             let identifier_parts = numbered_by.meaning(layer).into_iter().flat_map(|m| &m.identifier).map(|field| features[thing.row]["properties"][field].clone()).collect();
