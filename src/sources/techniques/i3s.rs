@@ -362,6 +362,8 @@ struct Scene<'a> {
     reading: Reading<'a>,
     offered: Offered,
     layers: Vec<Layer>,
+    counts: Vec<fetch::FilterCount>,
+    rejected: HashSet<String>,
 }
 
 impl<'a> Scene<'a> {
@@ -474,7 +476,8 @@ impl<'a> Scene<'a> {
         for name in [city::LOWEST, city::HIGHEST] {
             offered.fields.push(Field { name: name.into(), number: true, description: Some("[m]".into()), ..Default::default() });
         }
-        Ok(Self { reading, offered, layers })
+        let counts = server.filters().iter().map(|_| fetch::FilterCount::default()).collect();
+        Ok(Self { reading, offered, layers, counts, rejected: HashSet::new() })
     }
 }
 
@@ -1192,24 +1195,25 @@ impl Scene<'_> {
             selection.traverse(layer, &mut self.reading)?;
         }
         let server = self.reading.server;
-        let filtered = !server.form.filter.is_empty() || !server.layer.filter.is_empty();
+        let filters = server.filters();
         let mut features = Vec::new();
         let mut matched = 0;
         for (id, object) in selection.objects {
             if self.reading.server.cancelled() {
                 return Err(Fault::Cancelled);
             }
-            if !object.touches {
+            if !object.touches || self.rejected.contains(&id) {
                 continue;
             }
-            if !filtered && matched >= room {
+            if filters.is_empty() && matched >= room {
                 matched += 1;
                 continue;
             }
             let conflicting = object.conflicting;
             let whole = Wholes { objects: vec![object.whole(id)], ..Default::default() };
-            for feature in city::features(whole, city::Axes { crs: Some(self.crs()), north_first: false }) {
-                if filtered && !fetch::kept(server.form, &server.layer.name, &feature) {
+            for mut feature in city::features(whole, city::Axes { crs: Some(self.crs()), north_first: false }) {
+                if !fetch::FilterCount::keep_before_limit(server, &filters, &mut self.counts, &mut feature) {
+                    if let Some(id) = feature["id"].as_str() { self.rejected.insert(id.to_owned()); }
                     continue;
                 }
                 matched += 1;
@@ -1256,6 +1260,10 @@ impl Session for Scene<'_> {
 
     fn fetch(&mut self, bbox: [f64; 4], room: u64) -> Part {
         self.read(bbox, room).unwrap_or_else(|fault| Part { end: fault.into(), ..Default::default() })
+    }
+
+    fn take_filter_counts(&mut self) -> Vec<fetch::FilterCount> {
+        std::mem::take(&mut self.counts)
     }
 
     fn notes(&self) -> Vec<fetch::Note> {
