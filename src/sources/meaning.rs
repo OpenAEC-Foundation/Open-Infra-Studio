@@ -12,7 +12,8 @@ use crate::sources::form::{self, Check, Direction, Expectation, Form, LineStart,
 pub const STATUS: &str = "status";
 pub const POSITION: &str = "position";
 use crate::sources::city;
-use crate::sources::{draft, propose};
+use crate::sources::fetch::Field;
+use crate::sources::{columns, draft, propose};
 use crate::things::body::Body;
 use crate::things::kinds::{Kind, Kinds, LineEnd, Property, Quantity, Shape, ValueType};
 use crate::things::units::Unit;
@@ -58,6 +59,7 @@ pub struct Thing {
 pub struct Refused {
     pub row: usize,
     pub identifier: Option<String>,
+    pub shown_name: Option<String>,
     pub reason: String,
     pub cause: String,
     pub word: Option<String>,
@@ -108,18 +110,26 @@ pub struct Marker {
 }
 
 impl Marker {
+    fn answer(&self) -> String {
+        format!("QUESTION=properties.{}.missing.{} ANSWER=no", self.property, self.value)
+    }
+
+    fn is_said_in(&self, left_out: &[String]) -> bool {
+        left_out.iter().any(|line| line.contains(&self.answer()))
+    }
+
     fn says(&self, kind: &Kind) -> String {
         let Marker { form, property, field, value, rows } = self;
-        let title = draft::property_name(kind, property);
+        let (title, answer) = (draft::property_name(kind, property), self.answer());
         let objects = if *rows == 1 { tr("object", "object") } else { tr("objecten", "objects") };
         tr_format!(
-            "{title} onbekend bij {rows} {objects}: «{field}» is daar {value}, en dat betekent meestal niet gemeten. Is het een echte meting, geef dan >GIS_FORM_SAVE FORM={form} QUESTION=properties.{property}.missing.{value} ANSWER=no en werk de bron bij.",
-            "{title} unknown for {rows} {objects}: «{field}» is {value} there, which usually means not measured. If it is a real measurement, give >GIS_FORM_SAVE FORM={form} QUESTION=properties.{property}.missing.{value} ANSWER=no and update the source."
+            "{title} onbekend bij {rows} {objects}: «{field}» is daar {value}, en dat betekent meestal niet gemeten. Is het een echte meting, geef dan >GIS_FORM_SAVE FORM={form} {answer} en werk de bron bij.",
+            "{title} unknown for {rows} {objects}: «{field}» is {value} there, which usually means not measured. If it is a real measurement, give >GIS_FORM_SAVE FORM={form} {answer} and update the source."
         )
     }
 }
 
-fn with_its_markers_missing(form: &Form, meaning: &Meaning, features: &[Json]) -> (Meaning, Vec<Marker>) {
+fn with_its_markers_missing(form: &Form, meaning: &Meaning, features: &[Json], is_a_marker: &dyn Fn(&Marker) -> bool) -> (Meaning, Vec<Marker>) {
     let (mut meaning, mut found) = (meaning.clone(), Vec::new());
     for (name, source) in meaning.properties.iter_mut().filter(|(_, source)| source.unit.is_some() && source.classes.is_empty()) {
         let Some(field) = source.from.clone() else { continue };
@@ -138,7 +148,11 @@ fn with_its_markers_missing(form: &Form, meaning: &Meaning, features: &[Json]) -
             if unexplained.is_empty() {
                 continue;
             }
-            found.push(Marker { form: form.id.clone(), property: name.clone(), field: field.clone(), value, rows: unexplained.len() });
+            let marker = Marker { form: form.id.clone(), property: name.clone(), field: field.clone(), value, rows: unexplained.len() };
+            if !is_a_marker(&marker) {
+                continue;
+            }
+            found.push(marker);
             for raw in unexplained {
                 if !source.missing.iter().filter_map(Missing::marker).any(|marker| marker == raw) {
                     source.missing.push(Missing::Value(raw.clone()));
@@ -230,7 +244,7 @@ impl NoStart {
 
 impl Refused {
     pub fn called(&self) -> String {
-        named_or_row(self.identifier.as_deref(), self.row)
+        named_or_row(self.shown_name.as_deref(), self.row)
     }
 }
 
@@ -907,6 +921,11 @@ pub fn identifier_of(form: &Form, layer: &str, feature: &Json) -> Option<String>
     identifier(meaning, &meaning.withheld(form), |field| feature["properties"][field].clone())
 }
 
+pub(super) fn shown_name(form: &Form, layer: &str, feature: &Json) -> Option<String> {
+    let is_private = |field: &String| columns::private(&Field { name: field.clone(), ..Field::default() }, std::slice::from_ref(feature));
+    identifier_of(form, layer, feature).filter(|_| !form.meaning(layer).is_some_and(|meaning| meaning.identifier.iter().any(is_private)))
+}
+
 fn identifier(meaning: &Meaning, unproven: &BTreeSet<String>, mut get: impl FnMut(&str) -> Json) -> Option<String> {
     let parts: Vec<Json> = meaning.identifier.iter().map(|field| get(field)).collect();
     if unproven.contains("identifier") {
@@ -1057,6 +1076,14 @@ fn ends_mapped(meaning: &Meaning, kind: &Kind) -> bool {
 }
 
 pub fn objects(form: &Form, layer: &str, kinds: &Kinds, features: &[Json]) -> Result<Outcome, String> {
+    objects_judging(form, layer, kinds, features, &|_| true)
+}
+
+pub fn one_as_it_was_delivered(form: &Form, layer: &str, kinds: &Kinds, feature: &Json, left_out: &[String]) -> Result<Option<Thing>, String> {
+    Ok(objects_judging(form, layer, kinds, std::slice::from_ref(feature), &|marker| marker.is_said_in(left_out))?.things.into_iter().next())
+}
+
+fn objects_judging(form: &Form, layer: &str, kinds: &Kinds, features: &[Json], is_a_marker: &dyn Fn(&Marker) -> bool) -> Result<Outcome, String> {
     let meaning = form.meaning(layer).ok_or_else(|| format!("{layer} · {}", tr("geen betekenis voor deze laag", "no meaning for this layer")))?;
     let unproven = meaning.withheld(form);
     if form.delivery != form::Delivery::Objects {
@@ -1065,7 +1092,7 @@ pub fn objects(form: &Form, layer: &str, kinds: &Kinds, features: &[Json]) -> Re
     if let Some((kind, name)) = meaning.kinds_named().filter_map(|kind| kinds.get(kind)).find_map(|kind| Some((kind, meaning.properties.keys().find(|name| kind.property(name).is_none())?))) {
         return Err(format!("{} · {} {name}, {} {}", form.key(), tr("het formulier leest", "the form reads"), tr("maar die eigenschap staat niet in", "but that property is not in"), kind.id()));
     }
-    let read_here = form.personal.then(|| with_its_markers_missing(form, meaning, features));
+    let read_here = form.personal.then(|| with_its_markers_missing(form, meaning, features, is_a_marker));
     let (meaning, markers) = read_here.as_ref().map_or((meaning, Vec::new()), |(meaning, markers)| (meaning, markers.clone()));
     let mut outcome = Outcome { unproven: unproven.iter().cloned().collect(), markers, ..Outcome::default() };
     let mut seen = BTreeSet::new();
@@ -1085,7 +1112,7 @@ pub fn objects(form: &Form, layer: &str, kinds: &Kinds, features: &[Json]) -> Re
                 }
                 outcome.things.push(thing);
             }
-            Err(Refusal { reason, cause, word }) => outcome.refused.push(Refused { row, identifier: identifier(meaning, &unproven, |field| feature["properties"][field].clone()), reason, cause, word, supplier_fault: feature["geometry"].is_null() }),
+            Err(Refusal { reason, cause, word }) => outcome.refused.push(Refused { row, identifier: identifier(meaning, &unproven, |field| feature["properties"][field].clone()), shown_name: shown_name(form, layer, feature), reason, cause, word, supplier_fault: feature["geometry"].is_null() }),
         }
     }
     let possible: Vec<&Kind> = meaning.kinds_named().filter_map(|kind| kinds.get(kind)).collect();

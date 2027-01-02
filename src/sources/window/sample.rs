@@ -239,7 +239,7 @@ impl Session {
             if form.delivery == Delivery::Objects {
                 let (delivery, much) = forms::resume_sample(&form, area, cancelled)?;
                 complete = delivery.complete;
-                preview = forms::Preview { left_out: delivery.rows_left_out_in_full(), total: delivery.count, rows: delivery.features, crs: delivery.crs, much };
+                preview = forms::Preview { left_out: delivery.rows_left_out().in_full(), total: delivery.count, rows: delivery.features, crs: delivery.crs, much };
             }
             form
         } else {

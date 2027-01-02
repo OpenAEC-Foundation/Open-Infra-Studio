@@ -908,6 +908,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
             let (mut complete, mut crs_new, mut stored, mut at, mut updated) = (true, String::new(), None, String::new(), None);
             let (mut without_position, mut nameless_without_position) = (BTreeSet::new(), false);
             let mut personal_descriptions: Option<String> = None;
+            let mut rows_left_out: Option<fetch::LeftOutRows> = None;
             for area in &areas {
                 progress(format!("{form_id} · {layer} · {}", tr("opnieuw ophalen…", "fetching again…")));
                 let clock = Instant::now();
@@ -925,7 +926,12 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 without_position.extend(delivery.identifiers_without_position().cloned());
                 nameless_without_position |= delivery.has_nameless_rows_without_position();
                 personal_descriptions = personal_descriptions.or_else(|| delivery.personal_descriptions());
-                for said in delivery.short.iter().map(fetch::Short::says).chain(delivery.without_position()).chain(delivery.heights_disagree()).chain(delivery.personal_descriptions()).chain(delivery.not_listed()).chain(delivery.filed_in_one_square()).map(|said| format!("{form_id}: {said}")) {
+                let rows_of_this_area = delivery.rows_left_out();
+                rows_left_out = Some(match rows_left_out.take() {
+                    Some(rows) => rows.of_every_area(rows_of_this_area),
+                    None => rows_of_this_area,
+                });
+                for said in delivery.short.iter().map(fetch::Short::says).chain(delivery.without_position().filter(|_| !form.personal)).chain(delivery.heights_disagree()).chain(delivery.personal_descriptions()).chain(delivery.not_listed()).chain(delivery.filed_in_one_square()).map(|said| format!("{form_id}: {said}")) {
                     if !notes.contains(&said) {
                         notes.push(said);
                     }
@@ -1071,7 +1077,13 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
             if form.personal {
                 notes.extend(outcome.left_unknown(&form.kinds).into_iter().map(|said| format!("{form_id}: {said}")));
             }
-            let left_out = if form.personal { outcome.left_out_in_full(&form.kinds) } else { Vec::new() };
+            let mut left_out = Vec::new();
+            if form.personal {
+                let recognised: HashSet<String> = c.pairs.iter().filter_map(|(_, new, _)| news[*new].identifier.clone()).filter(|id| traced_ids.contains(id)).collect();
+                let rows_left_out = rows_left_out.unwrap_or_default().without(&recognised);
+                notes.extend(rows_left_out.in_short().map(|said| format!("{form_id}: {said}")));
+                left_out.extend(rows_left_out.in_full().into_iter().chain(outcome.left_out_in_full(&form.kinds)));
+            }
             let unplaced = without_position.iter().map(|id| (id.as_str(), tr("zonder positie", "without a position")));
             let unreadable: HashMap<&str, &str> = unplaced.chain(outcome.refused.iter().filter_map(|r| Some((r.identifier.as_deref()?, r.reason.as_str())))).collect();
             let left_ids: Vec<Option<String>> = left.iter().map(|f| meaning::identifier_of(&form, layer, f)).collect();
@@ -2560,7 +2572,7 @@ fn drawn_again(ids: &HashSet<Uuid>) -> Result<(Json, String), String> {
             continue;
         };
         let feature: Json = serde_json::from_str(&feature).map_err(|e| e.to_string())?;
-        let read = |layer: &str| -> Result<Option<meaning::Thing>, String> { Ok(meaning::objects(form, layer, &form.kinds, std::slice::from_ref(&feature))?.things.into_iter().next()) };
+        let read = |layer: &str| meaning::one_as_it_was_delivered(form, layer, &form.kinds, &feature, &header.left_out);
         let recorded = Some(header.layer.clone()).filter(|l| !l.is_empty()).or_else(|| here.things.iter().filter_map(|o| o.record.as_ref()?.origin.as_ref()).find(|o| o.delivery == delivery).map(|o| o.layer.clone()));
         let read_as = match recorded {
             Some(layer) => read(&layer)?.map(|thing| (layer, thing)),

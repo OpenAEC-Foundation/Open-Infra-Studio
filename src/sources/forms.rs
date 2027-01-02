@@ -2314,7 +2314,7 @@ pub(super) fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, can
             seen.into_iter().map(|s| Evidence::words(s, "layer")).collect()));
     }
     let whole = delivery.complete && delivery.count.is_none_or(|n| n <= delivery.features.len() as u64);
-    let left_out = delivery.rows_left_out_in_full();
+    let left_out = delivery.rows_left_out().in_full();
     let mut d = Drafted { form, described, sample: delivery.features, area, count: delivery.count };
     propose_meaning(&mut d, &kind, whole);
     let Drafted { mut form, described, sample, area, count } = d;

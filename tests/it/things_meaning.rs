@@ -165,19 +165,25 @@ fn a_marker_for_not_measured_never_becomes_a_level_unless_the_person_said_it_was
             "type": "Feature", "properties": {"Putnummer": id, "BOB": level},
             "geometry": {"type": "Point", "coordinates": [104800.0 + 4.0 * row as f64, 424800.0]}
         })).collect();
-        meaning::objects(&form, "own-manholes", &kinds, &features).unwrap()
+        let outcome = meaning::objects(&form, "own-manholes", &kinds, &features).unwrap();
+        (outcome, form, features)
     };
-    let nap = |outcome: &Outcome, id: &str| match &one(outcome, id).properties["invert_level"] {
+    let level_of = |thing: &Thing| match &thing.properties["invert_level"] {
         Value::Elevation(level) => level.in_datum(Datum::known(5709)),
         _ => None,
     };
+    let nap = |outcome: &Outcome, id: &str| level_of(one(outcome, id));
 
-    let unsaid = levels(&[]);
+    let (unsaid, form, features) = levels(&[]);
     assert_eq!([nap(&unsaid, "P1"), nap(&unsaid, "P2"), nap(&unsaid, "P3")], [Some(-0.75), Some(0.0), None]);
     let said = unsaid.left_unknown(&kinds).join(" ");
     assert!(said.contains("BOB") && said.contains("-9999"), "{said}");
 
-    let confirmed = levels(&[-9999.0]);
+    let drawn_again = |left_out: &[String]| level_of(&meaning::one_as_it_was_delivered(&form, "own-manholes", &kinds, &features[2], left_out).unwrap().unwrap());
+    assert_eq!(drawn_again(&unsaid.left_out_in_full(&kinds)), None);
+    assert_eq!(drawn_again(&[]), Some(-9999.0), "a level that was drawn is lost when the object is drawn again");
+
+    let (confirmed, ..) = levels(&[-9999.0]);
     assert_eq!(nap(&confirmed, "P3"), Some(-9999.0));
     assert!(confirmed.left_unknown(&kinds).is_empty());
 }

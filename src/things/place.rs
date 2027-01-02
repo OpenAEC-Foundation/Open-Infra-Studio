@@ -642,7 +642,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         });
         let left_out: usize = delivery.notes.iter().map(|n| if let fetch::Note::FilteredHere { dropped, .. } = n { *dropped } else { 0 }).sum();
         if request.form.personal {
-            report["rows_left_out"] = json!(delivery.rows_left_out());
+            report["rows_left_out"] = json!(delivery.rows_left_out().in_short());
         } else if let Some(nowhere) = delivery.without_position() {
             report["without_position"] = json!(nowhere);
         }
@@ -703,7 +703,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         let outcome = meaning::objects(&request.form, layer, &request.form.kinds, &delivery.features)?;
         let mut left_out: Vec<String> = Vec::new();
         if request.form.personal {
-            left_out.extend(delivery.rows_left_out_in_full().into_iter().chain(outcome.left_out_in_full(&request.form.kinds)));
+            left_out.extend(delivery.rows_left_out().in_full().into_iter().chain(outcome.left_out_in_full(&request.form.kinds)));
         }
         report["measured_series"] = json!(measured.lines());
         report["without_area"] = json!(outcome.left_without_area());

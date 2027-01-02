@@ -326,25 +326,15 @@ impl Delivery {
         }
     }
 
-    pub fn rows_left_out(&self) -> Option<String> {
-        let said = self.rows_naming(meaning::some_of);
-        (!said.is_empty()).then(|| format!("{}: {}.", tr("Niet in de tekening", "Not in the drawing"), said.join(", ")))
-    }
-
-    pub fn rows_left_out_in_full(&self) -> Vec<String> {
-        self.rows_naming(meaning::listed_of).into_iter().map(|said| format!("{}: {said}.", tr("Niet in de tekening", "Not in the drawing"))).collect()
-    }
-
-    fn rows_naming(&self, named: fn(&[String], usize) -> String) -> Vec<String> {
-        let nowhere = self.notes.iter().filter_map(|note| if let Note::WithoutPosition { rows, called, .. } = note { Some(LeftOutRows { rows: *rows, called: called.clone() }) } else { None }).reduce(LeftOutRows::and).unwrap_or_default();
-        let counted = |left: LeftOutRows, one: &str, more: &str| (left.rows > 0).then(|| {
-            let which = if left.called.is_empty() { String::new() } else { format!(" ({})", named(&left.called, left.rows as usize)) };
-            format!("{} {}{which}", left.rows, if left.rows == 1 { one } else { more })
-        });
-        [
-            counted(nowhere, tr("rij zonder bruikbare coördinaten", "row without usable coordinates"), tr("rijen zonder bruikbare coördinaten", "rows without usable coordinates")),
-            counted(self.outside.clone().unwrap_or_default(), tr("rij buiten het projectgebied", "row outside the project area"), tr("rijen buiten het projectgebied", "rows outside the project area")),
-        ].into_iter().flatten().collect()
+    pub fn rows_left_out(&self) -> LeftOutRows {
+        let mut left = LeftOutRows { outside: self.outside.clone(), ..LeftOutRows::default() };
+        for note in &self.notes {
+            if let Note::WithoutPosition { rows, called, .. } = note {
+                left.without_position += rows;
+                left.without_position_called.extend(called.iter().cloned());
+            }
+        }
+        left
     }
 
     pub fn two_shapes(&self) -> Option<String> {
@@ -464,27 +454,104 @@ pub struct Delivery {
     pub short: Vec<Short>,
     pub notes: Vec<Note>,
     #[serde(skip)]
-    pub outside: Option<LeftOutRows>,
+    pub outside: Option<OutsideRows>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LeftOutRows {
-    rows: u64,
-    called: Vec<String>,
+    without_position: u64,
+    without_position_called: Vec<String>,
+    outside: Option<OutsideRows>,
 }
 
 impl LeftOutRows {
-    pub fn see(&mut self, called: impl FnOnce() -> Option<String>) {
-        self.rows += 1;
+    pub fn of_every_area(self, other: LeftOutRows) -> LeftOutRows {
+        let outside = self.outside.as_ref().zip(other.outside.as_ref()).map(|(one, another)| one.outside_both(another));
+        let fullest = if other.without_position > self.without_position { other } else { self };
+        LeftOutRows { outside, ..fullest }
+    }
+
+    pub fn without(mut self, recognised: &HashSet<String>) -> LeftOutRows {
+        if let Some(outside) = &mut self.outside {
+            outside.recognised += recognised.len() as u64;
+            for file in outside.files.values_mut() {
+                file.called.retain(|_, called| !recognised.contains(called));
+            }
+        }
+        self
+    }
+
+    pub fn in_short(&self) -> Option<String> {
+        let said = self.naming(meaning::some_of);
+        (!said.is_empty()).then(|| format!("{}: {}.", tr("Niet in de tekening", "Not in the drawing"), said.join(", ")))
+    }
+
+    pub fn in_full(&self) -> Vec<String> {
+        self.naming(meaning::listed_of).into_iter().map(|said| format!("{}: {said}.", tr("Niet in de tekening", "Not in the drawing"))).collect()
+    }
+
+    fn naming(&self, named: fn(&[String], usize) -> String) -> Vec<String> {
+        let counted = |rows: u64, called: &[String], one: &str, more: &str| (rows > 0).then(|| {
+            let which = if called.is_empty() { String::new() } else { format!(" ({})", named(called, rows as usize)) };
+            format!("{rows} {}{which}", if rows == 1 { one } else { more })
+        });
+        let (outside, outside_called) = self.outside.as_ref().map(|outside| (outside.count(), outside.called())).unwrap_or_default();
+        [
+            counted(self.without_position, &self.without_position_called, tr("rij zonder bruikbare coördinaten", "row without usable coordinates"), tr("rijen zonder bruikbare coördinaten", "rows without usable coordinates")),
+            counted(outside, &outside_called, tr("rij buiten het projectgebied", "row outside the project area"), tr("rijen buiten het projectgebied", "rows outside the project area")),
+        ].into_iter().flatten().collect()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OutsideRows {
+    files: BTreeMap<String, RowsOfAFile>,
+    beside: u64,
+    recognised: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RowsOfAFile {
+    at: BTreeSet<usize>,
+    called: BTreeMap<usize, String>,
+}
+
+impl RowsOfAFile {
+    pub fn see(&mut self, at: usize, called: impl FnOnce() -> Option<String>) {
+        self.at.insert(at);
         if self.called.len() < meaning::LISTED_AT_MOST {
-            self.called.extend(called());
+            self.called.extend(called().map(|called| (at, called)));
         }
     }
 
-    pub fn and(mut self, more: LeftOutRows) -> LeftOutRows {
-        self.rows += more.rows;
-        self.called.extend(more.called);
+    pub fn of(self, file: String) -> OutsideRows {
+        OutsideRows { files: BTreeMap::from([(file, self)]), ..OutsideRows::default() }
+    }
+}
+
+impl OutsideRows {
+    pub fn and(mut self, more: OutsideRows) -> OutsideRows {
+        self.files.extend(more.files);
+        self.beside += more.beside;
         self
+    }
+
+    fn outside_both(&self, other: &OutsideRows) -> OutsideRows {
+        let files = self.files.iter().filter_map(|(file, one)| {
+            let another = other.files.get(file)?;
+            let at: BTreeSet<usize> = one.at.intersection(&another.at).copied().collect();
+            let called = one.called.iter().chain(&another.called).filter(|(row, _)| at.contains(row)).map(|(row, called)| (*row, called.clone())).collect();
+            Some((file.clone(), RowsOfAFile { at, called }))
+        }).collect();
+        OutsideRows { files, ..OutsideRows::default() }
+    }
+
+    fn count(&self) -> u64 {
+        (self.files.values().map(|file| file.at.len() as u64).sum::<u64>() + self.beside).saturating_sub(self.recognised)
+    }
+
+    fn called(&self) -> Vec<String> {
+        self.files.values().flat_map(|file| file.called.values().cloned()).collect()
     }
 }
 
@@ -672,7 +739,7 @@ pub trait Session {
     fn left_out(&self) -> Vec<Short> {
         Vec::new()
     }
-    fn outside(&self) -> Option<LeftOutRows> {
+    fn outside(&self) -> Option<OutsideRows> {
         None
     }
     fn updated(&self) -> Option<String> {
@@ -2598,7 +2665,7 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         notes.extend(unseen.then_some(Note::EnclosingAreaUnseen));
     }
     let read_once = boxes.len() == 1 && run.splits == 0 && run.short.iter().all(|short| matches!(short, Short::Limit { .. }));
-    let outside = session.outside().filter(|_| read_once).map(|outside| outside.and(LeftOutRows { rows: beside as u64, called: Vec::new() }));
+    let outside = session.outside().filter(|_| read_once).map(|outside| outside.and(OutsideRows { beside: beside as u64, ..OutsideRows::default() }));
     let asked = Asked {
         area: request.area,
         crs: area_crs,

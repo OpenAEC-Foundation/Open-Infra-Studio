@@ -18,7 +18,7 @@ use crate::gis::http::{self, Standing};
 use crate::gis::shapefile_text::{self, Text};
 use crate::gis::vector::Feature;
 use crate::lang::{tr, tr_format};
-use crate::sources::fetch::{self, megabytes, Answer, Area, Counted, End, Fault, Field, LeftOutRows, Note, Offered, Part, Server, Session, Short, Tally, Technique, ToldTwice, flat};
+use crate::sources::fetch::{self, megabytes, Answer, Area, Counted, End, Fault, Field, Note, Offered, OutsideRows, Part, RowsOfAFile, Server, Session, Short, Tally, Technique, ToldTwice, flat};
 use crate::sources::form::{AxisOrder, Filter, OWN_ID};
 use crate::sources::find::{is_not_there_yet, Finder, Found, Patience};
 use crate::sources::techniques::listing;
@@ -1103,7 +1103,7 @@ pub(super) struct Row {
 impl Row {
     fn of(server: &Server, feature: &Json, line: Option<usize>) -> Row {
         let (identifier, row) = named_row(server, feature);
-        let called = identifier.clone().or_else(|| called_by_a_column(&row)).or_else(|| Some(meaning::named_or_row(None, line? - 1)));
+        let called = meaning::shown_name(server.form, &server.layer.name, &row).or_else(|| called_by_a_column(&row)).or_else(|| Some(meaning::named_or_row(None, line? - 1)));
         Row { identifier, called }
     }
 }
@@ -1393,7 +1393,7 @@ struct Download<'a> {
     opening: Opening<'a>,
     crs: String,
     nowhere: Nowhere,
-    outside: Option<LeftOutRows>,
+    outside: Option<OutsideRows>,
 }
 
 impl Technique for Reader {
@@ -1946,7 +1946,7 @@ impl Session for Several<'_> {
         self.left_out.clone()
     }
 
-    fn outside(&self) -> Option<LeftOutRows> {
+    fn outside(&self) -> Option<OutsideRows> {
         self.parts.iter().map(|part| part.session().outside()).reduce(|all, part| Some(all?.and(part?))).flatten()
     }
 
@@ -2062,10 +2062,10 @@ impl Session for Download<'_> {
 
     fn fetch_where(&mut self, bbox: [f64; 4], room: u64, filters: &[&Filter]) -> Part {
         let bbox = if self.opening.opened.north_first { [bbox[1], bbox[0], bbox[3], bbox[2]] } else { bbox };
-        let (mut features, mut matched, mut nowhere, mut outside) = (Vec::new(), 0u64, Nowhere::default(), LeftOutRows::default());
+        let (mut features, mut matched, mut nowhere, mut outside) = (Vec::new(), 0u64, Nowhere::default(), RowsOfAFile::default());
         let read = read(&self.opening.opened.source, Some(bbox), &|| self.server.cancelled(), &mut |unused, feature, line| match unused {
             Unused::Nowhere => nowhere.see(self.server, feature, line),
-            Unused::Outside => outside.see(|| Row::of(self.server, feature, line).called),
+            Unused::Outside => outside.see(line.unwrap_or_default(), || Row::of(self.server, feature, line).called),
         }, &mut |mut feature| {
             if !filters.is_empty() {
                 let properties = self.server.flat(feature["properties"].as_object_mut().map(std::mem::take).unwrap_or_default());
@@ -2085,7 +2085,7 @@ impl Session for Download<'_> {
             Ok(unread) => {
                 nowhere.unread(unread);
                 self.nowhere = nowhere;
-                self.outside = (!matches!(self.opening.opened.source, Source::Package { .. })).then_some(outside);
+                self.outside = (!matches!(self.opening.opened.source, Source::Package { .. })).then(|| outside.of(format!("{} {}", self.opening.copy.data().display(), self.opening.layer.name)));
                 Part { features, matched: Some(matched), end: if matched > room { End::Capped } else { End::All } }
             }
         }
@@ -2098,7 +2098,7 @@ impl Session for Download<'_> {
         Some(counted)
     }
 
-    fn outside(&self) -> Option<LeftOutRows> {
+    fn outside(&self) -> Option<OutsideRows> {
         self.outside.clone()
     }
 
