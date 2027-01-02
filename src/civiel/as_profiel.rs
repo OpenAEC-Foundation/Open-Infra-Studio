@@ -3095,7 +3095,7 @@ pub(super) fn supply_design(ctx: &Ctx, doc: &CadDocument, axis: Handle, (al, was
 
 enum DesignStands<'a> {
     InItsSection,
-    Outside { line: &'a EntityType, pvis: Vec<Pvi>, place: Graph, left_behind: bool },
+    Outside { line: &'a EntityType, pvis: Vec<Pvi>, place: Graph, moved_itself: Option<String> },
     Unusable(String),
 }
 
@@ -3113,21 +3113,26 @@ fn design_stands<'a>(doc: &'a CadDocument, axis: Handle, name: &str) -> Result<D
         DesignStands::Unusable(kept_as_changed_by_hand(line, true))
     } else {
         let left_behind = Graph::as_drawn(frame).is_ok_and(|was| was.holds(line, &pvis));
-        DesignStands::Outside { line, pvis, place, left_behind }
+        let moved_itself = (!left_behind).then(|| how_to_go_on_with(line, name, frame, &place));
+        DesignStands::Outside { line, pvis, place, moved_itself }
     })
 }
 
-fn moved_by_someone(line: &EntityType, name: &str) -> String {
+fn how_to_go_on_with(line: &EntityType, name: &str, frame: &EntityType, place: &Graph) -> String {
     let handle = super::api::handle_text(line.common().handle);
     let axis = super::data_value(line, "as_handle").map(|h| format!(" AS={h}")).unwrap_or_default();
-    let take_over = if lies_in_its_long_section(line) {
-        tr_format!(" of CIV_DESIGN_PROFILE{axis} LIJN={handle} (neemt de punten over van de lijn zoals hij nu staat)", " or CIV_DESIGN_PROFILE{axis} LIJN={handle} (takes the points from the line as it stands now)")
+    let points: Vec<XY> = match line {
+        EntityType::LwPolyline(drawn) => drawn.vertices.iter().map(|v| [v.location.x, v.location.y]).collect(),
+        _ => Vec::new(),
+    };
+    let take_over = if lies_in_its_long_section(line) && !is_out_of_place(line, &points, frame, place) {
+        tr_format!("CIV_DESIGN_PROFILE{axis} LIJN={handle} (neemt de punten over van de lijn zoals hij nu staat)", "CIV_DESIGN_PROFILE{axis} LIJN={handle} (takes the points from the line as it stands now)")
     } else {
-        String::new()
+        tr_format!("CIV_DESIGN_PROFILE{axis} PVI=… (tekent hem op de punten die je opgeeft)", "CIV_DESIGN_PROFILE{axis} PVI=… (draws it at the points you give)")
     };
     tr_format!(
-        "de ontwerplijn van {name} ({handle}) staat niet waar zijn opgeslagen punten in het lengteprofiel liggen, en is gebleven waar hij staat. Kies: CIV_LONG_PROFILE{axis} (tekent hem op zijn opgeslagen punten){take_over}",
-        "the design line of {name} ({handle}) does not stand where its stored points lie in the long section, and was left where it is. Choose: CIV_LONG_PROFILE{axis} (draws it at its stored points){take_over}"
+        "de ontwerplijn van {name} ({handle}) staat niet waar zijn opgeslagen punten in het lengteprofiel liggen, en is gebleven waar hij staat. Kies: CIV_LONG_PROFILE{axis} (tekent hem op zijn opgeslagen punten) of {take_over}",
+        "the design line of {name} ({handle}) does not stand where its stored points lie in the long section, and was left where it is. Choose: CIV_LONG_PROFILE{axis} (draws it at its stored points) or {take_over}"
     )
 }
 
@@ -3143,9 +3148,8 @@ pub(super) fn section_stands(doc: &CadDocument, axis: Handle, name: &str) -> Sec
     }
     match design_stands(doc, axis, name) {
         Ok(DesignStands::InItsSection) => SectionStands::Whole,
-        Ok(DesignStands::Outside { left_behind: true, .. }) => SectionStands::BesideItsDesign,
-        Ok(DesignStands::Outside { line, .. }) => SectionStands::Broken(moved_by_someone(line, name)),
-        Ok(DesignStands::Unusable(why)) | Err(why) => SectionStands::Broken(why),
+        Ok(DesignStands::Outside { moved_itself: None, .. }) => SectionStands::BesideItsDesign,
+        Ok(DesignStands::Outside { moved_itself: Some(why), .. } | DesignStands::Unusable(why)) | Err(why) => SectionStands::Broken(why),
     }
 }
 
