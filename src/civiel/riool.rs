@@ -4582,8 +4582,8 @@ impl ProfileFrame {
                 let [x, y] = bridge::from_drawing(place);
                 let route: String = [("VAN", &self.van), ("NAAR", &self.naar)].iter().filter(|(_, put)| !put.is_empty()).map(|(key, put)| format!(" {key}={}", api::quoted(put))).collect();
                 Err(t!(
-                    "het kader van het lengteprofiel van {} is verplaatst, maar de lijnen erin niet. Teken het opnieuw op de goede plaats: CIV_SEWER_PROFILE RIOOL={}{route} PLAATS={x:.3},{y:.3}",
-                    "the frame of the length profile of {} was moved, but the lines in it were not. Draw it again at the right place: CIV_SEWER_PROFILE RIOOL={}{route} PLAATS={x:.3},{y:.3}",
+                    "het kader van het lengteprofiel van {} is verplaatst, maar de lijnen erin niet. Teken het opnieuw: CIV_SEWER_PROFILE RIOOL={}{route} PLAATS={x:.3},{y:.3} (de plaats van het kader)",
+                    "the frame of the length profile of {} was moved, but the lines in it were not. Draw it again: CIV_SEWER_PROFILE RIOOL={}{route} PLAATS={x:.3},{y:.3} (the place of the frame)",
                     naam, api::quoted(naam)
                 ))
             }
