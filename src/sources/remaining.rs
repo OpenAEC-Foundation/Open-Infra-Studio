@@ -67,7 +67,7 @@ pub(super) fn refresh(form: &mut Form) {
         if used.contains(field) || !info.selectable(field) { continue; }
         let mut option = choice("", field);
         if info.sensitive {
-            option.samples.push(columns::caution().into());
+            option.samples.push(info.reason.clone().unwrap_or_else(|| columns::caution().into()));
         } else {
             if let Some(why) = &info.reason { option.samples.push(why.clone()); }
             option.samples.extend(info.examples.iter().take(2).cloned());
@@ -109,7 +109,7 @@ fn properties(form: &Form, field: &str, info: &DraftColumn) -> Option<Question> 
             if p.value_type() == ValueType::Text && name != "number" && !name.ends_with("_year") && !p.tells_a_date() {
                 let mut option = choice(format!("property:{name}"), draft::property_name(kind, name));
                 option.source = Some(Box::new(super::form::PropertySource { from: Some(field.into()), ..Default::default() }));
-                option.samples.push(columns::caution().into());
+                option.samples.push(info.reason.clone().unwrap_or_else(|| columns::caution().into()));
                 choices.push(option);
             }
             continue;

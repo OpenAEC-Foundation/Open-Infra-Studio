@@ -410,6 +410,18 @@ impl Record {
         origin.more.entry(COLUMNS_LEFT_OUT).or_insert_with(|| json!({}))[name] = json!(bytes);
     }
 
+    pub fn replace_source_column(&mut self, name: &str, value: Option<&Json>) {
+        let Some(origin) = &mut self.origin else { return };
+        for part in ["columns", "column_dates", COLUMNS_LEFT_OUT] {
+            let Some(columns) = origin.more.get_mut(part).and_then(Json::as_object_mut) else { continue };
+            columns.remove(name);
+            if columns.is_empty() { origin.more.remove(part); }
+        }
+        let Some(value) = value else { return };
+        origin.more.entry("columns").or_insert_with(|| json!({}))[name] = value.clone();
+        if let Some(date) = super::source_date(name, value) { origin.more.entry("column_dates").or_insert_with(|| json!({}))[name] = json!(date); }
+    }
+
     pub fn columns_left_out(&self) -> impl Iterator<Item = (&String, usize)> {
         self.origin.iter().filter_map(|o| o.more.get(COLUMNS_LEFT_OUT)?.as_object()).flatten().map(|(name, bytes)| (name, bytes.as_u64().unwrap_or(0) as usize))
     }

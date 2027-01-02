@@ -21,7 +21,7 @@ struct Column<'a> {
 fn editor_tracking(words: &[String], joined: &str) -> bool {
     if matches!(joined, "createdus" | "lastedite" | "lastediteduser" | "createduser" | "editeduser" | "modifieduser" | "misajourpar") || words.iter().any(|w| matches!(w.as_str(),
         "user" | "creator" | "editor" | "author" | "username" | "auteur" | "bewerker" | "ersteller"
-        | "bearbeiter" | "benutzer" | "usuario" | "utilisateur")) {
+        | "bearbeiter" | "benutzer" | "usuario" | "utilisateur" | "userid" | "editorid" | "creatorid")) {
         return true;
     }
     let Some((agent, before)) = words.split_last() else { return false };
@@ -99,7 +99,18 @@ pub(super) fn contains_address(value: &Json) -> bool {
 
 pub(super) fn private(field: &Field, sample: &[Json]) -> bool {
     personal_details(&field.name) || field.alias.as_deref().is_some_and(personal_details) || field.description.as_deref().is_some_and(personal_details)
-        || sample.iter().any(|row| contains_address(&row["properties"][&field.name]))
+        || sample.iter().any(|row| contains_address(&row["properties"][&field.name])) || numbers_people(&field.name, sample)
+}
+
+const ENOUGH_TO_TELL_OBJECTS_FROM_PEOPLE: usize = 20;
+
+fn numbers_people(name: &str, sample: &[Json]) -> bool {
+    if !tokens(name).iter().any(|word| word == "uid") { return false; }
+    let values: Vec<String> = sample.iter().filter_map(|row| meaning::text(&row["properties"][name])).collect();
+    let repeated = values.iter().collect::<BTreeSet<_>>().len() < values.len();
+    let numbered_otherwise = sample.iter().filter_map(|row| row["properties"].as_object()).flat_map(|row| row.keys())
+        .any(|other| other != name && tokens(other).last().is_some_and(|word| identifier_only(std::slice::from_ref(word))));
+    repeated || numbered_otherwise && values.len() < ENOUGH_TO_TELL_OBJECTS_FROM_PEOPLE
 }
 
 fn long_number(s: &str) -> bool {
@@ -247,7 +258,7 @@ impl Column<'_> {
         let matched = groups.iter().filter(|g| said.meets(g).iter().any(|(_, strength)| !text || *strength == 2)).count();
         let numeric = property.value_type() == ValueType::Number;
         let number = name == "number";
-        let named = tokens(&field.name);
+        let named = tokens(field.heading());
         let joined = named.join("");
         let compound = match groups.as_slice() {
             [a, b] => a.iter().any(|first| b.iter().any(|last| joined.strip_prefix(first) == Some(last.as_str()) || joined.strip_prefix(last) == Some(first.as_str()))),
@@ -259,7 +270,8 @@ impl Column<'_> {
             || groups[1].iter().any(|direction| joined.strip_prefix(direction)
                 .is_some_and(|rest| rest.len() >= 4 && "elevation".starts_with(rest))));
         let exact = joined == name.replace('_', "");
-        let technical = identifier_only(&named) || coordinate(&named, values);
+        let technical = identifier_only(&named) || coordinate(&named, values) || measured_by_the_server(field) || named.iter().any(|w| w.starts_with("zoom"))
+            || number && values.iter().all(|v| v.parse::<f64>().is_ok()) && tokens(&format!("{} {}", field.name, field.alias.as_deref().unwrap_or_default())).iter().any(|w| w.starts_with("coord"));
         let date = named.iter().any(|w| matches!(w.as_str(), "date" | "datum" | "timestamp"))
             || !values.is_empty() && values.iter().all(|v| v.len() >= 8 && crate::things::moment::iso(v).is_some());
         if date && name.ends_with("_year") && !full {
@@ -278,7 +290,8 @@ impl Column<'_> {
             if !full && !level_hint || !numeric && !text && property.value_type() != ValueType::Term { return None; }
             return Some(Candidate { named: true, rank: groups.len() * 10, certain: false, answer: self.binding(kind, name, property, unit) });
         }
-        let mut certain = full && (exact || matched > 1 || named.len() == 1 || unit.is_some());
+        let whole = matches!(groups.as_slice(), [group] if propose::in_every_language(group).any(|word| word == joined));
+        let mut certain = full && (exact || whole || matched > 1 || named.len() == 1 || unit.is_some());
         let mut rank = (if compound { groups.len() } else { matched }) * 10 + usize::from(full) * 10 + usize::from(exact) * 10 + usize::from(unit.is_some());
         if self.z { rank = 0; } else if primary { rank += 1; }
         if number {
@@ -297,7 +310,7 @@ impl Column<'_> {
                 certain = false;
             }
             if !measures(property, values, unit.as_ref()) && !(full && unit.is_some() && measures(property, values, None)) { return None; }
-            let weak = !exact && !groups.iter().flatten().any(|w| named.contains(w));
+            let weak = !exact && !whole && !groups.iter().flatten().any(|w| named.contains(w));
             if weak && unit.is_none() && property.possible.is_some_and(|[lo, hi]| {
                 values.iter().all(|v| v.parse::<f64>().is_ok_and(|n| !(lo..=hi).contains(&n)))
             }) { return None; }
@@ -337,6 +350,7 @@ impl Column<'_> {
             let known = values.iter().filter(|v| propose::term(v, property).is_some()).count();
             let familiar = !full && values.len() <= 12 && values.iter().all(|v| property.terms.iter().any(|t| propose::words_naming(v, property, t, false).is_some()));
             if !full && !familiar { return None; }
+            if known * 2 < values.len() && !familiar && may_name_people(values) && !joined.contains(&name.replace('_', "")) { return None; }
             if known == 0 && !familiar && !exact && !groups.iter().flatten().any(|w| w.len() >= 4 && joined.ends_with(w)) && !joined.contains(&name.replace('_', "")) && !groups.iter().flatten().any(|word| named.contains(word) && word.len() > 4) { return None; }
             rank += usize::from(known > 0) * 5;
             certain = full && (known > 0 || joined.contains(&name.replace('_', ""))) && values.len().saturating_sub(known) < 8;
@@ -406,7 +420,7 @@ impl Column<'_> {
         if property.value_type() == ValueType::Term {
             let mut codes = Vec::new();
             for v in values.iter().filter(|v| !meaning::says_unknown(v)) {
-                if let Some(t) = propose::term(v, property) {
+                if let Some(t) = propose::term(v, property).or_else(|| propose::term(field.labels.get(v)?, property)) {
                     source.map.insert(v.clone(), t);
                 } else {
                     codes.push((v.clone(), self.counts[v]));
@@ -417,6 +431,10 @@ impl Column<'_> {
                 choices.push(choice("skip", tr("Deze waarde leeg laten", "Leave this value blank")));
                 let mut q = ask(format!("{claim}.map"), format!("{title} · {} «{}»?",
                     tr("Wat betekenen de waarden in", "What do the values mean in"), field.name), choices);
+                let explained: Vec<String> = codes.iter().filter_map(|(v, _)| field.labels.get(v).map(|label| format!("{v} = {}", shortened(label)))).collect();
+                if !explained.is_empty() {
+                    q.ask.push_str(&format!(" {}: {}.", tr("De leverancier noemt ze", "The supplier calls them"), explained.join(", ")));
+                }
                 q.codes = codes;
                 answer.then.push(q);
             }
@@ -440,6 +458,36 @@ fn codes(field: &str, values: Vec<(String, usize)>, sample: &[Json]) -> Vec<(Jso
     }).collect()
 }
 
+fn shortened(text: &str) -> String {
+    if text.chars().count() > 48 { format!("{}…", text.chars().take(47).collect::<String>()) } else { text.to_owned() }
+}
+
+pub(super) fn explained_beside(fields: &mut [Field], sample: &[Json]) {
+    const CODES: usize = 40;
+    let words = |field: &Field| tokens(&field.name).into_iter().filter(|w| !matches!(w.as_str(), "code" | "cod" | "cd" | "id" | "nr" | "desc" | "description" | "omschrijving" | "oms" | "label" | "name" | "naam" | "nom" | "text" | "txt" | "value")).collect::<Vec<_>>();
+    let shown = |field: &Field| {
+        let all = sample.iter().filter_map(|row| meaning::text(&row["properties"][&field.name])).collect::<Vec<_>>();
+        !private(field, sample) && keep_only(field, sample).is_none() && !observations(field, sample, &all, false).0.sensitive
+    };
+    let found: Vec<(usize, BTreeMap<String, String>)> = fields.iter().enumerate().filter(|(_, field)| field.labels.is_empty()).filter_map(|(at, field)| {
+        let stem = words(field);
+        let beside = fields.iter().filter(|other| other.name != field.name && !stem.is_empty() && words(other) == stem && shown(other));
+        beside.filter_map(|other| {
+            let mut labels = BTreeMap::<String, String>::new();
+            for row in sample {
+                let Some(code) = meaning::text(&row["properties"][&field.name]) else { continue };
+                let label = meaning::text(&row["properties"][&other.name]).filter(|label| label.chars().any(char::is_alphabetic) && label.chars().count() > code.chars().count())?;
+                if labels.insert(code, label.clone()).is_some_and(|before| before != label) { return None; }
+            }
+            let apart = labels.values().collect::<BTreeSet<_>>().len() == labels.len();
+            (apart && (2..=CODES).contains(&labels.len())).then_some((at, labels))
+        }).next()
+    }).collect();
+    for (at, labels) in found {
+        fields[at].labels = labels;
+    }
+}
+
 fn status_choice(field: &Field, values: &[(Json, usize)]) -> AnswerChoice {
     let mut rule = StatusMapping { field: field.name.clone(), map: BTreeMap::new(), optional: false };
     let mut answer = choice(format!("field:{}", field.name), &field.name);
@@ -460,7 +508,10 @@ fn status_choice(field: &Field, values: &[(Json, usize)]) -> AnswerChoice {
             } else if c.value != "gone" { continue; }
             c.exclude = Some(form::Filter { field: field.name.clone(), op: form::Op::NotEqual, value: Some(raw.clone()) });
         }
-        let shown = if v.chars().count() > 48 { format!("{}…", v.chars().take(47).collect::<String>()) } else { v.clone() };
+        let shown = match field.labels.get(&v).filter(|label| !meaning::same_text(label, &v)) {
+            Some(label) => format!("{} = {}", shortened(&v), shortened(label)),
+            None => shortened(&v),
+        };
         answer.then.push(ask(format!("status.{v}"), format!("{} · «{shown}» ×{count} · {}", field.name, tr("Welke status betekent dit?", "Which status does this mean?")), choices));
     }
     answer.status = Some(rule);
@@ -482,6 +533,10 @@ fn status(fields: &[Field], available: &BTreeMap<String, form::DraftColumn>, sam
         let score = usize::from(named) + usize::from(exact) + usize::from(gone) * 5 + usize::from(known > 0) * 2;
         candidates.push((score, field, values));
     }
+    let told_by_another: Vec<String> = candidates.iter().filter(|(_, field, _)| !field.labels.is_empty() && candidates.iter().any(|(_, other, values)| {
+        other.name != field.name && values.iter().all(|(value, _)| field.labels.values().any(|label| label == value))
+    })).map(|(_, field, _)| field.name.clone()).collect();
+    candidates.retain(|(_, field, _)| !told_by_another.contains(&field.name));
     candidates.sort_by_key(|(score, ..)| std::cmp::Reverse(*score));
     let Some((score, ..)) = candidates.first() else { return };
     let certain = *score > 0 && candidates.get(1).is_none_or(|(second, ..)| second < score);
@@ -524,6 +579,26 @@ fn isolated_value(numbers: &[f32], asked: &[(f32, usize)]) -> Option<(f32, Strin
     None
 }
 
+impl form::Form {
+    pub(super) fn without_names_of_people(mut self) -> form::Form {
+        let names: BTreeSet<String> = self.draft_columns.values_mut().filter(|column| column.may_name_people)
+            .flat_map(|column| std::mem::take(&mut column.examples)).collect();
+        if !names.is_empty() {
+            self.questions.iter_mut().for_each(|question| leave_out(question, &names));
+        }
+        self
+    }
+}
+
+fn leave_out(question: &mut Question, names: &BTreeSet<String>) {
+    for choice in &mut question.choices {
+        if choice.samples.iter().any(|sample| names.iter().any(|name| sample.contains(name.as_str()))) {
+            choice.samples = vec![tr("de waarden kunnen namen van personen zijn; je ziet ze alleen in het venster", "the values may be names of people; they are only shown in the window").into()];
+        }
+        choice.then.iter_mut().for_each(|next| leave_out(next, names));
+    }
+}
+
 impl form::DraftColumn {
     pub(super) fn accepts_measure(&self, field: &str, name: &str, p: &Property) -> bool {
         if !padded_codes(&self.examples) { return true; }
@@ -550,8 +625,17 @@ impl form::DraftColumn {
     }
 }
 
-fn measurements(answer: &mut AnswerChoice, name: &str, field: &str, info: &form::DraftColumn) {
+fn measurements(answer: &mut AnswerChoice, name: &str, property: &Property, field: &str, info: &form::DraftColumn) {
     let claim = format!("properties.{name}");
+    let measures_space = matches!(property.quantity, Some(Quantity::Elevation | Quantity::Length | Quantity::Area | Quantity::Volume));
+    if measures_space && info.markers.is_empty() && info.range == Some([0., 0.]) {
+        let title = crate::lang::tr_format!("Alle bekeken waarden in «{field}» zijn 0.", "All values seen in «{field}» are 0.");
+        let mut q = super::personal::missing_question(&format!("{claim}.missing.0"), &title);
+        q.seen.push(form::Evidence::words(format!("{} ({})", super::personal::field_name(field), tr("alleen nullen", "only zeros")), "sample"));
+        answer.then.push(q);
+        answer.label.push_str(&format!(" · {}", tr("alleen nullen", "only zeros")));
+        return;
+    }
     if let Some(range) = info.sample_range() {
         answer.label.push_str(&format!(" · {range}"));
         for q in &mut answer.then {
@@ -577,26 +661,86 @@ pub(super) fn caution() -> &'static str {
     tr("Deze tekst kan namen of telefoonnummers bevatten.", "This text may contain names or phone numbers.")
 }
 
+const FREE_TEXT_WORDS: usize = 6;
+const REPEATED: usize = 3;
+
+fn may_name_people(values: &[String]) -> bool {
+    values.iter().filter(|v| sensitive_text(v)).count() * 2 > values.len()
+}
+
+fn names_a_thing(field: &Field) -> bool {
+    let words = tokens(&format!("{} {}", field.name, field.alias.as_deref().unwrap_or_default()));
+    words.iter().any(|word| propose::STATUS_FIELDS.contains(&word.as_str()) || matches!(word.as_str(),
+        "street" | "streetname" | "road" | "roadname" | "straat" | "straatnaam" | "weg" | "strasse" | "rue" | "calle" | "via" | "rua" | "ulica"
+        | "province" | "provincie" | "provincia" | "region" | "regio" | "regione" | "district" | "distrito" | "departement" | "departamento"
+        | "municipality" | "municipio" | "gemeente" | "gemeinde" | "commune" | "comune" | "kommune" | "kommun" | "county" | "state" | "country"
+        | "city" | "town" | "village" | "plaats" | "plaatsnaam" | "woonplaats" | "ort" | "ville" | "ciudad" | "localidad" | "locality" | "wijk" | "buurt"
+        | "ward" | "subcounty" | "constituency" | "toponym" | "toponiem" | "toponyme" | "toponimo" | "suburb" | "parish" | "barrio" | "quartier" | "neighbourhood" | "neighborhood"
+        | "type" | "tipo" | "typ" | "soort" | "class" | "klasse" | "classe" | "clase" | "category" | "categorie" | "categoria" | "kategorie"
+        | "material" | "materiaal" | "materiau" | "species"))
+}
+
+fn measured_by_the_server(field: &Field) -> bool {
+    let words = tokens(&field.name);
+    let joined = words.concat();
+    words.iter().any(|w| matches!(w.as_str(), "shape" | "geom" | "geometry")) && ["len", "area", "perim", "stle", "star"].iter().any(|part| joined.contains(part))
+}
+
 fn sensitive_text(value: &str) -> bool {
     let mut words = value.split_whitespace();
     let count = words.clone().count();
-    count >= 6 || (2..=5).contains(&count) && words.all(|word| {
+    count >= FREE_TEXT_WORDS || (2..=5).contains(&count) && words.all(|word| {
         matches!(word, "de" | "van" | "der" | "den" | "von" | "di" | "da" | "du")
             || word.starts_with(char::is_uppercase) && word.chars().all(|c| c.is_alphabetic() || matches!(c, '-' | '\'' | '’' | '.' | ','))
     })
 }
 
+fn house_number(word: &str) -> bool {
+    let digits = word.bytes().take_while(u8::is_ascii_digit).count();
+    let addition = &word[digits..];
+    (1..=5).contains(&digits) && (addition.len() <= 1 && addition.bytes().all(|b| b.is_ascii_alphabetic()) || addition.starts_with(['-', '/']))
+}
+
+fn names_a_house(text: &str) -> bool {
+    const WITH_THE_NUMBER_BEHIND: &[&str] = &["straat", "weg", "laan", "plein", "gracht", "kade", "steeg", "singel", "dijk", "strasse", "str", "gasse", "platz", "allee",
+        "gatan", "vagen", "vej", "gade", "gata", "veien", "katu", "utca"];
+    const WITH_THE_NUMBER_BEFORE: &[&str] = &["street", "st", "road", "rd", "avenue", "ave", "lane", "ln", "drive", "dr", "court", "ct", "close", "way", "boulevard", "blvd",
+        "terrace", "crescent", "place", "pl"];
+    const WITH_THE_NAME_BEHIND: &[&str] = &["rue", "chemin", "impasse", "avenue", "boulevard", "calle", "avenida", "carrera", "via", "viale", "piazza", "corso", "rua", "travessa", "ulica", "ul", "ulice"];
+    let words: Vec<&str> = text.split(|c: char| c.is_whitespace() || c == ',').map(|word| word.trim_matches('.')).filter(|word| !word.is_empty()).collect();
+    let number_at = |at: Option<usize>| at.and_then(|at| words.get(at)).is_some_and(|word| house_number(word));
+    words.iter().enumerate().any(|(at, word)| {
+        let word = tokens(word).concat();
+        WITH_THE_NUMBER_BEHIND.iter().any(|kind| word.strip_suffix(kind).is_some_and(|name| !name.is_empty() || at > 0)) && number_at(Some(at + 1))
+            || WITH_THE_NUMBER_BEFORE.contains(&word.as_str()) && (2..=at).any(|back| number_at(at.checked_sub(back)))
+            || WITH_THE_NAME_BEHIND.contains(&word.as_str()) && (number_at(at.checked_sub(1)) || (at + 2..words.len()).any(|behind| number_at(Some(behind))))
+    })
+}
+
+fn headed_as_address(name: &str) -> bool {
+    tokens(name).iter().any(|word| ["adres", "adresse", "adressen", "address", "addresses"].iter().any(|end| word.ends_with(end))
+        || matches!(word.as_str(), "addr" | "anschrift" | "direccion" | "domicilio" | "endereco" | "morada" | "indirizzo" | "adresa" | "adress" | "osoite" | "alamat"))
+}
+
+fn holds_postal_addresses(field: &Field, values: &[String]) -> bool {
+    let names_a_place_with_a_number = |value: &String| {
+        let words: Vec<&str> = value.split(|c: char| c.is_whitespace() || c == ',').collect();
+        words.iter().any(|word| house_number(word)) && words.iter().any(|word| word.chars().filter(|c| c.is_alphabetic()).count() >= 3)
+    };
+    let headed = headed_as_address(&field.name) || field.alias.as_deref().is_some_and(headed_as_address);
+    headed && values.iter().any(names_a_place_with_a_number) || values.iter().filter(|value| names_a_house(value)).count() * 2 > values.len()
+}
+
 fn observations(f: &Field, sample: &[Json], all: &[String], geometry: bool) -> (form::DraftColumn, Vec<String>, bool) {
     let mut seen = BTreeSet::new();
     let values: Vec<_> = all.iter().filter(|v| seen.insert(*v)).cloned().collect();
-    if !geometry && values.iter().filter(|v| sensitive_text(v)).count() * 2 > values.len() {
-        let heading = tokens(&f.name);
-        let classes = values.len() > 1 && values.iter().all(|v| v.split_once(' ').is_some_and(|(word, code)| {
-            code.len() == 1 && code.starts_with(char::is_uppercase) && heading.contains(&word.to_lowercase())
-        }));
-        if !classes {
-            return (form::DraftColumn { sensitive: true, text_only: true, ..Default::default() }, values, false);
-        }
+    if !geometry && holds_postal_addresses(f, &values) {
+        return (form::DraftColumn { sensitive: true, text_only: true, reason: Some(caution().into()), ..Default::default() }, values, false);
+    }
+    if !geometry && may_name_people(&values) && values.len() * REPEATED > all.len() && !names_a_thing(f) {
+        let free_text = values.iter().any(|v| v.split_whitespace().count() >= FREE_TEXT_WORDS);
+        let reason = if free_text { caution() } else { tr("verborgen: de waarden lijken op namen van personen", "hidden: the values look like names of people") };
+        return (form::DraftColumn { sensitive: true, text_only: true, reason: Some(reason.into()), ..Default::default() }, values, false);
     }
     let numbers = all.iter().filter_map(|v| meaning::figures(&Json::from(v.as_str())).map(|(z, _)| z as f32)).filter(|n| n.is_finite()).collect::<Vec<_>>();
     let markers = crate::gis::terrain::likely_empty(&numbers);
@@ -613,7 +757,8 @@ fn observations(f: &Field, sample: &[Json], all: &[String], geometry: bool) -> (
     let zero = !numbers.is_empty() && numbers.len() == all.len() && numbers.iter().all(|n| *n == 0.0);
     let constant = range.is_some_and(|[lo, hi]| lo == hi);
     let info = form::DraftColumn {
-        number: None, alias: f.alias.clone(), private: false, multiple: false, sensitive: false, text_only: false, examples: samples(&values), codes, labels, markers, range, isolated,
+        number: None, alias: f.alias.clone(), private: false, multiple: false, sensitive: false, text_only: false, examples: samples(&values),
+        may_name_people: !geometry && may_name_people(&values) && !names_a_thing(f), codes, labels, markers, range, isolated,
         reason: if zero && !geometry { Some(tr("alleen nullen", "only zeros").into()) } else { empty.then(|| tr("geen waarden", "no values").to_string()) },
     };
     (info, values, constant)
@@ -637,6 +782,9 @@ fn sensitive_heading(name: &str) -> bool {
     }
     words.iter().any(|word| matches!(word.trim_end_matches(|c: char| c.is_ascii_digit()),
         "uitvoerder" | "monteur" | "boormeester" | "waarnemer" | "technician" | "foreman" | "engineer" | "supervisor" | "melder" |
+        "geologist" | "geoloog" | "geologue" | "geologe" | "geologo" | "driller" | "boorder" | "autor" | "autore" |
+        "responsible" | "responsable" | "responsabile" | "responsavel" | "verantwoordelijke" | "encargado" | "operator" | "opmaker" | "tekenaar" |
+        "contractor" | "aannemer" | "contratista" | "auftragnehmer" | "obs" |
         "commentaar" | "notitie" | "notities" | "bijzonderheden" | "memo" | "anmerkung" | "anmerkungen" | "observations" |
         "opmerking" | "opmerkingen" | "toelichting" | "remark" | "remarks" | "comment" | "comments" | "note" | "notes" |
         "bemerkung" | "bemerkungen" | "commentaire" | "commentaires" | "observacion" | "observaciones" | "observacoes"))
@@ -649,7 +797,7 @@ pub(super) fn keep_only(field: &Field, sample: &[Json]) -> Option<form::DraftCol
         return Some(form::DraftColumn { sensitive: true, ..Default::default() });
     }
     let multiple = values.filter_map(Json::as_array).find(|v| !v.is_empty())?;
-    if multiple.iter().filter_map(Json::as_str).any(sensitive_text) {
+    if multiple.iter().filter_map(Json::as_str).any(|text| sensitive_text(text) || names_a_house(text)) {
         return Some(form::DraftColumn { multiple: true, sensitive: true, ..Default::default() });
     }
     let examples = samples(&multiple.iter().filter_map(meaning::text).collect::<Vec<_>>());
@@ -702,7 +850,7 @@ pub(super) fn typed(form: &form::Form, claim: &str, field: &str) -> Option<Answe
     let column = Column { field: &f, counts, unique: false, values, z: false };
     let unit = if property.quantity.is_some() { propose::unit(&f, property).map(|p| p.0) } else { None };
     let mut answer = column.binding(kind, name, property, unit);
-    if property.value_type() == ValueType::Number { measurements(&mut answer, name, field, info); }
+    if property.value_type() == ValueType::Number { measurements(&mut answer, name, property, field, info); }
     Some(answer)
 }
 
@@ -843,7 +991,7 @@ pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], city: Opti
         if values.is_empty() {
             let n = sample.len();
             info.reason = Some(crate::lang::tr_format!("geen waarde in de eerste {n} rijen", "no value seen in the first {n} rows"));
-        } else if info.reason.is_some() { continue; }
+        } else if info.reason.is_some() && !info.sensitive { continue; }
         let ranges = !geometry && !info.codes.is_empty() && values.iter().any(|v| v.contains(char::is_whitespace) || v.starts_with(['<', '>']));
         if let Some((bounds, stated)) = ranges.then(|| intervals(&info.codes)).flatten() {
             info.reason = Some(tr("bereiken", "ranges").into());
@@ -895,7 +1043,11 @@ pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], city: Opti
             matches.retain(|(name, c)| c.named && kind.property(name).is_some_and(|p| p.value_type() == ValueType::Text));
             for (_, c) in &mut matches {
                 c.certain = false;
-                c.answer.samples = vec![caution().into()];
+                c.answer.samples = vec![info.reason.clone().unwrap_or_else(|| caution().into())];
+            }
+        } else if may_name_people(&column.values) {
+            for (_, c) in matches.iter_mut().filter(|(name, _)| kind.property(name).is_some_and(|p| p.value_type() == ValueType::Text)) {
+                c.certain = false;
             }
         }
         if column.values.len() == 1 && all.len() > 1 {
@@ -919,7 +1071,7 @@ pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], city: Opti
                         c.answer.then.retain(|q| !q.claim.ends_with(".datum"));
                     }
                 }
-                measurements(&mut c.answer, name, &f.name, info);
+                measurements(&mut c.answer, name, property, &f.name, info);
                 if constant && (all.len() > 1 || property.quantity == Some(Quantity::Elevation)) {
                     c.certain = false;
                 }

@@ -292,15 +292,15 @@ struct Earlier {
 #[derive(Default)]
 struct Here {
     kinds: HashMap<Saved, String>,
-    ids: HashMap<(String, String, String), Saved>,
+    ids: HashMap<(String, String, String), Vec<Saved>>,
     numbers: HashMap<(String, String), Vec<Saved>>,
-    contents: HashMap<(String, String, u64), Saved>,
+    contents: HashMap<(String, String, u64), Vec<Saved>>,
     of_other_revisions: HashMap<KindAndLayer, Vec<Earlier>>,
 }
 
 impl Here {
-    fn delivered(&self, coming: &[&Ready]) -> HashMap<Uuid, Saved> {
-        let mut found: HashMap<Uuid, Saved> = coming.iter().filter_map(|t| Some((t.id, self.of_this_revision(t)?))).collect();
+    fn delivered(&self, coming: &[&Ready]) -> Result<HashMap<Uuid, Saved>, String> {
+        let mut found = self.of_this_revision(coming)?;
         let used: HashSet<Saved> = found.values().copied().collect();
         let mut left: HashMap<KindAndLayer, Vec<&Ready>> = HashMap::new();
         for t in coming.iter().filter(|t| !found.contains_key(&t.id)) {
@@ -310,46 +310,67 @@ impl Here {
             let there = self.of_other_revisions.get(&key).into_iter().flatten().filter(|e| !used.contains(&e.saved)).collect();
             found.extend(one_to_one(coming, there));
         }
-        let as_another_kind = self.delivered_as_another_kind(coming, &found);
-        found.extend(as_another_kind);
-        found
+        self.delivered_as_another_kind(coming, &mut found)?;
+        Ok(found)
     }
 
-    fn delivered_as_another_kind(&self, coming: &[&Ready], found: &HashMap<Uuid, Saved>) -> Vec<(Uuid, Saved)> {
-        let mut used: HashSet<Saved> = found.values().copied().collect();
-        let mut joined = Vec::new();
+    fn delivered_as_another_kind(&self, coming: &[&Ready], found: &mut HashMap<Uuid, Saved>) -> Result<(), String> {
+        by_number(coming, &self.numbers, |t, number| (t.kind_and_layer().1, number), found)?;
+        let used: HashSet<Saved> = found.values().copied().collect();
         let mut left: HashMap<String, Vec<&Ready>> = HashMap::new();
         for t in coming.iter().filter(|t| !found.contains_key(&t.id)) {
-            let (_, layer) = t.kind_and_layer();
-            let numbered = t.number().filter(|_| t.stable).and_then(|number| self.numbers.get(&(layer.clone(), number.to_owned())));
-            match numbered.into_iter().flatten().find(|saved| !used.contains(*saved)) {
-                Some(saved) => {
-                    used.insert(*saved);
-                    joined.push((t.id, *saved));
-                }
-                None => left.entry(layer).or_default().push(t),
-            }
+            left.entry(t.kind_and_layer().1).or_default().push(t);
         }
         for (at, coming) in left {
             let there = self.of_other_revisions.iter().filter(|((_, layer), _)| *layer == at).flat_map(|(_, there)| there).filter(|e| !used.contains(&e.saved)).collect();
-            joined.extend(one_to_one(coming, there));
+            found.extend(one_to_one(coming, there));
         }
-        joined
+        Ok(())
     }
 
-    fn of_this_revision(&self, t: &Ready) -> Option<Saved> {
-        let o = t.record.origin.as_ref()?;
-        let (kind, layer) = t.kind_and_layer();
-        match &o.source {
-            Some(number) if t.stable => self.ids.get(&(kind, layer, number.clone())),
-            _ => [o.content, t.whole_row].into_iter().find_map(|content| self.contents.get(&(kind.clone(), layer.clone(), content))),
+    fn of_this_revision(&self, coming: &[&Ready]) -> Result<HashMap<Uuid, Saved>, String> {
+        let mut found = HashMap::new();
+        let mut used: HashSet<Saved> = HashSet::new();
+        for same in Same::FROM_THE_SUREST_ON {
+            for t in coming {
+                if found.contains_key(&t.id) {
+                    continue;
+                }
+                if let Some(saved) = self.saved_as(same, t).into_iter().flatten().find(|saved| !used.contains(*saved)) {
+                    used.insert(*saved);
+                    found.insert(t.id, *saved);
+                }
+            }
         }
-        .copied()
+        by_number(coming, &self.ids, |t, number| {
+            let (kind, layer) = t.kind_and_layer();
+            (kind, layer, number)
+        }, &mut found)?;
+        Ok(found)
+    }
+
+    fn saved_as(&self, same: Same, t: &Ready) -> Option<&Vec<Saved>> {
+        let (kind, layer) = t.kind_and_layer();
+        match same {
+            Same::Row => self.contents.get(&(kind, layer, t.whole_row)),
+            Same::WhereItIsRead => self.contents.get(&(kind, layer, t.record.origin.as_ref()?.content)),
+        }
     }
 }
 
 #[derive(Clone, Copy)]
+enum Same {
+    Row,
+    WhereItIsRead,
+}
+
+impl Same {
+    const FROM_THE_SUREST_ON: [Same; 2] = [Same::Row, Same::WhereItIsRead];
+}
+
+#[derive(Clone, Copy)]
 enum Evidence {
+    NumberNowInPlace,
     NumberNow,
     NumberThenInPlace,
     NumberThen,
@@ -360,10 +381,11 @@ enum Evidence {
 type Clue<'a> = (&'a str, &'a str, u64, u64);
 
 impl Evidence {
-    const FROM_THE_SUREST_ON: [Evidence; 5] = [Evidence::NumberNow, Evidence::NumberThenInPlace, Evidence::NumberThen, Evidence::ContentInPlace, Evidence::NumberKeptInPlace];
+    const FROM_THE_SUREST_ON: [Evidence; 6] = [Evidence::NumberNowInPlace, Evidence::NumberNow, Evidence::NumberThenInPlace, Evidence::NumberThen, Evidence::ContentInPlace, Evidence::NumberKeptInPlace];
 
     fn in_the_drawing(self, e: &Earlier) -> Option<Clue<'_>> {
         Some(match self {
+            Evidence::NumberNowInPlace => ("", e.number_now.as_deref()?, e.place, 0),
             Evidence::NumberNow => ("", e.number_now.as_deref()?, 0, 0),
             Evidence::NumberThenInPlace => (&e.form, e.number.as_deref()?, e.place, 0),
             Evidence::NumberThen => (&e.form, e.number.as_deref()?, 0, 0),
@@ -375,6 +397,7 @@ impl Evidence {
     fn coming(self, t: &Ready) -> Vec<Clue<'_>> {
         let then = |place: u64| t.in_other_revisions.iter().filter_map(|r| Some((r.form.as_str(), r.number.as_deref()?, place, 0))).collect();
         match self {
+            Evidence::NumberNowInPlace => t.number().map(|number| ("", number, t.place, 0)).into_iter().collect(),
             Evidence::NumberNow => t.number().map(|number| ("", number, 0, 0)).into_iter().collect(),
             Evidence::NumberThenInPlace => then(t.place),
             Evidence::NumberThen => then(0),
@@ -384,8 +407,40 @@ impl Evidence {
     }
 
     fn holds_between(self, t: &Ready, e: &Earlier) -> bool {
-        matches!(self, Evidence::NumberNow | Evidence::NumberThenInPlace | Evidence::NumberThen) || !t.has_another_number_than(e)
+        matches!(self, Evidence::NumberNowInPlace | Evidence::NumberNow | Evidence::NumberThenInPlace | Evidence::NumberThen) || !t.has_another_number_than(e)
     }
+}
+
+fn by_number<K: Eq + std::hash::Hash>(coming: &[&Ready], saved: &HashMap<K, Vec<Saved>>, key: impl Fn(&Ready, String) -> K, found: &mut HashMap<Uuid, Saved>) -> Result<(), String> {
+    let used: HashSet<Saved> = found.values().copied().collect();
+    let mut sharing: HashMap<K, (String, Vec<&Ready>)> = HashMap::new();
+    for t in coming.iter().filter(|t| t.stable && !found.contains_key(&t.id)) {
+        if let Some(number) = t.number() {
+            sharing.entry(key(t, number.to_owned())).or_insert_with(|| (number.to_owned(), Vec::new())).1.push(t);
+        }
+    }
+    let mut groups: Vec<(String, Vec<&Ready>, Vec<Saved>)> = Vec::new();
+    let mut repeated: BTreeMap<Uuid, BTreeSet<u32>> = BTreeMap::new();
+    for (key, (number, coming)) in sharing {
+        let there: Vec<Saved> = saved.get(&key).into_iter().flatten().filter(|saved| !used.contains(*saved)).copied().collect();
+        if coming.len() > 1 || there.iter().any(|saved| *saved != there[0]) {
+            for (delivery, row) in &there {
+                repeated.entry(*delivery).or_default().insert(*row);
+            }
+        }
+        groups.push((number, coming, there));
+    }
+    let mut places: HashMap<Saved, u64> = HashMap::new();
+    for (delivery, rows) in repeated {
+        for (row, feature) in originals::features(&delivery, rows.into_iter().map(|row| (row, row)))? {
+            places.insert((delivery, row), place_of(&serde_json::from_str(&feature).unwrap_or_default()));
+        }
+    }
+    for (number, coming, there) in groups {
+        let there: Vec<Earlier> = there.into_iter().map(|saved| Earlier { form: String::new(), saved, place: places.get(&saved).copied().unwrap_or_default(), number: None, number_now: Some(number.clone()), content: None }).collect();
+        found.extend(one_to_one(coming, there.iter().collect()));
+    }
+    Ok(())
 }
 
 fn one_to_one(mut coming: Vec<&Ready>, there: Vec<&Earlier>) -> Vec<(Uuid, Saved)> {
@@ -720,7 +775,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         let placement = Placement::start();
         let transform = request.form.placing(layer, &placement, delivery.served(), &setting.site.crs)?;
         let read_from: Vec<&Json> = outcome.things.iter().map(|t| &delivery.features[t.row]).collect();
-        let rounded = Rounded::of(&read_from, &delivery.crs, &|i| source_of(&outcome.things[i], read_from[i]));
+        let rounded = Rounded::of(&read_from, &delivery.crs, &|i| meaning::shown_name_or_id(&request.form, layer, read_from[i]));
         transform.rounded_to(rounded.metres);
         let border = Border::new(&request.area, &setting.site, setting.unit_factor, &|from, to| placement.transformer(from, to))?;
         let stable = request.form.meaning(layer).is_some_and(|m| m.proven_stable());
@@ -736,8 +791,11 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         if outcome.copies > 0 {
             report["copies"] = json!(outcome.copies);
         }
+        if outcome.apart_by_number > 0 {
+            report["apart_by_number"] = json!(outcome.apart_by_number);
+        }
         let id = Uuid::new_v4();
-        let mut refused: Vec<Json> = outcome.refused.iter().map(|r| json!({"row": r.row, "source": r.identifier, "reason": r.reason})).collect();
+        let mut refused: Vec<Json> = outcome.refused.iter().map(|r| json!({"row": r.row, "source": r.shown_name, "reason": r.reason})).collect();
         let mut causes = causes_of(outcome.refused.iter());
         let asks = delivery.waits_for_a_yes();
         let mut features = delivery.features;
@@ -784,8 +842,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
                     things.push(r);
                 }
                 Err(reason) => {
-                    causes.entry(reason.clone()).or_default().of(meaning::named_or_row(thing.identifier.as_deref(), thing.row));
-                    refused.push(json!({"row": thing.row, "source": source, "reason": reason}));
+                    let shown_name = meaning::shown_name(&request.form, layer, &feature);
+                    causes.entry(reason.clone()).or_default().of(meaning::named_or_row(shown_name.as_deref(), thing.row));
+                    refused.push(json!({"row": thing.row, "source": shown_name, "reason": reason}));
                 }
             }
         }
@@ -967,12 +1026,12 @@ fn here(doc: &CadDocument, form: &Form, other_revisions: &[Form], earlier: &Hash
             if let Some(o) = r.origin.filter(same) {
                 let saved = (o.delivery, o.row);
                 found.kinds.insert(saved, kind.clone());
-                found.contents.insert((kind.clone(), o.layer.clone(), o.content), saved);
+                found.contents.entry((kind.clone(), o.layer.clone(), o.content)).or_default().push(saved);
                 if another_revision(&o.form, form) {
                     by_another_revision.entry(o.delivery).or_default().insert(((kind, o.layer), o.row), o.form);
                 } else if let Some(source) = o.source {
                     found.numbers.entry((o.layer.clone(), source.clone())).or_default().push(saved);
-                    found.ids.insert((kind, o.layer, source), saved);
+                    found.ids.entry((kind, o.layer, source)).or_default().push(saved);
                 }
             }
         }
@@ -1027,7 +1086,7 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     let standing: Vec<(Handle, Standing)> = spots::standing_in(&doc).collect();
     drop(doc);
     let again = p.again;
-    let delivered = here.delivered(&p.deliveries.iter().flat_map(|d| &d.things).collect::<Vec<_>>());
+    let delivered = here.delivered(&p.deliveries.iter().flat_map(|d| &d.things).collect::<Vec<_>>())?;
     let mut found: BTreeMap<Uuid, usize> = BTreeMap::new();
     let mut asked_for_the_project: BTreeMap<Uuid, String> = BTreeMap::new();
     let mut as_another_kind: BTreeMap<(String, String), usize> = BTreeMap::new();
@@ -1511,6 +1570,7 @@ pub fn says(report: &Json) -> String {
     let untold: u64 = layers.iter().filter(|l| l["nothing_here"].is_null()).filter_map(|l| l["left_out"].as_u64()).sum();
     parts.extend((untold > 0).then(|| format!("{untold} {}", tr("weggelaten door het filter van het formulier", "left out by the form's filter"))));
     parts.extend(counted("copies", tr("keer stuurde de leverancier een object dat er al was, gelijk in alles; één keer geplaatst", "times the supplier sent an object that was already there, equal in everything; placed once")));
+    parts.extend(counted("apart_by_number", tr("objecten zijn op het eigen nummer van de leverancier na gelijk aan een ander; allemaal geplaatst", "objects are equal to another one except for the supplier's own number; all placed")));
     parts.extend(meaning::NoStart::ALL.into_iter().filter(|why| total(why.field()) > 0).map(|why| why.says(total(why.field()) as usize)));
     parts.extend(counted("repeated_identifiers", tr("objecten delen hun kenmerk met een ander; allemaal geplaatst, een update volgt ze niet op dat kenmerk", "objects share their identifier with another; all placed, an update does not follow them by it")));
     parts.extend(counted("without_identifier", tr("zonder kenmerk van de leverancier: een latere update kan ze niet volgen", "without an identifier from the supplier: a later update cannot follow them")));

@@ -15,7 +15,7 @@ use crate::sources::city;
 use crate::sources::fetch::Field;
 use crate::sources::{columns, draft, propose};
 use crate::things::body::Body;
-use crate::things::kinds::{Kind, Kinds, LineEnd, Property, Quantity, Shape, ValueType};
+use crate::things::kinds::{tokens, Kind, Kinds, LineEnd, Property, Quantity, Shape, ValueType};
 use crate::things::units::Unit;
 use crate::things::moment::{self, DateFrom};
 use crate::things::record::{Elevation, Reason, Status, Value};
@@ -94,6 +94,7 @@ pub struct Outcome {
     pub unreadable: BTreeMap<String, BTreeMap<String, usize>>,
     pub unproven: Vec<String>,
     pub copies: usize,
+    pub apart_by_number: usize,
     pub no_start: BTreeMap<usize, NoStart>,
     pub repeated: BTreeSet<String>,
     pub without_area: Vec<WithoutArea>,
@@ -461,11 +462,13 @@ pub(crate) fn same_or_both_empty(marker: &Json, raw: &Json) -> bool {
 struct Reader<'a> {
     props: &'a Map<String, Json>,
     absent: &'a mut BTreeSet<String>,
+    personal: bool,
 }
 
 impl Reader<'_> {
     fn get(&mut self, field: &str) -> &Json {
         match self.props.get(field) {
+            Some(value) if self.personal && columns::contains_address(value) => &Json::Null,
             Some(value) => value,
             None => {
                 self.absent.insert(field.to_owned());
@@ -656,7 +659,7 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
 
 pub(crate) fn reaches_the_drawing(source: &PropertySource, kind: &Kind, name: &str, raw: &Json) -> bool {
     let props: Map<String, Json> = source.from.iter().map(|field| (field.clone(), raw.clone())).collect();
-    let mut reader = Reader { props: &props, absent: &mut BTreeSet::new() };
+    let mut reader = Reader { props: &props, absent: &mut BTreeSet::new(), personal: false };
     !matches!(convert(source, kind, name, &mut reader, Ok(None)), Value::Unknown(_))
 }
 
@@ -753,6 +756,10 @@ fn each_line_once(lines: Vec<Vec<Vertex>>) -> Vec<Vec<Vertex>> {
         }
     }
     kept
+}
+
+pub(super) fn fits(kind: &Kind, geometry: &Json) -> bool {
+    shape(kind, geometry).is_ok()
 }
 
 fn shape(kind: &Kind, geometry: &Json) -> Result<(Vec<Part>, Rings), String> {
@@ -921,9 +928,16 @@ pub fn identifier_of(form: &Form, layer: &str, feature: &Json) -> Option<String>
     identifier(meaning, &meaning.withheld(form), |field| feature["properties"][field].clone())
 }
 
-pub(super) fn shown_name(form: &Form, layer: &str, feature: &Json) -> Option<String> {
-    let is_private = |field: &String| columns::private(&Field { name: field.clone(), ..Field::default() }, std::slice::from_ref(feature));
-    identifier_of(form, layer, feature).filter(|_| !form.meaning(layer).is_some_and(|meaning| meaning.identifier.iter().any(is_private)))
+pub(crate) fn shown_name(form: &Form, layer: &str, feature: &Json) -> Option<String> {
+    identifier_of(form, layer, feature).filter(|_| !form.meaning(layer).is_some_and(|meaning| identifier_is_private(meaning, feature)))
+}
+
+pub(crate) fn shown_name_or_id(form: &Form, layer: &str, feature: &Json) -> Option<String> {
+    if identifier_of(form, layer, feature).is_some() { shown_name(form, layer, feature) } else { id(&feature["id"]) }
+}
+
+fn identifier_is_private(meaning: &Meaning, feature: &Json) -> bool {
+    meaning.identifier.iter().any(|field| columns::private(&Field { name: field.clone(), ..Field::default() }, std::slice::from_ref(feature)))
 }
 
 fn identifier(meaning: &Meaning, unproven: &BTreeSet<String>, mut get: impl FnMut(&str) -> Json) -> Option<String> {
@@ -942,7 +956,7 @@ pub fn identifier_from(parts: &[Json]) -> Option<String> {
 fn thing(meaning: &Meaning, personal: bool, unproven: &BTreeSet<String>, kinds: &Kinds, row: usize, feature: &Json, outcome: &mut Outcome, on_layer: impl FnOnce() -> bool) -> Result<Thing, Refusal> {
     let Outcome { absent_fields: absent, unmapped, unreadable, no_start, without_area, .. } = outcome;
     let props = feature["properties"].as_object().ok_or_else(|| tr("object zonder eigenschappen", "object without properties").to_owned())?;
-    let mut reader = Reader { props, absent };
+    let mut reader = Reader { props, absent, personal };
     let reference = match (&meaning.kind, &meaning.kind_from) {
         (Some(kind), _) => kind.clone(),
         (None, Some(from)) => {
@@ -1051,24 +1065,36 @@ fn thing(meaning: &Meaning, personal: bool, unproven: &BTreeSet<String>, kinds: 
     let measured = properties.iter().filter(|(_, v)| !matches!(v, Value::Unknown(_))).filter_map(|(name, _)| meaning.measured(kind, name).map(|a| (name.clone(), a))).collect();
     let quality = meaning.quality.as_ref().and_then(|q| q.from.as_ref()).and_then(|f| text(reader.get(f))).map(|q| q.chars().take(200).collect());
     if rings != Rings::default() {
-        without_area.push(WithoutArea { object: named_or_row(identifier.as_deref(), row), rings });
+        without_area.push(WithoutArea { object: named_or_row(identifier.as_deref().filter(|_| !identifier_is_private(meaning, feature)), row), rings });
     }
     let body = kind.has_a_body().then(|| body_in_3d(meaning, kind, &properties, &feature[city::BODY])).flatten();
     Ok(Thing { row, kind: kind.id(), identifier, version, quality, status, properties, relations, parts, measured, body })
 }
 
-fn body_in_3d(meaning: &Meaning, kind: &Kind, properties: &BTreeMap<String, Value>, told: &Json) -> Option<Body> {
-    let measures_it = |(name, source): (&String, &PropertySource)| {
-        let elevation = kind.property(name)?.quantity == Some(Quantity::Elevation) && source.from.as_ref()?.starts_with(city::OF_THE_BODY);
-        let (_, datum) = properties.get(name).filter(|_| elevation)?.number()?;
-        Some((source.unit.as_ref()?.to_si(), datum?))
-    };
-    let (metres, datum) = meaning.properties.iter().find_map(measures_it)?;
-    Body::read(told, metres, Some(datum))
+pub(super) fn levels_of_the_body<'a>(meaning: &'a Meaning, kind: &'a Kind) -> impl Iterator<Item = (&'a String, &'a PropertySource)> {
+    meaning.properties.iter().filter(|(name, source)| {
+        source.from.as_ref().is_some_and(|from| from.starts_with(city::OF_THE_BODY)) && kind.property(name).is_some_and(|property| property.quantity == Some(Quantity::Elevation))
+    })
 }
 
-fn sameness(thing: &Thing) -> String {
-    format!("{:?}|{}|{:?}|{:?}|{:?}|{:?}|{:?}", thing.identifier, thing.kind, thing.status, thing.quality, thing.properties, thing.relations, thing.parts)
+fn body_in_3d(meaning: &Meaning, kind: &Kind, properties: &BTreeMap<String, Value>, told: &Json) -> Option<Body> {
+    let levels: Vec<(f64, Option<Datum>)> = levels_of_the_body(meaning, kind)
+        .filter_map(|(name, source)| Some((source.unit.as_ref()?.to_si(), properties.get(name)?.number()?.1)))
+        .collect();
+    let (metres, datum) = *levels.iter().find(|(_, datum)| datum.is_some()).or(levels.first())?;
+    Body::read(told, metres, datum)
+}
+
+fn told_as(feature: &Json, told: impl Fn(&str) -> bool) -> uuid::Uuid {
+    let columns: Vec<(&String, &Json)> = feature["properties"].as_object().into_iter().flatten().filter(|(name, _)| told(name)).collect();
+    crate::identity::derive(uuid::Uuid::nil(), &json!([feature["geometry"], feature[city::BODY], columns]).to_string())
+}
+
+fn numbers_of_the_supplier(meaning: &Meaning, features: &[Json]) -> BTreeSet<String> {
+    let names = features.iter().filter_map(|feature| feature["properties"].as_object()).flat_map(|told| told.keys()).collect::<BTreeSet<_>>();
+    let always_the_id = |name: &str| features.iter().all(|feature| super::fetch::own_id(feature).is_some_and(|own| text(&feature["properties"][name]) == Some(own)));
+    let mere = meaning.mere_numbers();
+    names.into_iter().filter(|name| mere.contains(name) || columns::identifier_only(&tokens(name)) || always_the_id(name)).cloned().collect()
 }
 
 fn ends_mapped(meaning: &Meaning, kind: &Kind) -> bool {
@@ -1076,14 +1102,18 @@ fn ends_mapped(meaning: &Meaning, kind: &Kind) -> bool {
 }
 
 pub fn objects(form: &Form, layer: &str, kinds: &Kinds, features: &[Json]) -> Result<Outcome, String> {
-    objects_judging(form, layer, kinds, features, &|_| true)
+    read(form, layer, kinds, features, true, &|_| true)
+}
+
+pub fn of_each_row(form: &Form, layer: &str, kinds: &Kinds, features: &[Json]) -> Result<Outcome, String> {
+    read(form, layer, kinds, features, false, &|_| true)
 }
 
 pub fn one_as_it_was_delivered(form: &Form, layer: &str, kinds: &Kinds, feature: &Json, left_out: &[String]) -> Result<Option<Thing>, String> {
-    Ok(objects_judging(form, layer, kinds, std::slice::from_ref(feature), &|marker| marker.is_said_in(left_out))?.things.into_iter().next())
+    Ok(read(form, layer, kinds, std::slice::from_ref(feature), true, &|marker| marker.is_said_in(left_out))?.things.into_iter().next())
 }
 
-fn objects_judging(form: &Form, layer: &str, kinds: &Kinds, features: &[Json], is_a_marker: &dyn Fn(&Marker) -> bool) -> Result<Outcome, String> {
+fn read(form: &Form, layer: &str, kinds: &Kinds, features: &[Json], once: bool, is_a_marker: &dyn Fn(&Marker) -> bool) -> Result<Outcome, String> {
     let meaning = form.meaning(layer).ok_or_else(|| format!("{layer} · {}", tr("geen betekenis voor deze laag", "no meaning for this layer")))?;
     let unproven = meaning.withheld(form);
     if form.delivery != form::Delivery::Objects {
@@ -1096,14 +1126,20 @@ fn objects_judging(form: &Form, layer: &str, kinds: &Kinds, features: &[Json], i
     let (meaning, markers) = read_here.as_ref().map_or((meaning, Vec::new()), |(meaning, markers)| (meaning, markers.clone()));
     let mut outcome = Outcome { unproven: unproven.iter().cloned().collect(), markers, ..Outcome::default() };
     let mut seen = BTreeSet::new();
-    let mut alike = BTreeSet::new();
+    let numbers = numbers_of_the_supplier(meaning, features);
+    let mut told = BTreeSet::new();
+    let mut told_but_for_the_number = BTreeSet::new();
     for (row, feature) in features.iter().enumerate() {
         match thing(meaning, form.personal, &unproven, kinds, row, feature, &mut outcome, || super::fetch::kept(form, layer, feature)) {
             Ok(thing) => {
-                if !alike.insert(sameness(&thing)) {
+                let own = super::fetch::own_id(feature);
+                if once && !told.insert((own.clone(), told_as(feature, |_| true))) {
                     outcome.copies += 1;
                     outcome.no_start.remove(&row);
                     continue;
+                }
+                if once && !told_but_for_the_number.insert(told_as(feature, |name| !numbers.contains(name))) {
+                    outcome.apart_by_number += 1;
                 }
                 if let Some(id) = &thing.identifier {
                     if !seen.insert(id.clone()) {

@@ -455,6 +455,11 @@ impl Old {
     fn number_lost(&self) -> bool {
         self.recorded.is_some() && self.supplied.identifier.is_none()
     }
+
+    fn shown_name(&self, form: &Form, layer: &str) -> Option<String> {
+        let properties: serde_json::Map<String, Json> = form.meaning(layer)?.identifier.iter().cloned().zip(self.identifier_parts.iter().cloned()).collect();
+        meaning::shown_name(form, layer, &json!({"properties": properties}))
+    }
 }
 
 fn numbers_under_another_name(olds: &mut [Old], now: &Now, identifier: &[String], tolerance: f64) {
@@ -573,7 +578,7 @@ fn olds(here: &Here, now: &Form, members: &[usize], layer: &str, site: &Site, fa
         let crs = header.map(|h| h.crs.as_str()).filter(|c| !c.is_empty()).unwrap_or(fallback_crs);
         let transform = form.placing(layer, &Placement::default(), crs.into(), &site.crs)?;
         let features: Vec<Json> = list.iter().map(|(_, f)| serde_json::from_str(f).unwrap_or(Json::Null)).collect();
-        let outcome = meaning::objects(form, layer, &form.kinds, &features)?;
+        let outcome = meaning::of_each_row(form, layer, &form.kinds, &features)?;
         for thing in outcome.things {
             let i = list[thing.row].0;
             let r = here.things[i].record.as_ref().ok_or("record")?;
@@ -974,7 +979,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 let placement = Placement::start();
                 let transform = form.placing(layer, &placement, crs::Served { crs: &crs_new, stored: stored.as_deref() }, &site.crs).map_err(|e| format!("{form_id} · {crs_new} · {e}"))?;
                 let read_from: Vec<&Json> = outcome.things.iter().map(|t| &kept[t.row]).collect();
-                let rounded = Rounded::of(&read_from, &crs_new, &|i| outcome.things[i].identifier.clone().or_else(|| meaning::id(&read_from[i]["id"])));
+                let rounded = Rounded::of(&read_from, &crs_new, &|i| meaning::shown_name_or_id(&form, layer, read_from[i]));
                 transform.rounded_to(rounded.metres);
                 let mut news = Vec::with_capacity(outcome.things.len());
                 for t in &mut outcome.things {
@@ -1244,9 +1249,9 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                     items.push(Item::of(What::LeftOut, Some(t.id), None, &r.kind, source, own_work(r)));
                 } else if let Some((s, reason)) = source.as_deref().and_then(|s| unreadable.get_key_value(s)) {
                     told_as_unread.insert(s);
-                    unread.push(format!("{s} ({reason})"));
-                } else if let Some(s) = source.as_ref().filter(|s| why_not.is_empty() && unasked.contains(*s)) {
-                    not_asked.push(s.clone());
+                    unread.push(format!("{} ({reason})", old_list[i].shown_name(&form, layer).unwrap_or_else(|| t.id.to_string())));
+                } else if source.as_ref().is_some_and(|s| why_not.is_empty() && unasked.contains(s)) {
+                    not_asked.push(old_list[i].shown_name(&form, layer).unwrap_or_else(|| t.id.to_string()));
                 } else if why_not.is_empty() {
                     items.push(Item::of(What::Gone, Some(t.id), None, &r.kind, source, the_users_work(t, r)));
                 } else {
@@ -1379,7 +1384,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 }
             }
             if !beyond.is_empty() {
-                let names: Vec<String> = beyond.iter().take(5).map(|&j| news[j].identifier.clone().unwrap_or_else(|| j.to_string())).collect();
+                let names: Vec<String> = beyond.iter().take(5).map(|&j| outcome.things[j].row).map(|row| meaning::named_or_row(meaning::shown_name(&form, layer, &kept_features[row]).as_deref(), row)).collect();
                 notes.push(format!("{form_id}: {}: {}: {}{}", tr("nieuw bij de bron maar zonder deel binnen het gebied, dus niet geplaatst", "new at the source but with no part inside the area, so not placed"), objects(beyond.len()), names.join("; "), if beyond.len() > names.len() { " …" } else { "" }));
                 items.retain(|it| !(it.what == What::New && it.new.is_some_and(|j| beyond.contains(&j))));
             }
@@ -2147,11 +2152,15 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
             origin.more = place::origin_details(&g.form, &g.layer, &g.features[g.things[j].row], &g.things[j]);
         }
     }
+    let followed = if whole { Vec::new() } else { columns_behind_the_taken(g, j, it, &r, |property| choice.property(named, property)) };
+    for (column, value) in &followed {
+        r.replace_source_column(column, value.as_ref());
+    }
     r.leave_out_columns_that_do_not_fit(id, &kind)?;
     if reshape || take_model {
         patch.push(Patch { property: change::SHAPE.into(), layer: Layer::Supplied, old: None, new: Some(Value::Text("source".into())) });
     }
-    if patch.is_empty() && !whole {
+    if patch.is_empty() && !whole && followed.is_empty() {
         return Ok(None);
     }
     r.rev += 1;
@@ -2240,6 +2249,18 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     layers.extend(vl);
     let row = take_row.then_some((gi, j));
     Ok(Some(Write { id, base_rev, record: Some(r), updates, adds, removes, layers, patch, row }))
+}
+
+fn columns_behind_the_taken(g: &Group, j: usize, it: &Item, r: &Record, chosen: impl Fn(&str) -> bool) -> Vec<(String, Option<Json>)> {
+    let Some(meaning) = g.form.meaning(&g.layer) else { return Vec::new() };
+    let (_, stands) = supplied(r);
+    let as_told = |property: &str| it.difference.properties.iter().find(|(name, ..)| name == property).is_none_or(|(_, _, new)| stands.get(property) == new.as_ref());
+    let now = place::source_columns(&g.form, &g.layer, &g.features[g.things[j].row], &g.things[j]);
+    let follows = |column: &String| {
+        let readers: Vec<&String> = meaning.properties.iter().filter(|(_, source)| source.from.as_ref() == Some(column)).map(|(property, _)| property).collect();
+        !meaning.keep.iter().flatten().any(|kept| kept == column) && readers.iter().any(|property| chosen(property)) && readers.iter().all(|property| as_told(property))
+    };
+    it.difference.columns.iter().map(|(column, ..)| column).filter(|column| follows(column)).map(|column| (column.clone(), now.get(column).cloned())).collect()
 }
 
 fn unset(r: &mut Record, property: &str, layer: Layer) -> Option<Value> {

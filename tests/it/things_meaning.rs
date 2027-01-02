@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use serde_json::Value as Json;
+use serde_json::{json, Value as Json};
 
 use open_infra::datum::Datum;
 use open_infra::sources::form::Form;
@@ -112,7 +112,7 @@ fn values_at_a_line_end_wait_for_the_form_to_prove_where_the_line_starts() {
 
     let mut said: Json = serde_json::from_str(&text).unwrap();
     said["meaning"]["start"] = Json::from("last_vertex");
-    said["meaning"]["evidence"]["start"] = serde_json::json!({"says": "Sewer Gravity Pipe", "at": "layer"});
+    said["meaning"]["evidence"]["start"] = json!({"says": "Sewer Gravity Pipe", "at": "layer"});
     let turned = place(&Form::parse(&said.to_string(), &kinds).unwrap());
     let reversed = one(&turned, "P01025");
     let ends = |t: &Thing| match t.parts.as_slice() {
@@ -143,14 +143,63 @@ fn a_standard_egg_shaped_sewer_has_the_area_of_the_design_tables() {
 }
 
 #[test]
+fn objects_at_one_place_are_one_object_only_when_the_supplier_told_exactly_the_same() {
+    let kinds = Kinds::shipped().unwrap();
+    let form = Form::parse(&read("lyon-trees.json"), &kinds).unwrap();
+    let samples: Json = serde_json::from_str(&read("samples/lyon-trees.json")).unwrap();
+    let told = |column: &str, value: Json| {
+        let mut row = samples["features"][0].clone();
+        row["id"] = Json::Null;
+        row["properties"]["identifiant"] = Json::Null;
+        row["properties"][column] = value;
+        row
+    };
+    let tree = told("gid", 1.into());
+    let read = |rows: &[Json]| {
+        let outcome = meaning::objects(&form, &form.layers[0].name, &kinds, rows).unwrap();
+        (outcome.things.len(), outcome.copies, outcome.apart_by_number)
+    };
+    assert_eq!(read(&[tree.clone(), tree.clone()]), (1, 1, 0), "a row sent twice is one object");
+    assert_eq!(read(&[tree.clone(), told("localisation", "Trottoir".into())]), (2, 0, 0), "a column that is not drawn tells two objects apart");
+    assert_eq!(read(&[tree, told("gid", 2.into())]), (2, 0, 1), "two numbers are two objects, and the report tells it");
+}
+
+#[test]
+fn a_building_keeps_its_surfaces_when_the_supplier_does_not_say_what_the_levels_are_relative_to() {
+    let kinds = Kinds::shipped().unwrap();
+    let surfaces = |highest: Option<&str>, lowest: Option<&str>| {
+        let mut form: Json = serde_json::from_str(&read("invented-buildings.json")).unwrap();
+        let level = |from: &str, datum: Option<&str>| match datum {
+            Some(datum) => json!({"from": from, "unit": "ft", "datum": datum}),
+            None => json!({"from": from, "unit": "ft"}),
+        };
+        form["meaning"]["properties"] = json!({"highest_level": level("body.highest", highest), "lowest_level": level("body.lowest", lowest)});
+        form["meaning"]["evidence"] = json!({});
+        form["personal"] = json!(true);
+        form.as_object_mut().unwrap().remove("check");
+        let form = Form::parse(&form.to_string(), &kinds).unwrap();
+        let mut row = serde_json::from_str::<Json>(&read("samples/invented-buildings.json")).unwrap()["features"][0].clone();
+        row["properties"]["body.highest"] = json!(20.0);
+        row["properties"]["body.lowest"] = json!(10.0);
+        row["body"] = json!({"roof": [[[[0.0, 0.0, 20.0], [1.0, 0.0, 20.0], [1.0, 1.0, 10.0]]]]});
+        let outcome = meaning::objects(&form, "0", &kinds, &[row]).unwrap();
+        outcome.things[0].body.as_ref().map(|body| body.datum)
+    };
+    let navd88 = Some(Datum::known(5703));
+    assert_eq!(surfaces(None, None), Some(None), "the surfaces are drawn and no datum is made up");
+    assert_eq!(surfaces(None, Some("EPSG:5703")), Some(navd88));
+    assert_eq!(surfaces(Some("EPSG:5703"), None), Some(navd88));
+}
+
+#[test]
 fn a_marker_for_not_measured_never_becomes_a_level_unless_the_person_said_it_was_measured() {
     let kinds = Kinds::shipped().unwrap();
     let levels = |measured: &[f64]| {
-        let mut source = serde_json::json!({"from": "BOB", "unit": "m", "datum": "EPSG:5709"});
+        let mut source = json!({"from": "BOB", "unit": "m", "datum": "EPSG:5709"});
         if !measured.is_empty() {
-            source["measured"] = serde_json::json!(measured);
+            source["measured"] = json!(measured);
         }
-        let form = serde_json::json!({
+        let form = json!({
             "form": 1, "id": "own-manholes", "revision": 1, "personal": true, "own_file": true,
             "name": {"en": "Own manholes"}, "provider": "Own file", "subject": "utilities", "attribution": "",
             "technique": "file", "url": "own-manholes.csv", "layers": [{"name": "own-manholes"}],
@@ -161,7 +210,7 @@ fn a_marker_for_not_measured_never_becomes_a_level_unless_the_person_said_it_was
             }
         });
         let form = Form::parse(&form.to_string(), &kinds).unwrap_or_else(|e| panic!("{e:?}"));
-        let features: Vec<Json> = [("P1", "-0.75"), ("P2", "0"), ("P3", "-9999")].iter().enumerate().map(|(row, (id, level))| serde_json::json!({
+        let features: Vec<Json> = [("P1", "-0.75"), ("P2", "0"), ("P3", "-9999")].iter().enumerate().map(|(row, (id, level))| json!({
             "type": "Feature", "properties": {"Putnummer": id, "BOB": level},
             "geometry": {"type": "Point", "coordinates": [104800.0 + 4.0 * row as f64, 424800.0]}
         })).collect();

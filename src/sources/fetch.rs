@@ -592,6 +592,14 @@ pub struct Tally {
     pub whole: bool,
 }
 
+impl Field {
+    pub fn heading(&self) -> &str {
+        self.name.strip_suffix(WORD_OF_THE_CODE).unwrap_or(&self.name)
+    }
+}
+
+pub const WORD_OF_THE_CODE: &str = "@name";
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Offered {
     #[serde(skip)]
@@ -2016,6 +2024,7 @@ struct Run<'s> {
     whole_answer: Option<HashSet<String>>,
     answers: usize,
     sent_twice: bool,
+    reads_whole_file: bool,
     conflicts: BTreeSet<String>,
     duplicates: usize,
     joined: usize,
@@ -2097,6 +2106,11 @@ impl Run<'_> {
         };
         let (first, id) = (known.at, known.called.clone());
         let held = &mut self.features[first];
+        let another_row_of_the_file = self.reads_whole_file && known.answer == self.answers && *held == feature;
+        if another_row_of_the_file {
+            self.features.push(feature);
+            return format!("{number}\u{1e}row {}", self.features.len());
+        }
         let rounded_anew = known.answer != self.answers && crate::sources::city::is_the_same_but_for_rounding(held, &feature);
         if (*held == feature || rounded_anew) && !self.crowded.contains(&number) {
             known.answer = self.answers;
@@ -2160,7 +2174,12 @@ impl Run<'_> {
             }
             None => {
                 if self.conflicts.insert(number.clone()) {
-                    self.short.push(Short::Conflict { id: number.trim_start_matches(WITHOUT_ITS_NUMBER).replace('\u{1f}', "/") });
+                    let (form, layer) = (self.server.form, self.server.layer.name.as_str());
+                    let id = match meaning::identifier_of(form, layer, &feature) {
+                        Some(_) => meaning::named_or_row(meaning::shown_name(form, layer, &feature).as_deref(), first),
+                        None => number.trim_start_matches(WITHOUT_ITS_NUMBER).replace('\u{1f}', "/"),
+                    };
+                    self.short.push(Short::Conflict { id });
                 }
                 format!("{UNDER_A_USED_NUMBER}{feature}")
             }
@@ -2256,6 +2275,7 @@ impl Run<'_> {
         let divisible = depth < DEEPEST && session.divisible();
         let part = session.fetch(bbox, self.room()).told(self.server);
         self.north_first = session.north_first();
+        self.reads_whole_file = session.has_the_whole_layer();
         self.answers += 1;
         self.told.clear();
         let room_to_spare = part.end == End::All && part.features.len() < self.fullest;
@@ -2562,6 +2582,7 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         whole_answer: None,
         answers: 0,
         sent_twice: false,
+        reads_whole_file: false,
         conflicts: BTreeSet::new(),
         duplicates: 0,
         joined: 0,

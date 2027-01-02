@@ -20,7 +20,7 @@ use crate::sources::recognise::{self, Found};
 use crate::sources::rounded::{self, Rounded};
 use crate::sources::strict::Judged;
 use crate::sources::{apart, beyond, catalogue, draft, form_file, ground_draft, kind_help, meaning, measure, near, own_file, propose, series, store, strict, techniques};
-use crate::things::kinds::{everyday, tokens, Kind, Kinds, ValueType};
+use crate::things::kinds::{everyday, tokens, Kind, Kinds, Shape, ValueType};
 use crate::things::moment::{self, DateFrom};
 use crate::things::record::{Reason, Status};
 
@@ -1133,6 +1133,7 @@ fn answer_draft(id: &str, args: &Args) -> Result<Json, Failed> {
     };
     let in_a_saved_source = value == "no" && claim.contains(".missing.") && store::draft_at(id).is_err();
     let (form, path) = if in_a_saved_source { store::keep_as_measured(id, claim) } else { store::answer_draft(id, claim, value) }.map_err(failed)?;
+    let form = form.without_names_of_people();
     Ok(json!({
         "form": id, "personal": true, "file": path, "questions": form.questions,
         "meaning": form.meaning, "notice": form.terms_note(), "summary": super::personal::summary(&form),
@@ -1411,6 +1412,29 @@ fn kind_named<'a>(kinds: &'a Kinds, name: &str) -> Option<&'a Kind> {
     });
     let kind = matching.next()?;
     matching.next().is_none().then_some(kind)
+}
+
+fn another_shape(kind: &Kind, sample: &[Json]) -> Option<Failed> {
+    let drawn: Vec<&Json> = sample.iter().map(|feature| &feature["geometry"]).filter(|geometry| !geometry.is_null()).collect();
+    if drawn.is_empty() || drawn.iter().any(|geometry| meaning::fits(kind, geometry)) {
+        return None;
+    }
+    let told = |kind: &Kind| kind.name.get(draft::language()).or_else(|| kind.name.get("en")).cloned().unwrap_or_else(|| kind.kind.clone());
+    let called = |shape: Shape| match shape {
+        Shape::Point => tr("punten", "points"),
+        Shape::Line => tr("lijnen", "lines"),
+        Shape::Area => tr("vlakken", "areas"),
+        Shape::Surface => tr("een oppervlak", "a surface"),
+    };
+    let kinds = store::kinds();
+    let others: Vec<&Kind> = kinds.ids().iter().filter_map(|id| kinds.get(id)).filter(|other| drawn.iter().all(|geometry| meaning::fits(other, geometry))).collect();
+    let Some(shape) = others.first().map(|other| other.shape) else {
+        return Some(failed(crate::lang::tr_format!("Deze bron past niet bij «{0}»: die soort heeft {1} nodig.", "This source does not fit «{0}»: that kind needs {1}.", told(kind), called(kind.shape))));
+    };
+    let listed = others.iter().map(|other| told(other)).collect::<Vec<_>>().join(", ");
+    let message = crate::lang::tr_format!("Deze bron bevat {0}, maar «{1}» heeft {2} nodig. Wat wel past: {3}.",
+        "This source holds {0}, but «{1}» needs {2}. What does fit: {3}.", called(shape), told(kind), called(kind.shape), listed);
+    Some(Failed { message, data: json!({"kinds_that_fit": others.iter().map(|other| &other.kind).collect::<Vec<_>>()}) })
 }
 
 fn unknown_kind(kinds: &Kinds, name: &str) -> Failed {
@@ -1776,6 +1800,7 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind, whole: bool) {
             }
             !private
         });
+        super::columns::explained_beside(&mut fields, &d.sample);
         if d.sample.iter().any(|row| row.get(super::city::BODY).is_some()) {
             for field in &mut fields {
                 if let Some(alias) = super::city::measurement(&field.name) {
@@ -1970,10 +1995,17 @@ pub(super) fn licence(form: &mut Form, about: Option<&Json>, described: &Offered
             return;
         }
     }
-    let words = sentences(&described.said, &["licen", "creative commons", "cc-by", "cc by", "public domain", "odbl"]);
+    const LONGEST_STATEMENT: usize = 200;
+    const NAMES: &[&str] = &["licen", "creative commons", "cc-by", "cc by", "public domain", "odbl"];
+    let readable_lines = described.said.lines().map(plain_text).collect::<Vec<_>>().join("\n");
+    let words: Vec<String> = sentences(&readable_lines, NAMES).into_iter().filter(|shown| shown.chars().count() <= LONGEST_STATEMENT && NAMES.iter().any(|name| starts_a_word(&shown.to_lowercase(), name))).collect();
     if let [text] = words.as_slice() {
         form.terms = Some(form::Terms { read: vec![form.url.clone()], applies: vec![Evidence::words(text, "layer")], ..Default::default() });
     }
+}
+
+fn plain_text(text: &str) -> String {
+    readable(&readable(text)).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub(super) fn terms_seen(described: &Offered, owner: &OwnerSays, dataset: Option<&Listing>) -> Json {
@@ -2303,6 +2335,9 @@ pub(super) fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, can
         let there = around(described.objects_in).map(|area| format!(" {} {}.", tr("Objecten liggen bijvoorbeeld in", "There are objects in, for example,"), as_given(&area))).unwrap_or_default();
         return Err(Failed { message: format!("{why} {}{there}", tr("Geef met AREA=… een gebied waar objecten liggen: het formulier wordt uit een voorbeeld geschreven.", "Give an area with objects by AREA=…: the form is written from a sample.")), data: json!({"area": area, "extent": described.extent}) });
     }
+    if let Some(refusal) = another_shape(&kind, &delivery.features) {
+        return Err(refusal);
+    }
     if let Some(short) = delivery.short.iter().find(|s| matches!(s, fetch::Short::Failed { error: fetch::Fault::Axes(_) })) {
         form.questions.push(question("axis_order", short.says(), Vec::new()));
     }
@@ -2352,6 +2387,7 @@ pub(super) fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, can
         preview.much = super::draft_copy::much();
         return Ok(json!({"form": form.id, "sample":{"complete": whole}}));
     }
+    let form = form.without_names_of_people();
     let fields: Vec<Json> = described.fields.iter().filter(|f| form.draft_columns.get(&f.name).is_none_or(|c| c.selectable(&f.name))).map(|f| {
         let seen = if form.personal { Vec::new() } else { draft::distinct(&sample, &f.name, &[]) };
         json!({"name": f.name, "alias": f.alias, "description": f.description, "number": f.number, "values": f.values.iter().take(if form.personal { 0 } else { 30 }).collect::<Vec<_>>(), "sample": seen.iter().take(8).collect::<Vec<_>>()})
