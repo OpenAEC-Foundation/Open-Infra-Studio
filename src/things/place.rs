@@ -1013,7 +1013,7 @@ fn earlier_deliveries() -> Result<HashMap<Uuid, originals::Header>, String> {
     Ok(out)
 }
 
-fn here(doc: &CadDocument, form: &Form, other_revisions: &[Form], earlier: &HashMap<Uuid, originals::Header>, drawn: &copies::Drawn) -> Result<Here, String> {
+fn here(doc: &CadDocument, form: &Form, leaving_people_out: &HashSet<&str>, other_revisions: &[Form], earlier: &HashMap<Uuid, originals::Header>, drawn: &copies::Drawn) -> Result<Here, String> {
     let ours = supplier(&form.url);
     let same_file: HashSet<&str> = earlier.values().map(|h| h.form.as_str()).filter(|_| own_file::is_name(&form.url)).filter(|other| drawn.form(other).is_some_and(|other| own_file::read_the_same(form, other))).collect();
     let same_supplier = |h: &originals::Header| supplier(&h.address) == ours && (!own_file::is_name(&form.url) || same_file.contains(h.form.as_str()));
@@ -1024,12 +1024,11 @@ fn here(doc: &CadDocument, form: &Form, other_revisions: &[Form], earlier: &Hash
     for e in doc.entities() {
         if let Some(Read::Thing(r)) = record::of(e) {
             let kind = without_revision(&r.kind).to_string();
-            let with_people_in_it = people::kept_in(&r);
             if let Some(o) = r.origin.filter(same) {
                 let saved = (o.delivery, o.row);
                 found.kinds.insert(saved, kind.clone());
                 found.contents.entry((kind.clone(), o.layer.clone(), o.content)).or_default().push(saved);
-                if with_people_in_it {
+                if leaving_people_out.contains(o.layer.as_str()) {
                     with_people.entry(o.delivery).or_default().push(((kind.clone(), o.layer.clone()), o.row));
                 }
                 if another_revision(&o.form, form) {
@@ -1093,7 +1092,8 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     }
     let earlier = earlier_deliveries()?;
     let doc = bridge::view_once_free().ok_or_else(unavailable)?;
-    let here = here(&doc, &p.form, &p.other_revisions, &earlier, &drawn)?;
+    let leaving_people_out = p.deliveries.iter().filter(|d| d.report["omitted_values"].is_array()).map(|d| d.header.layer.as_str()).collect();
+    let here = here(&doc, &p.form, &leaving_people_out, &p.other_revisions, &earlier, &drawn)?;
     let elsewhere = super::update::placed_by_another_conversion(&doc, &earlier)?;
     let layers_here: HashSet<String> = doc.layers.iter().map(|l| l.name.to_ascii_uppercase()).collect();
     let standing: Vec<(Handle, Standing)> = spots::standing_in(&doc).collect();

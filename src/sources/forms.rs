@@ -2023,11 +2023,11 @@ pub(super) fn terms_seen(described: &Offered, owner: &OwnerSays, dataset: Option
     documents.sort();
     documents.dedup();
     json!({
-        "words": sentences(&said, LICENCE_WORDS),
+        "words": sentences(&super::people::without_sentences_on_people(&said), LICENCE_WORDS),
         "documents": documents,
-        "portal": owner.portal,
-        "item": owner.item,
-        "dataset": about,
+        "portal": super::people::said_without_people(json!(owner.portal)),
+        "item": super::people::said_without_people(json!(owner.item)),
+        "dataset": super::people::said_without_people(json!(about)),
         "asked": {
             "commercial": "may a customer use it in commercial work?",
             "automated": "may it be read by software, including AI?",
@@ -2401,7 +2401,7 @@ pub(super) fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, can
         "summary": super::personal::summary(&form),
         "personal": form.personal, "notice": form.terms_note(),
         "meaning": form.meaning,
-        "layer": {"name": described.name, "title": described.title, "description": described.description, "crs": described.crs, "extent": described.extent.map(globe::rolled), "links": pages_of(&said)},
+        "layer": {"name": described.name, "title": described.title, "description": super::people::said_without_people(json!(described.description)), "crs": described.crs, "extent": described.extent.map(globe::rolled), "links": pages_of(&said)},
         "terms_first": terms_seen(&described, &owner, dataset.as_ref()),
         "fields": fields,
         "sample": {"area": area, "count_at_supplier": count, "fetched": n, "complete": whole, "rows": sample.iter().take(if form.personal { 0 } else { 5 }).map(|f| f["properties"].clone()).collect::<Vec<_>>()},

@@ -7,7 +7,6 @@ use super::form::{Form, OWN_ID};
 use crate::lang::tr_format;
 use crate::things::kinds::tokens;
 use crate::things::place::hash_of;
-use crate::things::record::{Record, Value};
 
 const COUNTRY_CODES: &[u16] = &[
     1, 7, 20, 27, 30, 31, 32, 33, 34, 36, 39, 40, 41, 43, 44, 45, 46, 47, 48, 49, 51, 52, 53, 54, 55, 56, 57, 58, 60, 61, 62, 63, 64, 65, 66, 81, 82, 84, 86, 90, 91, 92, 93, 94, 95, 98,
@@ -138,7 +137,7 @@ const NO_PERSON: &[&str] = &[
     "gemeinde", "landkreis", "kreis", "amt", "land", "verband", "ville", "commune", "departement", "region", "syndicat", "metropole", "societe", "bv", "nv", "vof", "ltd", "llc", "inc", "plc",
     "gmbh", "ag", "sa", "sas", "water", "energy", "energie", "gas", "electric", "electricity", "power", "network", "networks", "netwerk", "netbeheer", "rail", "railway", "telecom", "wasser",
     "netz", "netze", "eau", "eaux", "stadtwerke", "public", "national", "royal", "university", "school", "church", "private", "unknown", "onbekend", "weg", "straat", "street", "road", "pipe",
-    "leiding", "put",
+    "leiding", "put", "data", "team", "office", "desk", "helpdesk", "support", "survey", "information", "centre", "center", "institute", "bureau", "afdeling", "dienst",
 ];
 const BEFORE_A_STREET_NAME: &[&str] = &["rue", "place", "avenue", "boulevard", "allee", "quai", "square", "impasse", "chemin", "pont", "ecole", "via", "piazza", "calle", "plaza"];
 const STREETS: &[&str] = &["avenue", "lane", "drive", "square", "bridge", "crescent", "park"];
@@ -217,6 +216,73 @@ pub(super) fn hide_phones_and_names(rows: &mut [Json]) {
     }
 }
 
+const GENERAL_MAILBOXES: &[&str] = &[
+    "info", "information", "contact", "kontakt", "data", "opendata", "geodata", "gis", "geo", "support", "help", "helpdesk", "service", "servicedesk", "klantenservice", "office", "mail", "licence",
+    "license", "licensing", "copyright", "webmaster", "post", "poststelle", "admin", "enquiries", "inquiries",
+];
+const LEFT_OUT: &str = "[…]";
+
+fn only_general_mailboxes(sentence: &str) -> bool {
+    sentence.split(|c: char| c.is_whitespace() || "<>\"'():;,".contains(c)).filter(|word| has_address(word)).all(|address| {
+        address.split('@').next().is_some_and(|mailbox| tokens(mailbox).iter().any(|word| GENERAL_MAILBOXES.contains(&word.as_str())))
+    })
+}
+
+fn has_phone_beside_a_phone_word(sentence: &str) -> bool {
+    let told = sentence.split(|c: char| !c.is_alphabetic()).any(|word| PHONE_WORDS.contains(&tokens(word).concat().as_str()));
+    told && sentence.match_indices(" 0").any(|(at, _)| has_phone(&format!("tel{}", &sentence[at..])))
+}
+
+fn reaches_a_person(sentence: &str) -> bool {
+    has_address(sentence) && !only_general_mailboxes(sentence) || has_phone_or_name(sentence) || has_phone_beside_a_phone_word(sentence)
+}
+
+fn sentences(text: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    for (at, mark) in text.match_indices(['.', '!', '?', '\n']) {
+        let after = at + mark.len();
+        let last = text[from..at].split_whitespace().next_back().unwrap_or_default();
+        let abbreviated = mark == "." && (TITLES.contains(&last) || DEGREES.contains(&last) || last.chars().count() <= 1 || is_initials(&format!("{last}.")) || PHONE_WORDS.contains(&last.to_lowercase().as_str()));
+        if mark == "\n" || text[after..].starts_with(|c: char| c.is_whitespace() || c == '<') && !abbreviated {
+            found.push(&text[from..after]);
+            from = after;
+        }
+    }
+    found.push(&text[from..]);
+    found
+}
+
+pub(super) fn without_sentences_on_people(text: &str) -> String {
+    sentences(text).into_iter().map(|sentence| {
+        if !reaches_a_person(sentence) { return sentence.to_owned(); }
+        let lead = &sentence[..sentence.len() - sentence.trim_start().len()];
+        format!("{lead}{LEFT_OUT}{}", if sentence.ends_with('\n') { "\n" } else { "" })
+    }).collect()
+}
+
+pub(super) fn said_without_people(mut said: Json) -> Json {
+    match &mut said {
+        Json::String(text) => *text = without_sentences_on_people(text),
+        Json::Array(values) => values.iter_mut().for_each(|value| *value = said_without_people(value.take())),
+        Json::Object(fields) => fields.values_mut().for_each(|value| *value = said_without_people(value.take())),
+        _ => {}
+    }
+    said
+}
+
+pub(super) fn leave_out_of_terms(form: &mut Form) {
+    let Some(terms) = &mut form.terms else { return };
+    let before = terms.applies.len();
+    for step in terms.applies.iter_mut().chain(terms.evidence.values_mut()) {
+        step.says = without_sentences_on_people(&step.says);
+    }
+    terms.applies.retain(|step| step.says.contains(char::is_alphabetic));
+    if terms.applies.is_empty() && before > 0 {
+        form.terms = None;
+    }
+}
+
 const STANDS_FOR_AN_ADDRESS: &str = "address-";
 
 fn stands_for_an_address(id: &str) -> bool {
@@ -263,10 +329,4 @@ pub(crate) fn leave_out(form: &Form, layer: &str, rows: &mut [Json]) -> Vec<Stri
         }
     }
     notes
-}
-
-pub(crate) fn kept_in(record: &Record) -> bool {
-    record.origin.as_ref().and_then(|origin| origin.source.as_deref()).is_some_and(stands_for_an_address)
-        || record.source_columns().any(|(_, value)| tells_of_a_person(value))
-        || record.properties.values().flatten().any(|(_, value)| matches!(value, Value::Text(text) if has_address(text) || has_phone_or_name(text)))
 }

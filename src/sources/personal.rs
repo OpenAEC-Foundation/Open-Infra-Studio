@@ -221,6 +221,7 @@ fn local_references(form: &mut Form, project: Option<&Area>) {
 
 pub(super) fn prepare(form: &mut Form, sample: &[Json], project: &Area) {
     if !form.personal { return; }
+    super::people::leave_out_of_terms(form);
     if !form.draft_columns.is_empty() {
         form.draft_sample = form.check.as_mut().and_then(|check| check.sample.take());
     }
