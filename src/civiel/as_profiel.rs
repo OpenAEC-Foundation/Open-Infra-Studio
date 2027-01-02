@@ -2920,7 +2920,8 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
             }).collect::<Vec<_>>().join(" | ");
             let frame = if let Some(h) = axis_h {
                 let (al, h, _) = axis(&doc, Some(h))?;
-                containing.iter().rev().copied().find(|frame| made_for(frame, h, &al.name)).ok_or_else(|| tr_format!(
+                let own = section_of(&doc, h, &al.name).map(|own| own.common().handle);
+                containing.iter().copied().find(|frame| Some(frame.common().handle) == own).or_else(|| containing.iter().rev().copied().find(|frame| made_for(frame, h, &al.name))).ok_or_else(|| tr_format!(
                     "lijn {line} ligt niet in het lengteprofiel van {} (AS={}). Voor de as waar de lijn wel ligt: {}",
                     "line {line} is outside the long section of {} (AS={}). For the alignment containing the line, use {}",
                     al.name, super::api::handle_text(h), choices()
@@ -2935,11 +2936,11 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
         }
     };
     let place = Graph::of(frame)?;
-    if let Some(left) = drawn.as_ref().err().and(from).filter(|line| left_where_the_section_was(line, frame, &place)) {
+    if let Some(line) = from.zip(drawn.as_ref().err()).filter(|(line, points)| is_out_of_place(line, points, frame, &place)).map(|(line, _)| line) {
         return Err(tr_format!(
-            "lijn {} hoort bij de oude plaats van dit lengteprofiel: het is daarna verplaatst, de lijn niet. Verplaats de lijn eerst naar het lengteprofiel, of geef de punten met PVI=",
-            "line {} belongs to the old place of this long section: the section was moved after that, the line was not. First move the line to the long section, or give the points with PVI=",
-            super::api::handle_text(left.common().handle)
+            "ontwerplijn {} en dit lengteprofiel passen niet bij elkaar, dus haar stations en hoogten zijn er niet uit af te lezen. Geef de punten met PVI=, of teken een nieuwe lijn in het lengteprofiel en kies die",
+            "design line {} and this long section do not fit together, so its stations and levels cannot be read. Give the points with PVI=, or draw a new line in the long section and choose that one",
+            super::api::handle_text(line.common().handle)
         ));
     }
     let length = data_f64(frame, "lengte_m").ok_or_else(|| lacks("lengte_m"))?;
@@ -2976,9 +2977,22 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     Ok(tr_format!("Ontwerpprofiel {as_name}: {} PVI's, hellingen {} — {n} elementen.", "Design profile {as_name}: {} PVIs, grades {} — {n} elements.", pvis.len(), grades.join(" / ")))
 }
 
-fn left_where_the_section_was(line: &EntityType, frame: &EntityType, place: &Graph) -> bool {
-    let Some(pvis) = super::data_value(line, "ontwerpprofiel").and_then(|_| design_of(line).ok()) else { return false };
-    !place.holds(line, &pvis) && Graph::as_drawn(frame).is_ok_and(|was| was.holds(line, &pvis))
+fn is_out_of_place(line: &EntityType, drawn: &[XY], frame: &EntityType, place: &Graph) -> bool {
+    const STORED_TO_M: f64 = 1e-3;
+    let of_the_section = ["as_handle", "as"].iter().any(|key| super::data_value(line, key).is_some_and(|own| super::data_value(frame, key) == Some(own)));
+    let section_moved = Graph::as_drawn(frame).is_ok_and(|was| [was.x_nul, was.y_basis] != [place.x_nul, place.y_basis]);
+    if super::data_value(line, "ontwerpprofiel").is_none() || !of_the_section || !section_moved {
+        return false;
+    }
+    let stored = super::data_value(line, DESIGN_POINTS).or_else(|| super::data_value(line, POINTS_WITH_LENGTHS)).unwrap_or_default();
+    let point = |text: &str| {
+        let mut numbers = text.split(':').map(|number| number.parse::<f64>().ok());
+        Some(place.to(numbers.next()??, numbers.next()??))
+    };
+    let in_place = |end: Option<&XY>, belongs: Option<&str>| end.zip(belongs.and_then(point)).is_some_and(|(end, belongs)| {
+        (end[0] - belongs[0]).abs() <= STORED_TO_M * place.f && (end[1] - belongs[1]).abs() <= STORED_TO_M * place.v * place.f
+    });
+    !in_place(drawn.first(), stored.split(';').next()) && !in_place(drawn.last(), stored.split(';').next_back())
 }
 
 fn lacks(key: &str) -> String {

@@ -4277,11 +4277,19 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
             return Err(tr("Geen vervangende rioolobjecten om te plaatsen.", "No replacement sewer entities to add.").into());
         }
         let mut profile = Out::default();
-        let old_profiles = if view.frames.is_empty() { Vec::new() } else { view.profiles };
-        let profiles = view.frames.into_iter().try_for_each(|frame| {
+        let places: Result<Vec<XY>, String> = view.frames.iter().map(|frame| frame.stands_at(&g.net.naam)).collect();
+        let (frames, old_profiles) = match places {
+            Ok(places) if !places.is_empty() => (view.frames.into_iter().zip(places).collect(), view.profiles),
+            Ok(_) => (Vec::new(), Vec::new()),
+            Err(why) => {
+                warnings.push(t!("het lengteprofiel is niet opnieuw getekend: {}", "the length profile was not drawn again: {}", why));
+                (Vec::new(), Vec::new())
+            }
+        };
+        let profiles = frames.into_iter().try_for_each(|(frame, place)| {
             let path = frame.path(&g.net, |name| g.net.putten.iter().position(|p| p.naam == name), &mut warnings)?;
             let whole = w.status.filter(|_| w.leiding.is_none() && w.put.is_none() && w.traject.is_none());
-            draw_profile(&ctx, &g.net, &path, &mut ground, exaggeration.or(frame.exaggeration), Some(frame.stands_at(&g.net.naam)?), whole.or(frame.status), &mut profile).map(|_| ())
+            draw_profile(&ctx, &g.net, &path, &mut ground, exaggeration.or(frame.exaggeration), Some(place), whole.or(frame.status), &mut profile).map(|_| ())
         });
         if let Err(why) = profiles {
             skipped.push(not_updated(&g.net.naam, &why));
@@ -4572,9 +4580,10 @@ impl ProfileFrame {
             Ok([x, y]) => Ok([self.at[0] + x, self.at[1] + y]),
             Err(place) => {
                 let [x, y] = bridge::from_drawing(place);
+                let route: String = [("VAN", &self.van), ("NAAR", &self.naar)].iter().filter(|(_, put)| !put.is_empty()).map(|(key, put)| format!(" {key}={}", api::quoted(put))).collect();
                 Err(t!(
-                    "het kader van het lengteprofiel van {} is verplaatst, maar de lijnen erin niet. Teken het eerst opnieuw op de goede plaats: CIV_SEWER_PROFILE RIOOL={} PLAATS={x:.3},{y:.3}",
-                    "the frame of the length profile of {} was moved, but the lines in it were not. First draw it again at the right place: CIV_SEWER_PROFILE RIOOL={} PLAATS={x:.3},{y:.3}",
+                    "het kader van het lengteprofiel van {} is verplaatst, maar de lijnen erin niet. Teken het opnieuw op de goede plaats: CIV_SEWER_PROFILE RIOOL={}{route} PLAATS={x:.3},{y:.3}",
+                    "the frame of the length profile of {} was moved, but the lines in it were not. Draw it again at the right place: CIV_SEWER_PROFILE RIOOL={}{route} PLAATS={x:.3},{y:.3}",
                     naam, api::quoted(naam)
                 ))
             }
