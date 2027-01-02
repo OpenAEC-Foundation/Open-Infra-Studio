@@ -200,7 +200,12 @@ fn apply(t: &Option<Transform>, v: &mut [[f64; 3]]) {
     }
 }
 
-fn families<'a>(doc: &'a Doc<'_>, out: &mut Wholes) -> Vec<Vec<&'a str>> {
+struct Member<'a> {
+    id: &'a str,
+    body: bool,
+}
+
+fn families<'a>(doc: &'a Doc<'_>, out: &mut Wholes) -> Vec<Vec<Member<'a>>> {
     #[derive(Deserialize, Default)]
     #[serde(default)]
     struct Links {
@@ -236,6 +241,7 @@ fn families<'a>(doc: &'a Doc<'_>, out: &mut Wholes) -> Vec<Vec<&'a str>> {
     let mut families = Vec::new();
     for root in roots.chain(0..ids.len()) {
         if seen[root] { continue; }
+        let building = matches!(links[root].kind.as_str(), "Building" | "BuildingPart");
         let mut pending = vec![root];
         let mut members = Vec::new();
         while let Some(i) = pending.pop() {
@@ -243,7 +249,8 @@ fn families<'a>(doc: &'a Doc<'_>, out: &mut Wholes) -> Vec<Vec<&'a str>> {
             if matches!(links[i].kind.as_str(), "BuildingRoom" | "BuildingFurniture") {
                 out.interior(&links[i].kind, ids[i]);
             } else {
-                members.push(ids[i]);
+                let body = !building || matches!(links[i].kind.as_str(), "Building" | "BuildingPart" | "");
+                members.push(Member { id: ids[i], body });
             }
             pending.extend(children[i].iter().rev().copied());
         }
@@ -256,32 +263,38 @@ fn read_wholes(doc: &Doc, out: &mut Wholes, unread: &mut Vec<String>) {
     let groups = families(doc, out);
     let results = crate::parallel::map(&groups, |group| {
         let mut failed = Vec::new();
-        let mut members = group.iter().filter_map(|&id| {
-            match serde_json::from_str::<Value>(doc.objects[id].get()) {
-                Ok(value) if value.is_object() => Some((id, value)),
-                _ => { failed.push(id.to_owned()); None }
+        let mut members = Vec::with_capacity(group.len());
+        for member in group {
+            match serde_json::from_str::<Value>(doc.objects[member.id].get()) {
+                Ok(value) if value.is_object() => members.push((member, value)),
+                _ if member.body => return (None, vec![group[0].id.to_owned()]),
+                _ => failed.push(member.id.to_owned()),
             }
-        }).collect::<Vec<_>>();
-        let Some((id, root)) = members.first_mut() else { return (None, failed) };
+        }
+        let (first, root) = &mut members[0];
         if root["type"] == "CityObjectGroup" && shapes(root).next().is_none() { return (None, failed); }
         let theme = match root["type"].as_str() {
             Some("BuildingInstallation" | "BuildingConstructiveElement")
                 if root["parents"].as_array().is_some_and(|parents| !parents.is_empty()) => Some(super::citygml::Theme::Building),
             kind => kind.map(theme_of),
         };
-        let mut found = Whole { id: (*id).into(), theme, ..Whole::default() };
+        let mut found = Whole { id: first.id.into(), theme, ..Whole::default() };
         if let Some(Value::Object(attributes)) = root.get_mut("attributes").map(Value::take) {
             found.attributes = attributes;
         }
         let best = |o: &Value| shapes(o).map(lod_rank).fold(0.0, f64::max);
         let root = best(&members[0].1);
-        let highest_part = members[1..].iter().map(|(_, o)| best(o)).fold(0.0, f64::max);
-        for (i, (id, object)) in members.iter().enumerate() {
-            let body = if i == 0 { root >= highest_part } else { highest_part >= root };
+        let highest_part = members[1..].iter().filter(|(m, _)| m.body).map(|(_, o)| best(o)).fold(0.0, f64::max);
+        for (i, (member, object)) in members.iter().enumerate() {
+            let use_surfaces = if i == 0 { root >= highest_part } else { !member.body || highest_part >= root };
             let level = best(object);
-            let selected = shapes(object).filter(|g| lod_rank(g) < 1.0 || body && lod_rank(g) == level);
-            let shapes = selected.map(|g| surfaces_of(id, g, &doc.vertices).map(|faces| (g, faces))).collect::<Result<Vec<_>, _>>();
-            let Ok(shapes) = shapes else { failed.push((*id).into()); continue };
+            let selected = shapes(object).filter(|g| lod_rank(g) < 1.0 || use_surfaces && lod_rank(g) == level);
+            let shapes = selected.map(|g| surfaces_of(member.id, g, &doc.vertices).map(|faces| (g, faces))).collect::<Result<Vec<_>, _>>();
+            let Ok(shapes) = shapes else {
+                if member.body { return (None, vec![found.id]); }
+                failed.push(member.id.into());
+                continue;
+            };
             for (g, surfaces) in shapes {
                 if lod_rank(g) < 1.0 {
                     found.footprint.extend(surfaces.into_iter().map(|(_, rings)| rings));
@@ -292,8 +305,7 @@ fn read_wholes(doc: &Doc, out: &mut Wholes, unread: &mut Vec<String>) {
                 }
             }
         }
-        let missing = found.surfaces.is_empty() && found.footprint.is_empty() && failed.contains(&found.id);
-        ((!missing).then_some(found), failed)
+        (Some(found), failed)
     });
     for (found, failed) in results {
         out.objects.extend(found);

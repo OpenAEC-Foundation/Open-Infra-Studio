@@ -2051,7 +2051,7 @@ impl Session for Download<'_> {
                 if let Source::City { unread_ids, .. } = &self.opening.opened.source {
                     let room = meaning::NAMED_AT_MOST.saturating_sub(nowhere.first.len());
                     nowhere.first.extend(unread_ids.iter().take(room).cloned());
-                    if self.server.form.meaning(&self.server.layer.name).is_some_and(|m| m.numbered_by_own_id()) {
+                    if self.server.form.meaning(&self.server.layer.name).is_some_and(|m| m.identifier == [OWN_ID]) {
                         nowhere.identifiers.extend(unread_ids.iter().cloned());
                         nowhere.rows += unread_ids.len() as u64;
                         unread -= unread_ids.len() as u64;
