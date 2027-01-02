@@ -296,6 +296,33 @@ fn carried(seg: &Seg, place: &dyn Fn(XY) -> Result<XY, String>) -> Result<Seg, S
     })
 }
 
+pub(crate) fn alignment_placed_by(e: &EntityType, f: f64, place: &dyn Fn(XY) -> Result<XY, String>) -> Result<EntityType, String> {
+    let (EntityType::LwPolyline(drawn), Some(was)) = (e, Alignment::from_entity(e)) else { return Err(crate::lang::tr("geen as", "no alignment").into()) };
+    let segs = was.segs.iter().map(|seg| carried(seg, place)).collect::<Result<Vec<_>, _>>()?;
+    let lengths: Vec<[f64; 2]> = was.segs.iter().zip(&segs).map(|(was, is)| [was.length() / f, is.length() / f]).collect();
+    let mut al = Alignment { segs, ..was };
+    for equation in &mut al.equations.list {
+        equation.s = along_the_new_line(&lengths, equation.s);
+    }
+    let (line, spirals) = al.clone().in_the_pieces_of(Some(e)).to_polyline_data(JOINED * f);
+    let changes = |key: &str| key == "lengte_m" || key == super::stationing::EQUATIONS || key == super::stationing::LINE || super::as_profiel::names_a_spiral(key);
+    let mut pairs: Vec<(&str, String)> = crate::object_data::fields(e).filter(|(key, _)| !changes(key)).map(|(key, value)| (key, value.to_owned())).collect();
+    pairs.push(("lengte_m", format!("{:.3}", al.length() / f)));
+    pairs.extend(spirals.iter().map(|(key, value)| (key.as_str(), value.clone())));
+    let mut placed = drawn.clone();
+    placed.vertices = line.vertices;
+    let equations = super::stationing::records_of(&al, &placed_without_data(&placed), &pairs)?;
+    pairs.extend(equations.iter().map(|(key, value)| (key.as_str(), value.clone())));
+    placed.common.extended_data.upsert_record(super::whole_record(&pairs)?);
+    Ok(EntityType::LwPolyline(placed))
+}
+
+fn placed_without_data(line: &ocs_plugin_api::host::codec::LwPolyline) -> ocs_plugin_api::host::codec::LwPolyline {
+    let mut line = line.clone();
+    line.common.extended_data = Default::default();
+    line
+}
+
 fn along_the_new_line(lengths: &[[f64; 2]], s: f64) -> f64 {
     let lengths: Vec<[f64; 2]> = lengths.iter().copied().filter(|[was, _]| *was > 0.0).collect();
     let (mut was_at, mut is_at) = (0.0, 0.0);

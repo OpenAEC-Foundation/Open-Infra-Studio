@@ -885,7 +885,7 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
     let opt = geoexport::Options { selection: None, left_out: Default::default(), layers: args.str("LAGEN").map(str::to_string), annotation: everything, round_trip: true, whole_things: settings::things() && !everything };
     let selection = flag("SELECTIE") || flag("SELECTION");
     let moved_into = args.str("STELSEL").map(str::to_string);
-    let command = civiel::api::split(cmd).into_iter().filter(|w| !w.to_uppercase().starts_with("STELSEL=") && !w.to_uppercase().starts_with("ID=")).map(|w| if w.contains(' ') { format!("\"{w}\"") } else { w }).collect::<Vec<_>>().join(" ");
+    let command = civiel::api::split(cmd).into_iter().filter(|w| !["STELSEL=", "ID="].iter().any(|key| w.to_uppercase().starts_with(key))).map(|w| civiel::api::quoted(&w)).collect::<Vec<_>>().join(" ");
     bridge::tell(host, &format!("[Open Infra] {} {} …", lang::tr("Exporteren naar", "Exporting to"), path.display()));
     bridge::spawn_command(move || {
         let run = || -> Result<String, String> {
@@ -895,13 +895,13 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
             if selection {
                 opt.selection = Some(bridge::selection()?.into_iter().collect());
             }
-            let mut elsewhere = civiel::herkomst::Elsewhere::find(&doc, &site, t.unit_factor, civiel::herkomst::DrawnTogether::read);
-            let confirmed = moved_into.as_deref().map(|system| elsewhere.confirm(system, &site)).transpose()?.flatten();
-            opt.left_out = elsewhere.place_not_known();
-            let of_other_systems = elsewhere.told(&doc, &site, t.unit_factor, &command, &|h| doc.get_entity(h).is_some_and(|e| opt.asks_for(e))) + &confirmed.map_or(String::new(), |said| format!(" {}{}.", said[..1].to_uppercase(), &said[1..]));
+            let mut elsewhere = civiel::herkomst::Elsewhere::find(&doc, &site, t.unit_factor, moved_into.as_deref(), civiel::herkomst::DrawnTogether::read)?;
             let to_convert = elsewhere.to_convert();
-            let carried = (!to_convert.is_empty()).then(|| geoexport::brought_into_the_project(&doc, &site, t.unit_factor, to_convert)).transpose()?;
-            let doc = carried.as_ref().unwrap_or(&doc);
+            let brought = (!to_convert.is_empty()).then(|| geoexport::brought_into_the_project(&doc, &site, t.unit_factor, to_convert)).transpose()?;
+            elsewhere.could_not_be_rebuilt(brought.iter().flat_map(|brought| &brought.not_rebuilt).copied());
+            opt.left_out = elsewhere.place_not_known();
+            let of_other_systems = elsewhere.told(&doc, &site, t.unit_factor, &command, &|h| doc.get_entity(h).is_some_and(|e| opt.asks_for(e)));
+            let doc = brought.as_ref().map_or(&doc, |brought| &brought.doc);
             let geoexport::Report { features: feats, things, hatches_left_out: left_out, kinds_left_out: kinds, unmarked_in_frames: unmarked } = geoexport::features_reporting(doc, &site, t.unit_factor, &opt)?;
             if feats.is_empty() && things.is_empty() {
                 return Err(lang::tr("niets om te exporteren (lege tekening, selectie of filter)", "nothing to export (empty drawing, selection or filter)").to_string() + &of_other_systems + &hatches_left_out(&left_out) + &kinds_left_out(&kinds));
