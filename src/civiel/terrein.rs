@@ -478,6 +478,7 @@ struct Selected<'a> {
     counted: Counts,
     zeros: LayerCounts<'a>,
     symbols: LayerCounts<'a>,
+    contours: LayerCounts<'a>,
     invalid_arcs: LayerCounts<'a>,
     invalid: usize,
 }
@@ -498,6 +499,10 @@ impl Selected<'_> {
         let mut report = String::new();
         if self.invalid > 0 {
             report += &tr_format!(" Onleesbare splines overgeslagen: {}.", " Skipped unreadable splines: {}.", self.invalid);
+        }
+        if !self.contours.is_empty() {
+            let (count, layers) = layer_counts(&self.contours);
+            report += &tr_format!(" Losse bogen en cirkels als hoogtelijn gebruikt: {count}. Lagen: {layers}.", " Used {count} separate arcs and circles as contours. Layers: {layers}.");
         }
         if !self.symbols.is_empty() {
             let (count, layers) = layer_counts(&self.symbols);
@@ -558,7 +563,7 @@ fn selected_heights<'a>(doc: &'a CadDocument, selection: &HashSet<Handle>, f: f6
             EntityType::Line(l) if !super::landmeten::is_cross(e) => [l.start, l.end].map(|v| [v.x, v.y, v.z]).into(),
             EntityType::Face3D(f) => [f.first_corner, f.second_corner, f.third_corner, f.fourth_corner].map(|v| [v.x, v.y, v.z]).into(),
             _ => {
-                let Some((points, _)) = super::grading::polyline(e, Some(tolerance)) else { continue };
+                let Some((points, _)) = super::grading::polyline(e, |r, sweep| (sweep / super::grading::arc_step(r, tolerance)).ceil() as usize) else { continue };
                 points
             }
         };
@@ -571,6 +576,9 @@ fn selected_heights<'a>(doc: &'a CadDocument, selection: &HashSet<Handle>, f: f6
             if !options.zero {
                 continue;
             }
+        }
+        if matches!(e, EntityType::Arc(_) | EntityType::Circle(_)) {
+            *out.contours.entry(&e.common().layer).or_default() += 1;
         }
         references.include(e);
         let middle = [0, 1].map(|i| (points.iter().map(|p| p[i]).sum::<f64>() / points.len() as f64 / f * 1000.0).round() as i64);

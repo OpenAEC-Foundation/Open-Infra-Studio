@@ -73,7 +73,7 @@ pub(super) fn arc_step(radius: f64, tolerance: f64) -> f64 {
     4.0 * (tolerance / (2.0 * radius)).sqrt().min(1.0).asin()
 }
 
-fn chords(v: &[(XY, f64, f64)], closed: bool, tolerance: Option<f64>) -> Vec<P3> {
+fn chords(v: &[(XY, f64, f64)], closed: bool, mut steps: impl FnMut(f64, f64) -> usize) -> Vec<P3> {
     let n = v.len();
     let segs = if closed { n } else { n.saturating_sub(1) };
     let mut out = Vec::new();
@@ -83,11 +83,8 @@ fn chords(v: &[(XY, f64, f64)], closed: bool, tolerance: Option<f64>) -> Vec<P3>
         if i < segs && bulge.abs() > 1e-9 {
             let (q, _, z2) = v[(i + 1) % n];
             let seg = Seg::from_bulge(p, q, bulge);
-            let step = match (&seg, tolerance) {
-                (Seg::Arc { r, .. }, Some(tol)) => arc_step(*r, tol),
-                _ => 5f64.to_radians(),
-            };
-            let k = ((4.0 * bulge.atan()).abs() / step).ceil().max(1.0) as usize;
+            let Seg::Arc { r, sweep, .. } = seg else { continue };
+            let k = steps(r, sweep.abs());
             for j in 1..k {
                 let t = j as f64 / k as f64;
                 let (c, _) = seg.at(seg.length() * t);
@@ -104,7 +101,7 @@ fn drawn_vertices<T>(vertices: &[T], flags: impl Fn(&T) -> u8) -> impl Iterator<
     vertices.iter().filter(move |v| !fitted || flags(v) & VertexFlags::SPLINE_CONTROL.bits() == 0)
 }
 
-pub(super) fn polyline(e: &EntityType, tolerance: Option<f64>) -> Option<(Vec<P3>, bool)> {
+pub(super) fn polyline(e: &EntityType, steps: impl FnMut(f64, f64) -> usize) -> Option<(Vec<P3>, bool)> {
     let (normal, pts, closed) = match e {
         EntityType::Polyline3D(p) => {
             let pts = drawn_vertices(&p.vertices, |v| v.flags as u8).map(|v| [v.position.x, v.position.y, v.position.z]).collect();
@@ -112,7 +109,7 @@ pub(super) fn polyline(e: &EntityType, tolerance: Option<f64>) -> Option<(Vec<P3
         }
         EntityType::LwPolyline(l) => {
             let vertices: Vec<_> = l.vertices.iter().map(|v| ([v.location.x, v.location.y], v.bulge, l.elevation)).collect();
-            (l.normal, chords(&vertices, l.is_closed, tolerance), l.is_closed)
+            (l.normal, chords(&vertices, l.is_closed, steps), l.is_closed)
         }
         EntityType::Polyline2D(p) => {
             let closed = p.flags.is_closed();
@@ -120,7 +117,7 @@ pub(super) fn polyline(e: &EntityType, tolerance: Option<f64>) -> Option<(Vec<P3
                 let z = if p.elevation != 0.0 { p.elevation } else { v.location.z };
                 ([v.location.x, v.location.y], v.bulge, z)
             }).collect();
-            (p.normal, chords(&vertices, closed, tolerance), closed)
+            (p.normal, chords(&vertices, closed, steps), closed)
         }
         _ => return None,
     };
@@ -140,7 +137,7 @@ pub(super) fn world_vertices(normal: ocs_plugin_api::host::codec::Vector3, pts: 
 pub fn line_of(e: &EntityType) -> Option<Line3> {
     let (mut pts, mut closed) = match e {
         EntityType::Line(l) => (vec![[l.start.x, l.start.y, l.start.z], [l.end.x, l.end.y, l.end.z]], false),
-        _ => polyline(e, None)?,
+        _ => polyline(e, |_, sweep| (sweep / 5f64.to_radians()).ceil() as usize)?,
     };
     let has_z = pts.iter().any(|p| p[2] != 0.0);
     pts.dedup_by(|a, b| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-9);
