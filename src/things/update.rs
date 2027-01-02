@@ -2147,11 +2147,15 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
             origin.more = place::origin_details(&g.form, &g.layer, &g.features[g.things[j].row], &g.things[j]);
         }
     }
+    let followed = if whole { Vec::new() } else { columns_behind_the_taken(g, j, it, &r, |property| choice.property(named, property)) };
+    for (column, value) in &followed {
+        r.replace_source_column(column, value.as_ref());
+    }
     r.leave_out_columns_that_do_not_fit(id, &kind)?;
     if reshape || take_model {
         patch.push(Patch { property: change::SHAPE.into(), layer: Layer::Supplied, old: None, new: Some(Value::Text("source".into())) });
     }
-    if patch.is_empty() && !whole {
+    if patch.is_empty() && !whole && followed.is_empty() {
         return Ok(None);
     }
     r.rev += 1;
@@ -2240,6 +2244,18 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     layers.extend(vl);
     let row = take_row.then_some((gi, j));
     Ok(Some(Write { id, base_rev, record: Some(r), updates, adds, removes, layers, patch, row }))
+}
+
+fn columns_behind_the_taken(g: &Group, j: usize, it: &Item, r: &Record, chosen: impl Fn(&str) -> bool) -> Vec<(String, Option<Json>)> {
+    let Some(meaning) = g.form.meaning(&g.layer) else { return Vec::new() };
+    let (_, stands) = supplied(r);
+    let as_told = |property: &str| it.difference.properties.iter().find(|(name, ..)| name == property).is_none_or(|(_, _, new)| stands.get(property) == new.as_ref());
+    let now = place::source_columns(&g.form, &g.layer, &g.features[g.things[j].row], &g.things[j]);
+    let follows = |column: &String| {
+        let readers: Vec<&String> = meaning.properties.iter().filter(|(_, source)| source.from.as_ref() == Some(column)).map(|(property, _)| property).collect();
+        !meaning.keep.iter().flatten().any(|kept| kept == column) && readers.iter().any(|property| chosen(property)) && readers.iter().all(|property| as_told(property))
+    };
+    it.difference.columns.iter().map(|(column, ..)| column).filter(|column| follows(column)).map(|column| (column.clone(), now.get(column).cloned())).collect()
 }
 
 fn unset(r: &mut Record, property: &str, layer: Layer) -> Option<Value> {
