@@ -2646,6 +2646,8 @@ fn changed_by_hand(line: &EntityType, pvis: &[Pvi], unit: f64, section_exaggerat
     own_exaggeration <= 0.0 || strays(line, pvis, &from_its_first_point, SLACK_M, SLACK_M * exaggeration)
 }
 
+const STORED_TO_M: f64 = 1e-3;
+
 fn strays(line: &EntityType, pvis: &[Pvi], place: &Graph, slack_along: f64, slack_on_paper: f64) -> bool {
     let EntityType::LwPolyline(line) = line else { return true };
     let (Some(first), Some(last), Some(end)) = (line.vertices.first(), line.vertices.last(), pvis.last()) else { return true };
@@ -2666,10 +2668,11 @@ fn strays(line: &EntityType, pvis: &[Pvi], place: &Graph, slack_along: f64, slac
     vertices.chain(bends).any(|(s, y)| (y - place.to(s, design_z(pvis, s))[1]).abs() > slack_on_paper * place.f)
 }
 
-fn kept_as_changed_by_hand(line: &EntityType, has_long_section: bool) -> String {
+fn kept_as_changed_by_hand(line: &EntityType, pvis: &[Pvi], section: Option<&Graph>) -> String {
     let handle = super::api::handle_text(line.common().handle);
     let axis = super::data_value(line, "as_handle").map(|h| format!(" AS={h}")).unwrap_or_default();
-    let take_over = match (lies_in_its_long_section(line), has_long_section) {
+    let is_read_right = section.is_some_and(|section| section.still_reads(line, pvis)) && lies_in_its_long_section(line);
+    let take_over = match (is_read_right, section.is_some()) {
         (true, _) => format!("CIV_DESIGN_PROFILE{axis} LIJN={handle}"),
         (false, true) => format!("CIV_DESIGN_PROFILE{axis} PVI=…"),
         (false, false) => tr_format!("CIV_LONG_PROFILE{axis} en daarna CIV_DESIGN_PROFILE{axis} PVI=…", "CIV_LONG_PROFILE{axis} and then CIV_DESIGN_PROFILE{axis} PVI=…"),
@@ -2988,7 +2991,6 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
 }
 
 fn is_out_of_place(line: &EntityType, drawn: &[XY], frame: &EntityType, place: &Graph) -> bool {
-    const STORED_TO_M: f64 = 1e-3;
     let of_the_section = ["as_handle", "as"].iter().any(|key| super::data_value(line, key).is_some_and(|own| super::data_value(frame, key) == Some(own)));
     let section_moved = Graph::as_drawn(frame).is_ok_and(|was| [was.x_nul, was.y_basis] != [place.x_nul, place.y_basis]);
     if super::data_value(line, "ontwerpprofiel").is_none() || !of_the_section || !section_moved {
@@ -3052,8 +3054,16 @@ impl Graph {
     }
 
     fn holds_all_of(&self, line: &EntityType, pvis: &[Pvi]) -> bool {
-        const STORED_TO_M: f64 = 1e-3;
         !strays(line, pvis, self, STORED_TO_M, STORED_TO_M * self.v)
+    }
+
+    fn still_reads(&self, line: &EntityType, pvis: &[Pvi]) -> bool {
+        let EntityType::LwPolyline(line) = line else { return false };
+        let drawn: Vec<XY> = line.vertices.iter().map(|v| [v.location.x, v.location.y]).collect();
+        let stands_at = |end: Option<&XY>, s: f64| end.is_some_and(|end| (end[0] - self.to(s, self.basis)[0]).abs() <= STORED_TO_M * self.f);
+        let on_the_design = |at: &&XY| (at[1] - self.to(0.0, design_z(pvis, (at[0] - self.x_nul) / self.f))[1]).abs() <= STORED_TO_M * self.v * self.f;
+        let an_end_in_place = [(drawn.first(), pvis.first()), (drawn.last(), pvis.last())].into_iter().any(|(end, pvi)| pvi.is_some_and(|pvi| stands_at(end, pvi.s)) && end.as_ref().is_some_and(on_the_design));
+        an_end_in_place && drawn.iter().filter(on_the_design).nth(1).is_some()
     }
 }
 
@@ -3081,7 +3091,7 @@ pub(super) fn supply_design(ctx: &Ctx, doc: &CadDocument, axis: Handle, (al, was
     if let Some((line, there)) = &here {
         let came_from_a_file = as_supplied(line);
         if came_from_a_file && changed_by_hand(line, there, ctx.f, frame.and_then(exaggeration_of)) {
-            return Ok(SuppliedDesign::ChangedByHandKept(kept_as_changed_by_hand(line, frame.is_some())));
+            return Ok(SuppliedDesign::ChangedByHandKept(kept_as_changed_by_hand(line, there, frame.and_then(|frame| Graph::of(frame).ok()).as_ref())));
         }
         let heights_alike = !heights.known() || super::heights::HeightReference::from_object(line) == *heights;
         let written_alike = (was.start - al.start).abs() < 1e-3 && super::stationing::same_equations(was, al) && super::data_value(line, "as").as_deref() == Some(al.name.as_str());
@@ -3136,7 +3146,7 @@ fn design_stands<'a>(doc: &'a CadDocument, axis: Handle, name: &str, edited: boo
     Ok(if place.holds(line, &pvis) {
         DesignStands::InItsSection
     } else if edited {
-        DesignStands::Unusable(kept_as_changed_by_hand(line, true))
+        DesignStands::Unusable(kept_as_changed_by_hand(line, &pvis, Some(&place)))
     } else {
         let left_behind = Graph::as_drawn(frame).is_ok_and(|was| was.holds_all_of(line, &pvis));
         let moved_itself = (!left_behind).then(|| how_to_go_on_with(line, name, frame, &place));
