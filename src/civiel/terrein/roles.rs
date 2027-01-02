@@ -216,6 +216,7 @@ pub(super) fn survey(
         }
     }
     let duplicates = observations.resolve(&mut points, f, options)?;
+    let plan = Plan::of(&points, f);
     for (source, index, point) in controls {
         sources.get_mut(source).unwrap().0[index].z = Some(points[point][2] / f);
     }
@@ -228,6 +229,11 @@ pub(super) fn survey(
             let mut line: Vec<_> = figure.points().into_iter().map(|p| p.map(|x| x * f)).collect();
             if figure.closed && line.len() >= 3 && line.first() != line.last() {
                 line.push(line[0]);
+            }
+            line.dedup_by_key(|p| Plan::millimetre(plan.at(*p)));
+            if line.len() < 2 {
+                singles += 1;
+                continue;
             }
             let name = format!(
                 "{}{} #{} ({})",

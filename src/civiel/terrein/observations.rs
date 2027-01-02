@@ -67,6 +67,10 @@ impl HeightOptions {
         })
     }
 
+    pub(super) fn survey_first(&self) -> bool {
+        self.rule.is_some()
+    }
+
     pub(super) fn external_note(&self) -> &'static str {
         if self.rule.is_none() {
             return "";

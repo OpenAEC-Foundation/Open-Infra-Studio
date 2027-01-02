@@ -560,7 +560,10 @@ fn ellipse_points(c: P3, major: [f64; 2], ratio: f64, start: f64, sweep: f64) ->
     }).collect()
 }
 
-fn to_world(normal: Vector3, pts: Vec<P3>) -> Vec<P3> {
+pub(crate) fn to_world(normal: Vector3, pts: Vec<P3>) -> Vec<P3> {
+    if normal == Vector3::UNIT_Z {
+        return pts;
+    }
     let m = Matrix3::arbitrary_axis(normal);
     pts.into_iter().map(|p| {
         let w = m * Vector3::new(p[0], p[1], p[2]);

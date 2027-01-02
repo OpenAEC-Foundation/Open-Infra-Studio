@@ -425,7 +425,7 @@ fn face_triangles(f: &Face3D) -> Vec<[P3; 3]> {
 
 pub fn points_from(doc: &CadDocument, selection: &HashSet<Handle>) -> Vec<P3> {
     let f = crate::gis::site::unit_factor_for_insunits(doc.header.insertion_units as i64);
-    selected_heights(doc, selection, f, false, &mut HeightReferences::default()).points
+    selected_heights(doc, selection, f, &HeightOptions::default(), &mut HeightReferences::default()).points
 }
 
 fn is_contour(layer: &str) -> bool {
@@ -478,9 +478,13 @@ fn drawn_vertices<T>(vertices: &[T], flags: impl Fn(&T) -> u8) -> impl Iterator<
     vertices.iter().filter(move |v| !fitted || flags(v) & VertexFlags::SPLINE_CONTROL.bits() == 0)
 }
 
-fn selected_heights<'a>(doc: &'a CadDocument, selection: &HashSet<Handle>, f: f64, zero: bool, references: &mut HeightReferences) -> Selected<'a> {
+fn selected_heights<'a>(doc: &'a CadDocument, selection: &HashSet<Handle>, f: f64, options: &HeightOptions, references: &mut HeightReferences) -> Selected<'a> {
     let mut out = Selected::default();
-    for e in doc.model_space_entities().filter(|e| selection.contains(&e.common().handle)) {
+    let mut entities: Vec<_> = doc.model_space_entities().filter(|e| selection.contains(&e.common().handle)).collect();
+    if options.survey_first() {
+        entities.sort_by_cached_key(|e| !crate::object_data::DrawingPoint::is_survey(e));
+    }
+    for e in entities {
         let points: Vec<P3> = match e {
             EntityType::Point(_) => {
                 let Some(p) = crate::object_data::DrawingPoint::read(e) else { continue };
@@ -491,10 +495,14 @@ fn selected_heights<'a>(doc: &'a CadDocument, selection: &HashSet<Handle>, f: f6
                 vec![[p.xy[0], p.xy[1], z]]
             }
             EntityType::Polyline3D(p) => drawn_vertices(&p.vertices, |v| v.flags as u8).map(|v| [v.position.x, v.position.y, v.position.z]).collect(),
-            EntityType::LwPolyline(l) => l.vertices.iter().map(|v| [v.location.x, v.location.y, l.elevation]).collect(),
+            EntityType::LwPolyline(l) => {
+                let points = l.vertices.iter().map(|v| [v.location.x, v.location.y, l.elevation]).collect();
+                crate::geoexport::to_world(l.normal, points)
+            }
             EntityType::Polyline2D(p) => {
                 let vertices: Vec<_> = drawn_vertices(&p.vertices, |v| v.flags.bits()).map(|v| ([v.location.x, v.location.y], v.bulge, if p.elevation != 0.0 { p.elevation } else { v.location.z })).collect();
-                super::grading::chords(&vertices, p.flags.is_closed(), Some(0.01 * f))
+                let points = super::grading::chords(&vertices, p.flags.is_closed(), Some(0.01 * f));
+                crate::geoexport::to_world(p.normal, points)
             }
             EntityType::Spline(s) => match spline::samples(s, f) {
                 Some(points) => points,
@@ -513,7 +521,7 @@ fn selected_heights<'a>(doc: &'a CadDocument, selection: &HashSet<Handle>, f: f6
         if matches!(e, EntityType::LwPolyline(_) | EntityType::Polyline2D(_) | EntityType::Line(_) | EntityType::Spline(_))
             && points.iter().all(|p| p[2] == 0.0) && !recorded_zero_contour(e) {
             *out.zeros.entry(&e.common().layer).or_default() += 1;
-            if !zero {
+            if !options.zero {
                 continue;
             }
         }
@@ -896,7 +904,7 @@ fn made(ctx: &Ctx, opt: &super::CivielOptions, source: TinSource, counted_from: 
             gaps = input.report;
             (input.points, input.counted)
         } else {
-            let mut selected = selected_heights(&doc, &sel, ctx.f, options.zero, &mut references);
+            let mut selected = selected_heights(&doc, &sel, ctx.f, options, &mut references);
             gaps = selected.report(options.zero);
             let report = selected.shots.resolve(&mut selected.points, ctx.f, options)
                 .map_err(|why| if gaps.is_empty() { why } else { format!("{why}\n{gaps}") })?;
