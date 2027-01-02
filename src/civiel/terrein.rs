@@ -472,12 +472,6 @@ impl Selected<'_> {
     }
 }
 
-fn drawn_vertices<T>(vertices: &[T], flags: impl Fn(&T) -> u8) -> impl Iterator<Item = &T> {
-    use ocs_plugin_api::host::codec::entities::VertexFlags;
-    let fitted = vertices.iter().any(|v| flags(v) & (VertexFlags::SPLINE_VERTEX.bits() | VertexFlags::EXTRA_VERTEX.bits()) != 0);
-    vertices.iter().filter(move |v| !fitted || flags(v) & VertexFlags::SPLINE_CONTROL.bits() == 0)
-}
-
 fn selected_heights<'a>(doc: &'a CadDocument, selection: &HashSet<Handle>, f: f64, options: &HeightOptions, references: &mut HeightReferences) -> Selected<'a> {
     let mut out = Selected::default();
     let mut entities: Vec<_> = doc.model_space_entities().filter(|e| selection.contains(&e.common().handle)).collect();
@@ -494,16 +488,6 @@ fn selected_heights<'a>(doc: &'a CadDocument, selection: &HashSet<Handle>, f: f6
                 }
                 vec![[p.xy[0], p.xy[1], z]]
             }
-            EntityType::Polyline3D(p) => drawn_vertices(&p.vertices, |v| v.flags as u8).map(|v| [v.position.x, v.position.y, v.position.z]).collect(),
-            EntityType::LwPolyline(l) => {
-                let points = l.vertices.iter().map(|v| [v.location.x, v.location.y, l.elevation]).collect();
-                crate::geoexport::to_world(l.normal, points)
-            }
-            EntityType::Polyline2D(p) => {
-                let vertices: Vec<_> = drawn_vertices(&p.vertices, |v| v.flags.bits()).map(|v| ([v.location.x, v.location.y], v.bulge, if p.elevation != 0.0 { p.elevation } else { v.location.z })).collect();
-                let points = super::grading::chords(&vertices, p.flags.is_closed(), Some(0.01 * f));
-                crate::geoexport::to_world(p.normal, points)
-            }
             EntityType::Spline(s) => match spline::samples(s, f) {
                 Some(points) => points,
                 None => {
@@ -513,7 +497,10 @@ fn selected_heights<'a>(doc: &'a CadDocument, selection: &HashSet<Handle>, f: f6
             },
             EntityType::Line(l) if !super::landmeten::is_cross(e) => [l.start, l.end].map(|v| [v.x, v.y, v.z]).into(),
             EntityType::Face3D(f) => [f.first_corner, f.second_corner, f.third_corner, f.fourth_corner].map(|v| [v.x, v.y, v.z]).into(),
-            _ => continue,
+            _ => {
+                let Some((points, _)) = super::grading::polyline(e, super::grading::PolylineUse::Terrain(0.01 * f)) else { continue };
+                points
+            }
         };
         if points.is_empty() {
             continue;
