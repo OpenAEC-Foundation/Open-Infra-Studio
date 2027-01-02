@@ -247,9 +247,12 @@ or alignment, or asks you to pick one, and shows the ground there.
 The window builds that same command, so both give the same factors. They are
 rounded down to three decimals, so a factor never looks better than it is.
 
-The window keeps what you filled in for each line until you close Open CAD
-Studio. Another line starts without water, load and lengthening, and the empty
-field says what it was on the line before.
+The window keeps everything you filled in for each line, soil layers included,
+until you close Open CAD Studio. Another line in the same drawing starts with
+the soil layers and the base of the line you used last, and says so. Water, load
+and lengthening start empty, and the empty field says what it was there. Method,
+minimum depth and widths start at their defaults. To put other layers on a line
+that has its own, use **Saved layers**.
 
 ### The section
 

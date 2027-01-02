@@ -6,6 +6,7 @@ use super::{sketch, title, Values};
 use crate::lang::tr;
 
 const WIDTH: f32 = 1330.0;
+const SECTION_TEXT_ON_ONE_LINE: usize = 46;
 
 fn label(id: &str, text: String) -> Control {
     Control::Label { id: id.into(), text, align_h: None }
@@ -92,7 +93,7 @@ impl Form {
         vec![
             bottom(vec![share(1, label("section", String::new())), plain("pick", tr("Andere lijn of as…", "Another line or alignment…"))]),
             bottom(vec![
-                share(5, choice("across", tr("Doorsnede", "Section"), listed(&[tr("langs de lijn", "along the line"), tr("haaks op de as", "square to the alignment")]), usize::from(self.across))),
+                share(5, choice("across", tr("Doorsnede", "Section"), listed(&[tr("langs de lijn", "along the line"), tr("haaks op de as", "square to the alignment")]), usize::from(self.inputs.across))),
                 share(4, self.field("station", tr("Kilometrering (m)", "Station (m)"))),
                 share(3, self.field("width_left", tr("Links (m)", "Left (m)"))),
                 share(3, self.field("width_right", tr("Rechts (m)", "Right (m)"))),
@@ -109,7 +110,7 @@ impl Form {
                 share(1, self.field("to", tr("tot (m)", "to (m)"))),
             ]),
             bottom(vec![
-                share(1, choice("method", tr("Methode", "Method"), listed(&["Bishop", "Fellenius"]), self.method)),
+                share(1, choice("method", tr("Methode", "Method"), listed(&["Bishop", "Fellenius"]), self.inputs.method)),
                 share(1, self.field("depth", tr("Min. diepte (m)", "Min. depth (m)"))),
                 share(1, self.field("longer_left", tr("Verleng links (m)", "Lengthen left (m)"))),
                 share(1, self.field("longer_right", tr("Verleng rechts (m)", "Lengthen right (m)"))),
@@ -131,7 +132,7 @@ impl Form {
                     id: "water".into(),
                     label: tr("Grondwater in de dijk", "Groundwater in the dike").into(),
                     options: listed(&kinds),
-                    default_index: self.water,
+                    default_index: self.inputs.water,
                     horizontal: false,
                 },
                 self.field("inside", tr("Peil (m)", "Level (m)")),
@@ -173,7 +174,7 @@ impl Form {
         let columns = vec![Column::ReadOnly; headers.len()];
         let base = tr("Onderkant van de laatste laag (m)", "Base of the last layer (m)");
         vec![
-            bottom(vec![share(1, heading(tr("Grondlagen", "Soil layers"))), fixed(200.0, vec![self.field("base", base)]), plain("add", tr("+ Laag", "+ Layer")), self.sets_popup()]),
+            bottom(vec![fixed(100.0, vec![heading(tr("Grondlagen", "Soil layers"))]), share(1, label("taken_over", String::new())), fixed(200.0, vec![self.field("base", base)]), plain("add", tr("+ Laag", "+ Layer")), self.sets_popup()]),
             bottom(vec![one(0, 140.0), fixed(180.0, vec![typical]), one(1, 72.0), one(2, 72.0), one(3, 82.0), one(4, 56.0), one(5, 52.0), checked]),
             Control::TypedTable { id: "layers".into(), label: None, headers, rows: self.rows(), allow_add: false, allow_delete: true, columns },
             label("water_note", String::new()),
@@ -195,6 +196,7 @@ impl Form {
         say("status", self.status(asked.as_ref().err()));
         let calculation = self.result.as_ref().map(|(_, c)| c);
         say("water_note", self.water_text());
+        say("taken_over", self.taken_over_text().into());
         values.insert("sketch".into(), Value::Sketch(self.sketch()));
         let warnings = sketch::warnings(self.warnings());
         let fitting = sketch::WARNINGS.iter().position(|(_, lines)| warnings.len() <= *lines);
@@ -208,10 +210,10 @@ impl Form {
         let extension = self.extension().ok();
         values.insert("lengthen".into(), Value::Visible(calculation.is_some_and(|c| Some(c.extension) != extension)));
         for id in ["station", "width_left", "width_right"] {
-            values.insert(id.into(), Value::Visible(self.across));
+            values.insert(id.into(), Value::Visible(self.inputs.across));
         }
-        values.insert("inside".into(), Value::Visible(self.water == form::LEVEL));
-        values.insert("points".into(), Value::Visible(self.water == form::POINTS));
+        values.insert("inside".into(), Value::Visible(self.inputs.water == form::LEVEL));
+        values.insert("points".into(), Value::Visible(self.inputs.water == form::POINTS));
         values
     }
 
@@ -219,14 +221,15 @@ impl Form {
         match (&self.profile, self.surface()) {
             (Some(profile), Some(_)) => {
                 let [from, to] = profile.ends();
-                let length = format!("{} · {} m", profile.name(), num(to - from, 2));
-                if profile.whole() {
-                    return length;
-                }
-                tf!("{length} · maaiveld van {} tot {} m", "{length} · ground from {} to {} m", num(from, 2), num(to, 2))
+                let extent = if profile.whole() { format!("{} m", num(to - from, 2)) } else { tf!("maaiveld van {} tot {} m", "ground from {} to {} m", num(from, 2), num(to, 2)) };
+                format!("{} · {extent}", shortened(profile.name(), SECTION_TEXT_ON_ONE_LINE.saturating_sub(extent.chars().count() + 3)))
             }
             _ => String::new(),
         }
+    }
+
+    fn taken_over_text(&self) -> &'static str {
+        if self.inputs.layers_taken_over { tr("Grondlagen overgenomen van de vorige lijn", "Soil layers taken over from the previous line") } else { "" }
     }
 
     fn status(&self, missing: Option<&String>) -> String {
@@ -245,7 +248,7 @@ impl Form {
 
     fn result_text(&self, calculation: &super::section::Calculation) -> String {
         let sides = calculation.directions().map(|[left, right]| tf!(" · naar links {left} · naar rechts {right}", " · sliding left {left} · sliding right {right}")).unwrap_or_default();
-        format!("{} {}{sides} · {}", if self.method == 1 { "Fellenius" } else { "Bishop" }, calculation.factor(), calculation.other_text())
+        format!("{} {}{sides} · {}", if self.inputs.method == 1 { "Fellenius" } else { "Bishop" }, calculation.factor(), calculation.other_text())
     }
 
     fn water_text(&self) -> String {
@@ -288,7 +291,7 @@ impl Form {
     }
 
     fn estimates_warning(&self) -> Option<String> {
-        let names: Vec<&str> = self.layers.iter().filter(|l| l.is_estimated()).map(|l| l.fields[0].trim()).collect();
+        let names: Vec<&str> = self.inputs.layers.iter().filter(|l| l.is_estimated()).map(|l| l.fields[0].trim()).collect();
         let which = match names.len() {
             0 => return None,
             1..=3 => names.join("; "),
@@ -296,6 +299,10 @@ impl Form {
         };
         Some(tf!("≈ Schatting: {which}. Vergelijk met je grondonderzoek en vink de laag dan aan als gecontroleerd.", "≈ Estimate: {which}. Compare with your site data, then tick the layer as checked."))
     }
+}
+
+fn shortened(name: &str, most: usize) -> String {
+    if name.chars().count() <= most { name.into() } else { name.chars().take(most.saturating_sub(1)).chain(['…']).collect() }
 }
 
 fn every<'a>(controls: &'a mut [Control], visit: &mut dyn FnMut(&mut Control)) {

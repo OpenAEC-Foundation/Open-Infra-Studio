@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -26,10 +26,11 @@ pub(super) const LAYER_TEXTS: [&str; 6] = ["name", "top", "gamma", "sat", "c", "
 const SECTION_TEXTS: [&str; 5] = ["station", "width_left", "width_right", "longer_left", "longer_right"];
 const INPUT_TEXTS: [&str; 9] = ["base", "left", "right", "inside", "points", "load", "from", "to", "depth"];
 const SET_TEXTS: [&str; 1] = ["set_name"];
-const CROSS_SECTION_TEXTS: [&str; 3] = ["station", "width_left", "width_right"];
+const TEXTS_WITH_THE_LAYERS: [&str; 2] = ["base", "set_name"];
+const EMPTY_IS_ZERO: [&str; 3] = ["load", "longer_left", "longer_right"];
 const TEXTS_OF_ONE_LINE: [&str; 9] = ["left", "right", "inside", "points", "load", "from", "to", "longer_left", "longer_right"];
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct LineInDrawing {
     tab: Option<u64>,
     line: Handle,
@@ -43,10 +44,41 @@ impl LineInDrawing {
 }
 
 #[derive(Clone)]
-struct LineInputs {
+pub(super) struct Inputs {
     texts: BTreeMap<&'static str, String>,
-    water: usize,
-    across: bool,
+    pub across: bool,
+    pub water: usize,
+    pub method: usize,
+    pub layers: Vec<Layer>,
+    pub layers_taken_over: bool,
+    used: bool,
+}
+
+impl Default for Inputs {
+    fn default() -> Self {
+        let settings = crate::civiel::as_chosen();
+        Self {
+            texts: BTreeMap::from([("depth", typed(0.5)), ("width_left", typed(settings.left)), ("width_right", typed(settings.right))]),
+            across: false,
+            water: NOT_CHOSEN,
+            method: 0,
+            layers: vec![Layer::default(), Layer::default()],
+            layers_taken_over: false,
+            used: false,
+        }
+    }
+}
+
+impl Inputs {
+    fn with_layers_of(previous: &Inputs) -> Self {
+        let mut inputs = Self { layers: previous.layers.clone(), layers_taken_over: previous.layers.iter().any(|layer| *layer != Layer::default()), ..Self::default() };
+        inputs.texts.extend(previous.texts_of(&TEXTS_WITH_THE_LAYERS));
+        inputs
+    }
+
+    fn texts_of(&self, keys: &[&'static str]) -> BTreeMap<&'static str, String> {
+        keys.iter().filter_map(|key| Some((*key, self.texts.get(key)?.clone()))).collect()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -74,14 +106,10 @@ struct LayerSet {
 #[derive(Clone)]
 pub(super) struct Form {
     inputs_of: Option<LineInDrawing>,
-    other_lines: HashMap<LineInDrawing, LineInputs>,
+    pub inputs: Inputs,
+    lines_in_order_of_use: Vec<(LineInDrawing, Inputs)>,
     cleared: BTreeMap<&'static str, String>,
     pub line: Option<Handle>,
-    pub across: bool,
-    texts: BTreeMap<&'static str, String>,
-    pub water: usize,
-    pub method: usize,
-    pub layers: Vec<Layer>,
     pub selected: usize,
     pub known: Values,
     sets: BTreeMap<String, LayerSet>,
@@ -96,21 +124,17 @@ pub(super) struct Form {
     pub result: Option<(CivielOptions, Arc<Calculation>)>,
     pub run: u64,
     pub sampled: u64,
+    pub options: CivielOptions,
 }
 
 impl Default for Form {
     fn default() -> Self {
-        let settings = crate::civiel::settings();
         Self {
             inputs_of: None,
-            other_lines: HashMap::new(),
+            inputs: Inputs::default(),
+            lines_in_order_of_use: Vec::new(),
             cleared: BTreeMap::new(),
             line: None,
-            across: false,
-            texts: BTreeMap::from([("depth", typed(0.5)), ("width_left", typed(settings.left)), ("width_right", typed(settings.right))]),
-            water: NOT_CHOSEN,
-            method: 0,
-            layers: vec![Layer::default(), Layer::default()],
             selected: 0,
             known: Values::new(),
             sets: read_sets(),
@@ -125,6 +149,7 @@ impl Default for Form {
             result: None,
             run: 0,
             sampled: 0,
+            options: crate::civiel::as_chosen(),
         }
     }
 }
@@ -192,7 +217,7 @@ impl Layer {
             _ => {}
         }
         match values.get("typical") {
-            Some(Value::Choice { index, .. }) if *index != self.typical => {
+            Some(Value::Choice { index, .. }) if *index != self.typical && !(*index == 0 && self.is_estimated()) => {
                 self.take_typical_values(*index);
             }
             _ => {}
@@ -214,7 +239,7 @@ impl Layer {
     }
 
     fn take_typical_values(&mut self, typical: usize) {
-        let name_was_filled_in = self.fields[0].trim().is_empty() || self.row().is_some_and(|row| row.is_called(&self.fields[0]));
+        let name_was_filled_in = self.fields[0].trim().is_empty() || soil::TABLE.iter().any(|row| row.is_called(&self.fields[0]));
         self.typical = typical;
         let Some(row) = self.row() else { return };
         if name_was_filled_in {
@@ -247,8 +272,9 @@ impl Layer {
 }
 
 impl Form {
-    pub fn forget_section(&mut self) {
+    pub fn start_again(&mut self) {
         self.sets = read_sets();
+        self.options = crate::civiel::settings();
         self.line = None;
         self.profile = None;
         self.result = None;
@@ -263,35 +289,47 @@ impl Form {
         let mut station = pointed_at;
         if self.inputs_of != Some(chosen) {
             self.leave_line();
-            match self.other_lines.remove(&chosen) {
-                Some(LineInputs { texts, water, across }) => {
-                    self.texts.extend(texts);
-                    (self.water, self.across) = (water, across);
-                    self.cleared.clear();
+            let earlier = self.lines_in_order_of_use.iter().position(|(line, _)| *line == chosen);
+            let previous = self.lines_in_order_of_use.iter().rev().find(|(line, _)| line.tab == chosen.tab).map(|(_, inputs)| inputs);
+            self.cleared.clear();
+            self.inputs = match (earlier, previous) {
+                (Some(at), _) => self.lines_in_order_of_use.remove(at).1,
+                (None, Some(previous)) => {
+                    self.cleared = previous.texts_of(&TEXTS_OF_ONE_LINE);
+                    Inputs { across, ..Inputs::with_layers_of(previous) }
                 }
-                None => {
-                    (self.water, self.across) = (NOT_CHOSEN, across);
-                    station = station.or(Some(middle));
-                }
+                (None, None) => Inputs { across, ..Inputs::default() },
+            };
+            if earlier.is_none() {
+                station = station.or(Some(middle));
             }
+            self.selected = 0;
             self.inputs_of = Some(chosen);
         }
         if let Some(station) = station {
-            self.texts.insert("station", typed((station * 100.0).round() / 100.0));
+            self.inputs.texts.insert("station", typed((station * 100.0).round() / 100.0));
         }
     }
 
     fn leave_line(&mut self) {
-        let mut texts: BTreeMap<_, _> = CROSS_SECTION_TEXTS.into_iter().filter_map(|key| Some((key, self.texts.get(key)?.clone()))).collect();
-        self.cleared = TEXTS_OF_ONE_LINE.into_iter().filter_map(|key| self.texts.remove_entry(key)).collect();
-        texts.extend(self.cleared.clone());
-        if let Some(line) = self.inputs_of {
-            self.other_lines.insert(line, LineInputs { texts, water: self.water, across: self.across });
+        let inputs = std::mem::take(&mut self.inputs);
+        if let Some(line) = self.inputs_of.take().filter(|_| inputs.used) {
+            self.lines_in_order_of_use.push((line, inputs));
         }
     }
 
+    pub fn use_inputs(&mut self) {
+        self.inputs.used = true;
+    }
+
+    fn layers_are_given_here(&mut self) {
+        self.inputs.layers_taken_over = false;
+        self.use_inputs();
+    }
+
     pub fn when_empty(&self, key: &str, meaning: &str) -> String {
-        match self.cleared.get(key).map(|was| was.trim()).filter(|was| !was.is_empty()) {
+        let says_something = |was: &&str| !was.is_empty() && !(EMPTY_IS_ZERO.contains(&key) && value(was) == Some(0.0));
+        match self.cleared.get(key).map(|was| was.trim()).filter(says_something) {
             Some(was) => format!("{meaning} (was {was})").trim_start().into(),
             None => meaning.into(),
         }
@@ -307,7 +345,7 @@ impl Form {
     }
 
     pub fn text(&self, key: &str) -> &str {
-        self.texts.get(key).map_or("", String::as_str)
+        self.inputs.texts.get(key).map_or("", String::as_str)
     }
 
     fn number(&self, key: &str) -> Option<f64> {
@@ -319,8 +357,8 @@ impl Form {
         let mut take = |keys: &[&'static str], means: Change| {
             for key in keys {
                 if let Some(Value::Text(now)) = values.get(*key) {
-                    if self.texts.get(key).map_or("", String::as_str) != now {
-                        self.texts.insert(key, now.clone());
+                    if self.inputs.texts.get(key).map_or("", String::as_str) != now {
+                        self.inputs.texts.insert(key, now.clone());
                         change = means;
                     }
                 }
@@ -334,38 +372,46 @@ impl Form {
             _ => now,
         };
         self.set = chosen("set", self.set);
-        let inputs = (chosen("water", self.water), chosen("method", self.method));
-        if inputs != (self.water, self.method) {
-            (self.water, self.method) = inputs;
+        let inputs = (chosen("water", self.inputs.water), chosen("method", self.inputs.method));
+        if inputs != (self.inputs.water, self.inputs.method) {
+            (self.inputs.water, self.inputs.method) = inputs;
             change = Change::Input;
         }
-        let across = chosen("across", usize::from(self.across)) == 1;
-        if across != self.across {
-            self.across = across;
+        let across = chosen("across", usize::from(self.inputs.across)) == 1;
+        if across != self.inputs.across {
+            self.inputs.across = across;
             change = Change::Section;
         }
         let first = self.selected == 0;
-        let layer = &mut self.layers[self.selected];
+        let layer = &mut self.inputs.layers[self.selected];
         let before = layer.clone();
         layer.take(values, first);
-        if *layer != before && change == Change::Nothing {
-            change = Change::Input;
+        if *layer != before {
+            self.layers_are_given_here();
+            if change == Change::Nothing {
+                change = Change::Input;
+            }
+        }
+        if change != Change::Nothing {
+            self.use_inputs();
         }
         self.known = values.clone();
         change
     }
 
     pub fn add_layer(&mut self) {
+        self.layers_are_given_here();
         self.selected += 1;
-        self.layers.insert(self.selected, Layer::default());
+        self.inputs.layers.insert(self.selected, Layer::default());
     }
 
     pub fn remove_layer(&mut self, row: usize) {
-        if row < self.layers.len() {
-            self.layers.remove(row);
+        self.layers_are_given_here();
+        if row < self.inputs.layers.len() {
+            self.inputs.layers.remove(row);
         }
-        if self.layers.is_empty() {
-            self.layers.push(Layer::default());
+        if self.inputs.layers.is_empty() {
+            self.inputs.layers.push(Layer::default());
         }
         if row < self.selected {
             self.selected -= 1;
@@ -374,11 +420,11 @@ impl Form {
     }
 
     pub fn select(&mut self, row: usize) {
-        self.selected = row.min(self.layers.len() - 1);
+        self.selected = row.min(self.inputs.layers.len() - 1);
     }
 
     pub fn layer(&self) -> &Layer {
-        &self.layers[self.selected]
+        &self.inputs.layers[self.selected]
     }
 
     pub fn rows(&self) -> Vec<Vec<String>> {
@@ -386,7 +432,7 @@ impl Form {
             let mark = if i == self.selected { "▸" } else { "" };
             std::iter::once(mark.to_string()).chain(layer.cells(i == 0)).chain([layer.origin().to_string()]).collect()
         };
-        self.layers.iter().enumerate().map(row).collect()
+        self.inputs.layers.iter().enumerate().map(row).collect()
     }
 
     pub fn layer_values(&self) -> Values {
@@ -398,7 +444,7 @@ impl Form {
 
     pub fn place(&self) -> Result<Place, String> {
         let line = self.line.ok_or_else(|| tr("Kies een lijn of as.", "Pick a line or alignment.").to_string())?;
-        if !self.across {
+        if !self.inputs.across {
             return Ok(Place::Line(Some(line)));
         }
         let station = self.number("station").ok_or_else(|| tr("Vul de kilometrering in.", "Enter the station.").to_string())?;
@@ -417,12 +463,8 @@ impl Form {
     pub fn lengthen(&mut self) {
         let Some((_, calculation)) = &self.result else { return };
         let [left, right] = calculation.extension;
-        self.texts.insert("longer_left", typed(left));
-        self.texts.insert("longer_right", typed(right));
-    }
-
-    pub fn options(&self) -> CivielOptions {
-        crate::civiel::settings()
+        self.inputs.texts.insert("longer_left", typed(left));
+        self.inputs.texts.insert("longer_right", typed(right));
     }
 
     pub fn surface(&self) -> Option<&[XY]> {
@@ -431,7 +473,7 @@ impl Form {
 
     pub fn tops(&self) -> Vec<Option<f64>> {
         let highest = self.surface().map(|s| s.iter().map(|p| p[1]).fold(f64::MIN, f64::max));
-        self.layers.iter().enumerate().map(|(i, layer)| if i == 0 { highest.map(|z| (z * 100.0).ceil() / 100.0) } else { value(&layer.fields[1]) }).collect()
+        self.inputs.layers.iter().enumerate().map(|(i, layer)| if i == 0 { highest.map(|z| (z * 100.0).ceil() / 100.0) } else { value(&layer.fields[1]) }).collect()
     }
 
     pub fn base(&self) -> Option<f64> {
@@ -444,7 +486,7 @@ impl Form {
         let mut estimated = Vec::new();
         let mut layers = Vec::new();
         let mut above = f64::INFINITY;
-        for (i, (layer, top)) in self.layers.iter().zip(self.tops()).enumerate() {
+        for (i, (layer, top)) in self.inputs.layers.iter().zip(self.tops()).enumerate() {
             let name = layer.fields[0].trim();
             if name.is_empty() {
                 return Err(about(i, tr("geef een naam", "enter a name")));
@@ -491,7 +533,7 @@ impl Form {
         let surface = self.surface().ok_or_else(|| tr("Wacht op het maaiveld.", "Waiting for the ground.").to_string())?;
         let [first, last] = [surface[0], surface[surface.len() - 1]];
         let sides = self.levels()?;
-        let line = match self.water {
+        let line = match self.inputs.water {
             STRAIGHT => straight_line(surface, sides)?,
             LEVEL => {
                 let z = self.number("inside").ok_or_else(|| tr("Vul het grondwaterpeil in bij Waterlijn.", "Enter the groundwater level under Water line.").to_string())?;
@@ -545,7 +587,7 @@ impl Form {
         let level = water.iter().all(|p| p[1] == water[0][1]);
         pairs.push(("FREATISCH", if level { water[0][1].to_string() } else { section::spelled_line(&water) }));
         pairs.extend(self.load()?.map(|load| ("BELASTING", load)));
-        pairs.push(("METHODE", if self.method == 1 { "fellenius" } else { "bishop" }.into()));
+        pairs.push(("METHODE", if self.inputs.method == 1 { "fellenius" } else { "bishop" }.into()));
         let depth = self.number("depth").filter(|d| (0.05..=20.0).contains(d)).ok_or_else(|| tr("Kies een minimale diepte van 0,05 tot 20 m.", "Choose a minimum depth of 0.05 to 20 m.").to_string())?;
         pairs.push(("MINDIEPTE", depth.to_string()));
         let extension = self.extension()?;
@@ -561,7 +603,7 @@ impl Form {
             return Err(why);
         }
         let profile = self.profile.clone().ok_or_else(|| self.place().err().unwrap_or_else(|| tr("Het maaiveld wordt gelezen…", "Reading the ground…").into()))?;
-        let (options, request) = Request::of(&Args::of_a_line(&self.command()?), &self.options())?;
+        let (options, request) = Request::of(&Args::of_a_line(&self.command()?), &self.options)?;
         Ok((options, profile, request))
     }
 
@@ -571,10 +613,11 @@ impl Form {
 
     pub fn open_set(&mut self) {
         let Some((name, set)) = self.sets.iter().nth(self.set) else { return };
-        self.texts.insert("set_name", name.clone());
-        self.texts.insert("base", set.base.clone());
-        self.layers = set.layers.clone();
+        self.inputs.texts.insert("set_name", name.clone());
+        self.inputs.texts.insert("base", set.base.clone());
+        self.inputs.layers = set.layers.clone();
         self.selected = 0;
+        self.layers_are_given_here();
     }
 
     pub fn save_set(&mut self) {
@@ -584,7 +627,7 @@ impl Form {
             return;
         }
         let mut sets = read_sets();
-        sets.insert(name.clone(), LayerSet { layers: self.layers.clone(), base: self.text("base").into() });
+        sets.insert(name.clone(), LayerSet { layers: self.inputs.layers.clone(), base: self.text("base").into() });
         self.keep_sets(sets);
         self.set = self.sets.keys().position(|n| *n == name).unwrap_or(0);
     }

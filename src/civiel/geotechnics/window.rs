@@ -13,6 +13,7 @@ use ocs_plugin_api::ipc::protocol::PluginRequest;
 
 use super::section;
 use crate::bridge;
+use crate::civiel::api::Args;
 use crate::civiel::as_profiel;
 use crate::lang::tr;
 use form::{Form, LineInDrawing};
@@ -32,7 +33,7 @@ struct Window {
 
 pub fn open(host: &mut dyn HostApi) {
     let mut form = LAST.lock().unwrap().clone().unwrap_or_default();
-    form.forget_section();
+    form.start_again();
     let selected = match host.selection().as_slice() {
         [one] => form.pick(*one, None).is_ok(),
         _ => false,
@@ -77,7 +78,7 @@ fn sample(shared: &Arc<Mutex<Form>>, then_calculate: bool) {
         form.problem = None;
         form.sampling = false;
         form.sampled += 1;
-        (form.next_run(), form.sampled, form.place().map(|place| (form.options(), place, form.extension())))
+        (form.next_run(), form.sampled, form.place().map(|place| (form.options.clone(), place, form.extension())))
     };
     let (options, place, extension) = match asked {
         Ok((options, place, Ok(extension))) => (options, place, extension),
@@ -122,6 +123,7 @@ fn calculate(shared: &Arc<Mutex<Form>>) {
     let (run, asked) = {
         let mut form = shared.lock().unwrap();
         let asked = form.request();
+        form.use_inputs();
         (form.next_run(), asked)
     };
     let Ok((options, profile, request)) = asked else { return };
@@ -280,7 +282,9 @@ impl InteractiveCommand for Window {
         let result = self.form().result.take();
         if let (DialogResponse::Submitted(_), Some((options, calculation))) = (response, result) {
             bridge::spawn_command(move || {
-                let drawn = bridge::as_one_step(title(), || bridge::with_signs_of_life(title(), |_| section::draw(&options, &calculation)));
+                let typed = Args::of_a_line(options.typed.as_deref().unwrap_or_default());
+                let drawn = section::Request::of(&typed, &crate::civiel::settings())
+                    .and_then(|(options, _)| bridge::as_one_step(title(), || bridge::with_signs_of_life(title(), |_| section::draw(&options, &calculation))));
                 match drawn {
                     Ok(said) => bridge::info(&said),
                     Err(why) => bridge::error(&format!("{}: {why}", title())),

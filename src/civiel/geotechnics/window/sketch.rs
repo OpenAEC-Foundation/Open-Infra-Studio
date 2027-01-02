@@ -49,6 +49,11 @@ impl Scale {
     }
 }
 
+fn readable_on((r, g, b): (u8, u8, u8)) -> [u8; 3] {
+    let brightness = 0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b);
+    if brightness > 125.0 { [20, 20, 20] } else { [250, 250, 250] }
+}
+
 fn line(points: Vec<[f32; 2]>, color: [u8; 3]) -> Mark {
     Mark::Polyline { points, closed: false, color: Some(color) }
 }
@@ -148,25 +153,26 @@ impl Form {
             })
             .collect();
         let bottom = base.unwrap_or(scale.z[0]).max(scale.z[0]);
-        let names: Vec<String> = self.layers.iter().map(|l| soil::code(&l.fields[0])).collect();
+        let names: Vec<String> = self.inputs.layers.iter().map(|l| soil::code(&l.fields[0])).collect();
+        let colours = soil::colours(&names);
         if let Some(water) = water {
             marks.extend(filled(&columns, |x, ground| [level_at(water, x), ground], scale, WATER.map(|c| c / 2)));
         }
         for (i, (top, layer)) in known.iter().enumerate() {
             let under = known.get(i + 1).map_or(bottom, |next| next.0).max(bottom);
-            let (r, g, b) = soil::colour(&names[*layer], *layer);
+            let (r, g, b) = colours[names[*layer].as_str()];
             let between = |_: f64, ground: f64| [if i == 0 { ground } else { top.min(ground) }, under];
-            marks.extend(filled(&columns, between, scale, [r, g, b].map(|c| (f32::from(c) * 0.8) as u8)));
+            marks.extend(filled(&columns, between, scale, [r, g, b]));
         }
         for (i, (top, layer)) in known.iter().enumerate() {
             let next = known.get(i + 1).map_or(bottom, |next| next.0);
             let ground = level_at(surface, scale.x[0]);
             let middle = (top.min(ground) + next) / 2.0;
-            let name = self.layers[*layer].fields[0].trim();
+            let name = self.inputs.layers[*layer].fields[0].trim();
             if scale.z(next) - scale.z(top.min(ground)) > 12.0 && !name.is_empty() {
-                let mark = if self.layers[*layer].is_estimated() { " ≈" } else { "" };
+                let mark = if self.inputs.layers[*layer].is_estimated() { " ≈" } else { "" };
                 let short: String = name.chars().take(28).collect();
-                marks.push(text([LEFT as f32 + 6.0, scale.z(middle) - 6.0], format!("{short}{mark}"), 11.0, [250, 250, 250]));
+                marks.push(text([LEFT as f32 + 6.0, scale.z(middle) - 6.0], format!("{short}{mark}"), 11.0, readable_on(colours[names[*layer].as_str()])));
             }
         }
     }

@@ -728,8 +728,12 @@ pub fn draw(opt: &CivielOptions, calculation: &Calculation) -> Result<String, St
         out.put(&frame_t, [ctx.text([gx(x), fy0 + 2.5 * k], &num(x, 0), 1.8, 0.0, &frame_t, None)]);
         x += xstep;
     }
+    let colours = match sub {
+        Subsoil::Layers { tops, .. } => soil::colours(tops.iter().map(|(_, code)| code)),
+        Subsoil::Model(_) | Subsoil::Nearest { .. } => soil::colours(index.keys()),
+    };
     for (code, ring) in band_polygons(samples) {
-        let rgb = soil::colour(&code, index[&code]);
+        let rgb = colours[code.as_str()];
         let pts: Vec<XY> = ring.iter().map(|p| [gx(p[0]), gy(p[1].max(zlo))]).collect();
         out.put(&fill, [hatch(&pts, &fill, rgb, None)]);
     }

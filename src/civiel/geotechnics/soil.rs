@@ -157,7 +157,16 @@ pub fn code(name: &str) -> String {
     row(name).map_or_else(|| name.trim().to_string(), |r| r.code.to_string())
 }
 
-pub fn colour(code: &str, place: usize) -> (u8, u8, u8) {
+pub fn colours<'a>(codes: impl IntoIterator<Item = &'a String>) -> BTreeMap<&'a str, (u8, u8, u8)> {
+    let mut colours = BTreeMap::new();
+    for code in codes {
+        let place = colours.len();
+        colours.entry(code.as_str()).or_insert_with(|| colour(code, place));
+    }
+    colours
+}
+
+fn colour(code: &str, place: usize) -> (u8, u8, u8) {
     const OWN: [(u8, u8, u8); 8] = [(186, 146, 92), (138, 108, 96), (214, 190, 122), (120, 134, 104), (168, 120, 120), (150, 158, 170), (196, 164, 140), (104, 96, 88)];
     row(code).map_or(OWN[place % OWN.len()], Row::rgb)
 }

@@ -261,7 +261,7 @@ impl Water {
     }
 
     pub fn supporting_banks(&self, surface: &[[f64; 2]]) -> Option<[Bank; 2]> {
-        self.banks(surface).filter(|banks| banks.iter().all(|bank| bank.share >= SUPPORTING_SHARE))
+        self.banks(surface).filter(|banks| banks.iter().all(|bank| bank.share >= SUPPORTING_SHARE - 1e-9))
     }
 
     pub fn new(surface: &[[f64; 2]], line: Vec<[f64; 2]>) -> Self {
