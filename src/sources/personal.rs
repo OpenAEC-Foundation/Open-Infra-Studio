@@ -889,15 +889,13 @@ pub(super) fn describe(form: &Form, sample: Option<&[Json]>) -> (Vec<String>, Ve
         }
         if missing_reference { lines.push(tr("De bron zegt niet vanaf welk nulpunt de hoogtes zijn gemeten.", "The source does not say which zero level its heights use.").into()); }
         if let Some(kind) = kind.filter(|k| k.has_a_body()) {
-            let ready = m.properties.iter().any(|(name, source)| {
-                source.from.as_deref().is_some_and(|s| s.starts_with(super::city::OF_THE_BODY))
-                    && kind.property(name).is_some_and(|p| p.quantity == Some(Quantity::Elevation))
-                    && source.datum.is_some() && source.unit.is_some()
-            });
-            lines.push(if ready {
-                tr("De tekening toont de omtrek en de beschikbare 3D-vlakken.", "The drawing shows the outline and any available 3D surfaces.")
+            let levels: Vec<_> = super::meaning::levels_of_the_body(m, kind).filter(|(_, source)| source.unit.is_some()).collect();
+            lines.push(if levels.is_empty() {
+                tr("Alleen de omtrek. Voor de 3D-vlakken is een hoogte met eenheid uit het 3D-model nodig.", "Outline only. To draw 3D surfaces, select a level from the 3D model with its unit.")
+            } else if levels.iter().all(|(_, source)| source.datum.is_none() && source.datum_field.is_none()) {
+                tr("De tekening toont de omtrek en de beschikbare 3D-vlakken. Het hoogtepeil daarvan is onbekend.", "The drawing shows the outline and any available 3D surfaces. Their vertical datum is unknown.")
             } else {
-                tr("Alleen de omtrek. Voor de 3D-vlakken is een hoogte uit het 3D-model nodig met eenheid en hoogtepeil.", "Outline only. To draw 3D surfaces, select a level from the 3D model with its unit and vertical datum.")
+                tr("De tekening toont de omtrek en de beschikbare 3D-vlakken.", "The drawing shows the outline and any available 3D surfaces.")
             }.into());
         }
         let status = |s| crate::things::views::status_word(s, draft::language());

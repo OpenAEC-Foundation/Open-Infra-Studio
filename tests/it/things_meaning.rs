@@ -165,6 +165,33 @@ fn objects_at_one_place_are_one_object_only_when_the_supplier_told_exactly_the_s
 }
 
 #[test]
+fn a_building_keeps_its_surfaces_when_the_supplier_does_not_say_what_the_levels_are_relative_to() {
+    let kinds = Kinds::shipped().unwrap();
+    let surfaces = |highest: Option<&str>, lowest: Option<&str>| {
+        let mut form: Json = serde_json::from_str(&read("invented-buildings.json")).unwrap();
+        let level = |from: &str, datum: Option<&str>| match datum {
+            Some(datum) => json!({"from": from, "unit": "ft", "datum": datum}),
+            None => json!({"from": from, "unit": "ft"}),
+        };
+        form["meaning"]["properties"] = json!({"highest_level": level("body.highest", highest), "lowest_level": level("body.lowest", lowest)});
+        form["meaning"]["evidence"] = json!({});
+        form["personal"] = json!(true);
+        form.as_object_mut().unwrap().remove("check");
+        let form = Form::parse(&form.to_string(), &kinds).unwrap();
+        let mut row = serde_json::from_str::<Json>(&read("samples/invented-buildings.json")).unwrap()["features"][0].clone();
+        row["properties"]["body.highest"] = json!(20.0);
+        row["properties"]["body.lowest"] = json!(10.0);
+        row["body"] = json!({"roof": [[[[0.0, 0.0, 20.0], [1.0, 0.0, 20.0], [1.0, 1.0, 10.0]]]]});
+        let outcome = meaning::objects(&form, "0", &kinds, &[row]).unwrap();
+        outcome.things[0].body.as_ref().map(|body| body.datum)
+    };
+    let navd88 = Some(Datum::known(5703));
+    assert_eq!(surfaces(None, None), Some(None), "the surfaces are drawn and no datum is made up");
+    assert_eq!(surfaces(None, Some("EPSG:5703")), Some(navd88));
+    assert_eq!(surfaces(Some("EPSG:5703"), None), Some(navd88));
+}
+
+#[test]
 fn a_marker_for_not_measured_never_becomes_a_level_unless_the_person_said_it_was_measured() {
     let kinds = Kinds::shipped().unwrap();
     let levels = |measured: &[f64]| {

@@ -1062,14 +1062,18 @@ fn thing(meaning: &Meaning, personal: bool, unproven: &BTreeSet<String>, kinds: 
     Ok(Thing { row, kind: kind.id(), identifier, version, quality, status, properties, relations, parts, measured, body })
 }
 
+pub(super) fn levels_of_the_body<'a>(meaning: &'a Meaning, kind: &'a Kind) -> impl Iterator<Item = (&'a String, &'a PropertySource)> {
+    meaning.properties.iter().filter(|(name, source)| {
+        source.from.as_ref().is_some_and(|from| from.starts_with(city::OF_THE_BODY)) && kind.property(name).is_some_and(|property| property.quantity == Some(Quantity::Elevation))
+    })
+}
+
 fn body_in_3d(meaning: &Meaning, kind: &Kind, properties: &BTreeMap<String, Value>, told: &Json) -> Option<Body> {
-    let measures_it = |(name, source): (&String, &PropertySource)| {
-        let elevation = kind.property(name)?.quantity == Some(Quantity::Elevation) && source.from.as_ref()?.starts_with(city::OF_THE_BODY);
-        let (_, datum) = properties.get(name).filter(|_| elevation)?.number()?;
-        Some((source.unit.as_ref()?.to_si(), datum?))
-    };
-    let (metres, datum) = meaning.properties.iter().find_map(measures_it)?;
-    Body::read(told, metres, Some(datum))
+    let levels: Vec<(f64, Option<Datum>)> = levels_of_the_body(meaning, kind)
+        .filter_map(|(name, source)| Some((source.unit.as_ref()?.to_si(), properties.get(name)?.number()?.1)))
+        .collect();
+    let (metres, datum) = *levels.iter().find(|(_, datum)| datum.is_some()).or(levels.first())?;
+    Body::read(told, metres, datum)
 }
 
 fn told_as(feature: &Json, told: impl Fn(&str) -> bool) -> uuid::Uuid {
