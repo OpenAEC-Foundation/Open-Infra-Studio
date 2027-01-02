@@ -755,6 +755,7 @@ pub(crate) fn brought_into_the_project(doc: &CadDocument, site: &Site, unit_fact
         for (mut carried, handle) in carried.entities.into_iter().zip(carried.exported_from) {
             let Some(drawn) = handle.and_then(|handle| doc.get_entity_mut(handle)) else { continue };
             (carried.common_mut().handle, carried.common_mut().owner_handle) = (drawn.common().handle, drawn.common().owner_handle);
+            crate::civiel::herkomst::now_in_the_project(&mut carried);
             *drawn = carried;
         }
     }
@@ -1270,6 +1271,47 @@ mod tests {
             let _ = doc.add_entity(EntityType::Line(l));
         }
         doc
+    }
+
+    #[test]
+    fn what_was_read_before_the_location_was_set_is_exported_from_its_own_system() {
+        use crate::civiel::herkomst::{DrawnTogether, Elsewhere};
+        let mut site = Site { crs: "EPSG:25832".into(), ..Site::default() };
+        site.set_origin(420000.0, 5700000.0).unwrap();
+        site.absolute = true;
+        let mut doc = CadDocument::new();
+        let mut draw = |layer: &str, y: f64, data: &[(&str, &str)]| {
+            let mut line = LwPolyline::new();
+            line.add_point_with_bulge(Vector2::new(420000.0, y), 0.0);
+            line.add_point_with_bulge(Vector2::new(420100.0, y), 0.0);
+            line.common.layer = layer.into();
+            line.common.extended_data.add_record(crate::bridge::object_data(data.iter().map(|(key, value)| (*key, value.to_string()))));
+            doc.add_entity(EntityType::LwPolyline(line)).unwrap()
+        };
+        let axis = draw("B-WE-AM-AS-G", 5702100.0, &[("as", "BX"), ("beginstation", "0"), ("bron", "b.xml"), ("oi.plan.v1.system", "EPSG:25833"), ("oi.plan.v1.at", "420000 5702100")]);
+        let label = draw("B-WE-AM-KILOMETRERING-G", 5702100.0, &[("label", "stationering")]);
+        let by_hand = draw("0", 5700100.0, &[]);
+        let unknown = draw("B-WE-AM-AS-G", 5703000.0, &[("as", "CX"), ("beginstation", "0"), ("bron", "c.xml"), ("oi.plan.v1.system", "Site grid"), ("oi.plan.v1.at", "420000 5703000")]);
+
+        let together = vec![DrawnTogether { key: format!("as:{}", crate::civiel::api::handle_text(axis)), on_ground: true, handles: vec![label] }];
+        let elsewhere = Elsewhere::find(&doc, &site, 1.0, || together);
+        let opt = Options { round_trip: true, left_out: elsewhere.place_not_known(), ..Default::default() };
+        let carried = brought_into_the_project(&doc, &site, 1.0, elsewhere.to_convert()).unwrap();
+        let exported = features(&carried, &site, 1.0, &opt);
+
+        let starts = |handle: Handle| {
+            let named = crate::civiel::api::handle_text(handle);
+            exported.iter().find(|feature| feature.props["cad_handle"] == named).map(|feature| match &feature.geom {
+                Geom::Line(points) => [points[0][0], points[0][1]],
+                other => panic!("{other:?}"),
+            })
+        };
+        let lies_at = |found: Option<[f64; 2]>, [x, y]: [f64; 2]| found.is_some_and(|at| (at[0] - x).hypot(at[1] - y) < 0.001);
+        let by_proj = [836709.5672, 5712626.5568];
+        assert!(lies_at(starts(axis), by_proj) && lies_at(starts(label), by_proj), "{:?} {:?}", starts(axis), starts(label));
+        assert!(lies_at(starts(by_hand), [420000.0, 5700100.0]));
+        assert_eq!(starts(unknown), None);
+        assert!(elsewhere.told(&doc, &site, 1.0, "GIS_EXPORT", &|_| true).contains("Site grid"));
     }
 
     fn geojson(feats: &[GeoFeature], site: &Site, styles: &Styles) -> Result<String, String> {

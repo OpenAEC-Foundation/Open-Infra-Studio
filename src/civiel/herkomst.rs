@@ -1,6 +1,7 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
+use ocs_plugin_api::host::XDataValue;
 
 use super::as_profiel::Alignment;
 use super::terrein::TerrainGroups;
@@ -35,6 +36,27 @@ fn systems(stored: &str) -> Vec<String> {
 
 pub(super) fn states_its_system(e: &EntityType) -> bool {
     value(e, SUPPLIED_IN).is_some()
+}
+
+fn came_in_one_system(e: &EntityType) -> bool {
+    value(e, SUPPLIED_IN).is_none_or(|stored| systems(stored).len() == 1)
+}
+
+pub(crate) fn now_in_the_project(e: &mut EntityType) {
+    let Some(mut record) = e.common().extended_data.get_record(crate::bridge::XDATA_APP).cloned() else { return };
+    record.values.retain(|value| !matches!(value, XDataValue::String(pair) if [SUPPLIED_IN, PUT_AT].iter().any(|key| pair.strip_prefix(key).is_some_and(|rest| rest.starts_with('=')))));
+    e.common_mut().extended_data.add_record(record);
+}
+
+fn files_without_a_system(doc: &CadDocument, wanted: &dyn Fn(Handle) -> bool) -> Vec<String> {
+    let files: BTreeSet<String> = doc
+        .model_space_entities()
+        .filter(|e| wanted(e.common().handle) && value(e, "bron").is_some() && !states_its_system(e))
+        .filter(|e| DrawingPoint::is_survey(e) || data_value(e, "terrein").is_some() || drawn_axis(e).is_some())
+        .filter_map(|e| data_value(e, "bron"))
+        .filter(|file| file.to_lowercase().ends_with(".xml"))
+        .collect();
+    files.into_iter().collect()
 }
 
 fn stands_where_it_was_put(e: &EntityType, now: &[XY], f: f64) -> bool {
@@ -185,6 +207,7 @@ pub(crate) fn unresolved(doc: &CadDocument, site: Option<&Site>, f: f64, wanted:
 
 struct Part {
     supplied: Supplied,
+    of_one_system: bool,
     plane: Option<String>,
 }
 
@@ -227,20 +250,22 @@ impl DrawnTogether {
 
 impl Elsewhere {
     pub(crate) fn find(doc: &CadDocument, site: &Site, f: f64, drawn_together: impl FnOnce() -> Vec<DrawnTogether>) -> Elsewhere {
-        let outside = outside_the_project(supplied_parts(doc, None, f, &|_| true), Some(site));
+        let outside: Vec<(bool, Supplied)> = [true, false].into_iter().flat_map(|one| {
+            let parts = supplied_parts(doc, None, f, &|h| doc.get_entity(h).is_some_and(|e| came_in_one_system(e) == one));
+            outside_the_project(parts, Some(site)).into_iter().map(move |part| (one, part))
+        }).collect();
         let mut found = Elsewhere { parts: Vec::new(), of: HashMap::new(), on_two_grounds: HashSet::new() };
         if outside.is_empty() {
             return found;
         }
-        for supplied in outside {
-            let of_one_system = supplied.handles.iter().all(|h| doc.get_entity(*h).and_then(|e| value(e, SUPPLIED_IN)).is_some_and(|stored| systems(stored).len() == 1));
+        for (of_one_system, supplied) in outside {
             let plane = (!supplied.moved && of_one_system).then(|| super::landxml::plane_to_convert_from(&supplied, site)).flatten();
             for handle in &supplied.handles {
                 if plane.is_none() || !found.of.contains_key(handle) {
                     found.of.insert(*handle, found.parts.len());
                 }
             }
-            found.parts.push(Part { supplied, plane });
+            found.parts.push(Part { supplied, of_one_system, plane });
         }
         found.follow(doc, &drawn_together());
         found
@@ -323,10 +348,13 @@ impl Elsewhere {
 
     pub(crate) fn told(&self, doc: &CadDocument, site: &Site, f: f64, command: &str, wanted: &dyn Fn(Handle) -> bool) -> String {
         let asked: HashSet<usize> = self.of.iter().filter(|(handle, _)| wanted(**handle)).map(|(_, part)| *part).collect();
-        let chosen = if asked.is_empty() { Vec::new() } else { supplied_parts(doc, None, f, wanted) };
+        let chosen = [true, false].map(|one| {
+            let asked_for = |h| wanted(h) && doc.get_entity(h).is_some_and(|e| came_in_one_system(e) == one);
+            if asked.is_empty() { Vec::new() } else { supplied_parts(doc, None, f, &asked_for) }
+        });
         let as_asked = |i: &usize| {
-            let whole = &self.parts[*i].supplied;
-            chosen.iter().find(|part| part.system == whole.system && part.moved == whole.moved).unwrap_or(whole)
+            let Part { supplied: whole, of_one_system, .. } = &self.parts[*i];
+            chosen[usize::from(!of_one_system)].iter().find(|part| part.system == whole.system && part.moved == whole.moved).unwrap_or(whole)
         };
         let those = |fits: &dyn Fn(&Part) -> bool| -> Vec<&Supplied> {
             (0..self.parts.len()).filter(|i| asked.contains(i) && fits(&self.parts[*i])).map(|i| as_asked(&i)).collect()
@@ -364,6 +392,14 @@ impl Elsewhere {
                 " Niet geëxporteerd: {on_two_grounds} objecten die op een terrein zijn getekend, want daar liggen terreinen uit twee stelsels op dezelfde getallen. {}.",
                 " Not exported: {on_two_grounds} objects drawn on a terrain, because terrains from two systems have the same numbers there. {}.",
                 way_back(&self.parts.iter().map(|part| &part.supplied).filter(|part| !part.surfaces.is_empty()).collect::<Vec<_>>())
+            );
+        }
+        let nameless = files_without_a_system(doc, wanted);
+        if !nameless.is_empty() {
+            said += &trf!(
+                " Van {} is geen coördinatenstelsel bekend: wat eruit kwam is geëxporteerd zoals het getekend is, in {project}. Klopt dat niet, wis het dan en lees het bestand opnieuw in.",
+                " No coordinate system is known for {}: what came from it is exported as it is drawn, in {project}. If that is not right, erase it and import the file again.",
+                super::landxml::first_few(&nameless, ", ")
             );
         }
         said

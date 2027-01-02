@@ -898,7 +898,7 @@ fn export_command(host: &mut dyn HostApi, verb: &str, cmd: &str) {
             let mut elsewhere = civiel::herkomst::Elsewhere::find(&doc, &site, t.unit_factor, civiel::herkomst::DrawnTogether::read);
             let confirmed = moved_into.as_deref().map(|system| elsewhere.confirm(system, &site)).transpose()?.flatten();
             opt.left_out = elsewhere.place_not_known();
-            let of_other_systems = elsewhere.told(&doc, &site, t.unit_factor, &command, &|h| doc.get_entity(h).is_some_and(|e| opt.asks_for(e))) + &confirmed.map_or(String::new(), |said| format!(" {said}."));
+            let of_other_systems = elsewhere.told(&doc, &site, t.unit_factor, &command, &|h| doc.get_entity(h).is_some_and(|e| opt.asks_for(e))) + &confirmed.map_or(String::new(), |said| format!(" {}{}.", said[..1].to_uppercase(), &said[1..]));
             let to_convert = elsewhere.to_convert();
             let carried = (!to_convert.is_empty()).then(|| geoexport::brought_into_the_project(&doc, &site, t.unit_factor, to_convert)).transpose()?;
             let doc = carried.as_ref().unwrap_or(&doc);
