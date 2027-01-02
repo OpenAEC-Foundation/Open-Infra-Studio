@@ -235,23 +235,42 @@ pub(crate) fn most_frequent(counts: impl IntoIterator<Item = (String, usize)>, m
     counts
 }
 
-impl LeftOut {
-    const NAMED: usize = 3;
+#[derive(Default)]
+pub struct FilterCount {
+    objects: usize,
+    empty: usize,
+    values: HashMap<String, usize>,
+}
 
+impl FilterCount {
+    pub(crate) fn keep_before_limit(server: &Server, filters: &[&Filter], counts: &mut [Self], feature: &mut Json) -> bool {
+        if filters.is_empty() {
+            return true;
+        }
+        server.without_key_in_addresses(&mut feature["properties"]);
+        filters.iter().zip(counts).all(|(filter, count)| count.keep(filter, feature))
+    }
+
+    fn keep(&mut self, filter: &Filter, feature: &Json) -> bool {
+        let Some(raw) = feature["properties"].get(&filter.field).filter(|raw| !passes(filter, raw)) else { return true };
+        self.objects += 1;
+        if raw.is_null() {
+            self.empty += 1;
+        } else if filter.op != Op::Null {
+            *self.values.entry(meaning::text(raw).unwrap_or_else(|| raw.to_string())).or_default() += 1;
+        }
+        false
+    }
+
+    fn apply(mut self, filter: &Filter, features: &mut Vec<Json>) -> LeftOut {
+        features.retain(|feature| self.keep(filter, feature));
+        LeftOut { filter: filter.clone(), objects: self.objects, empty: self.empty, values: most_frequent(self.values, 3) }
+    }
+}
+
+impl LeftOut {
     fn by(filter: &Filter, features: &mut Vec<Json>) -> Self {
-        let (mut objects, mut empty) = (0, 0);
-        let mut values: HashMap<String, usize> = HashMap::new();
-        features.retain(|feature| {
-            let Some(raw) = feature["properties"].get(&filter.field).filter(|raw| !passes(filter, raw)) else { return true };
-            objects += 1;
-            if raw.is_null() {
-                empty += 1;
-            } else if filter.op != Op::Null {
-                *values.entry(meaning::text(raw).unwrap_or_else(|| raw.to_string())).or_default() += 1;
-            }
-            false
-        });
-        LeftOut { filter: filter.clone(), objects, empty, values: most_frequent(values, Self::NAMED) }
+        FilterCount::default().apply(filter, features)
     }
 
     fn says(&self) -> String {
@@ -762,6 +781,9 @@ pub trait Session {
         self.fetch(bbox, room)
     }
     fn notes(&self) -> Vec<Note> {
+        Vec::new()
+    }
+    fn take_filter_counts(&mut self) -> Vec<FilterCount> {
         Vec::new()
     }
     fn left_out(&self) -> Vec<Short> {
@@ -2611,6 +2633,7 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
     run.join_what_was_renumbered();
     run.short.extend(session.left_out().into_iter().map(|short| short.told(&server)));
     let mut notes = Vec::new();
+    let mut counted = session.take_filter_counts().into_iter();
     let there = session.filtered_there();
     if !there.is_empty() {
         notes.push(Note::FilteredThere { fields: there.iter().map(|f| f.field.clone()).collect() });
@@ -2680,7 +2703,9 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
     }
     for filter in server.filters() {
         let unchecked = features.iter().any(|f| f["properties"].get(&filter.field).is_none());
-        let out = LeftOut::by(filter, &mut features);
+        let before = features.len();
+        let out = counted.next().unwrap_or_default().apply(filter, &mut features);
+        cut += before - features.len();
         if filter.drops_empty() && out.empty > 0 {
             notes.push(Note::EmptyFiltered { field: filter.field.clone(), count: Some(out.empty as u64) });
         }
@@ -2693,7 +2718,6 @@ pub fn fetch(request: Request) -> Result<Delivery, Fault> {
         }
     }
     let filtered: usize = left_out.iter().map(|out| out.objects).sum();
-    cut += filtered;
     let honoured = !notes.iter().any(|n| matches!(n, Note::FilteredHere { field, .. } if there.iter().any(|f| f.field == *field)));
     let asks_on = !struggled && !run.stopped && session.empty_is_an_omission();
     let (mut more, mut known) = (!there.is_empty() || !run.short.is_empty(), false);
