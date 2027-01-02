@@ -16,6 +16,7 @@ use crate::sources::fetch::{self, Answer, Area, End, Fault, Field, Offered, Part
 pub struct Reader;
 
 const MAX_NODES: usize = 2048;
+const MAX_REFERENCES: usize = 65_536;
 const MAX_BYTES: u64 = 128 << 20;
 const MAX_FACES: usize = 400_000;
 const MAX_REQUESTS: usize = 4096;
@@ -310,6 +311,18 @@ struct Layer {
     oid: Option<String>,
 }
 
+fn inherit_component(info: &mut Json, parent: &Json, crs: &str) -> Result<()> {
+    for key in ["spatialReference", "heightModelInfo", "elevationInfo"] {
+        if info[key].is_null() {
+            info[key] = parent[key].clone();
+        }
+    }
+    if !same_system(&system(info)?, crs) {
+        return Err(invalid("spatialReference"));
+    }
+    Ok(())
+}
+
 fn skip_sublayer(layer: &Json, omissions: &mut Omissions) {
     let name = layer["name"].as_str().unwrap_or_default();
     omissions.add(
@@ -359,9 +372,16 @@ impl<'a> Scene<'a> {
         let base = server.form.url.trim_end_matches('/');
         let key = layer_key(id).ok_or_else(|| invalid("layer id"))?;
         let url = format!("{base}/layers/{key}");
-        let main = reading.json(&format!("{url}?f=json"))?;
+        let mut main = reading.json(&format!("{url}?f=json"))?;
         supported(&main)?;
-        let crs = system(&main)?;
+        let crs = if let Some((id, _)) = key.split_once("/sublayers/") {
+            let parent = reading.json(&format!("{base}/layers/{id}?f=json"))?;
+            let crs = system(&parent)?;
+            inherit_component(&mut main, &parent, &crs)?;
+            crs
+        } else {
+            system(&main)?
+        };
         if server.form.crs.as_ref().is_some_and(|s| !same_system(s, &crs)) {
             return Err(invalid("spatialReference"));
         }
@@ -391,14 +411,7 @@ impl<'a> Scene<'a> {
                     skip_sublayer(&info, &mut reading.omissions);
                     continue;
                 }
-                for key in ["spatialReference", "heightModelInfo", "elevationInfo"] {
-                    if info[key].is_null() {
-                        info[key] = main[key].clone();
-                    }
-                }
-                if !same_system(&system(&info)?, &crs) {
-                    return Err(invalid("spatialReference"));
-                }
+                inherit_component(&mut info, &main, &crs)?;
                 layers.push(Layer { oid: None, url, prefix: format!("{sub}/"), heights: Heights::of(&info, &crs)?, info });
             }
         } else {
@@ -878,7 +891,15 @@ impl Selection {
                 }
             }
             for (key, across, f) in targets {
-                let object = self.objects.entry(key.clone()).or_default();
+                let object = self.objects.entry(key.clone()).or_insert_with(|| {
+                    let mut object = Object::default();
+                    if let Some(datum) = layer.heights.datum.as_deref().filter(|code| crs::is_vertical(code)) {
+                        for level in [city::LOWEST, city::HIGHEST] {
+                            object.attributes.insert(format!("{level}_datum"), Json::from(datum));
+                        }
+                    }
+                    object
+                });
                 for (name, value) in std::mem::take(&mut rows[f.row]) {
                     let stored = object.attributes.entry(name).or_insert_with(|| value.clone());
                     if *stored != value {
@@ -1064,8 +1085,8 @@ impl Selection {
                     };
                     for child in children {
                         let key = if paged { child.as_u64().ok_or_else(|| invalid("index"))?.to_string() } else { segment(&child["id"])? };
-                        if seen.len() >= MAX_NODES {
-                            return Err(reading.limit(format!("{MAX_NODES} {}", tr("knopen", "nodes"))));
+                        if seen.len() >= MAX_REFERENCES {
+                            return Err(reading.limit(format!("{MAX_REFERENCES} {}", tr("verwijzingen naar knopen", "node references"))));
                         }
                         if !seen.insert(key.clone()) {
                             return Err(invalid("children"));
@@ -1155,11 +1176,6 @@ impl Selection {
 }
 
 impl Scene<'_> {
-    fn common_datum(&self) -> Option<&str> {
-        let datum = self.layers.first()?.heights.datum.as_deref()?;
-        (crs::is_vertical(datum) && self.layers.iter().all(|layer| layer.heights.datum.as_deref() == Some(datum))).then_some(datum)
-    }
-
     fn read(&mut self, area: [f64; 4], room: u64) -> Result<Part> {
         let global = crs::is_geographic(self.crs());
         let margin = if global { 0.0 } else { 0.01 / crs::metres_per_unit(self.crs()).ok_or_else(|| invalid("spatialReference"))? };
@@ -1168,7 +1184,9 @@ impl Scene<'_> {
             self.reading.server.tell(layer.heights.model.clone());
             selection.traverse(layer, &mut self.reading)?;
         }
-        let mut objects = Vec::new();
+        let server = self.reading.server;
+        let filtered = !server.form.filter.is_empty() || !server.layer.filter.is_empty();
+        let mut features = Vec::new();
         let mut matched = 0;
         for (id, object) in selection.objects {
             if self.reading.server.cancelled() {
@@ -1177,9 +1195,21 @@ impl Scene<'_> {
             if !object.touches {
                 continue;
             }
-            matched += 1;
-            if matched <= room {
-                if object.conflicting {
+            if !filtered && matched >= room {
+                matched += 1;
+                continue;
+            }
+            let conflicting = object.conflicting;
+            let whole = Wholes { objects: vec![object.whole(id)], ..Default::default() };
+            for feature in city::features(whole, city::Axes { crs: Some(self.crs()), north_first: false }) {
+                if filtered && !fetch::kept(server.form, &server.layer.name, &feature) {
+                    continue;
+                }
+                matched += 1;
+                if matched > room {
+                    continue;
+                }
+                if conflicting {
                     self.reading.omissions.add(
                         tr(
                             "Objecten met tegenstrijdige kenmerken, die waarden zijn leeg gelaten",
@@ -1188,21 +1218,13 @@ impl Scene<'_> {
                         1,
                     );
                 }
-                objects.push(object.whole(id));
+                features.push(feature);
             }
         }
-        let mut features = city::features(Wholes { objects, ..Default::default() }, city::Axes { crs: Some(self.crs()), north_first: false });
         self.reading.omissions.add(
             tr("Objecten zonder omtrek, niet te tekenen", "Objects without an outline, cannot be drawn"),
             features.iter().filter(|f| f["geometry"].is_null()).count(),
         );
-        if let Some(datum) = self.common_datum() {
-            for f in &mut features {
-                for level in [city::LOWEST, city::HIGHEST] {
-                    f["properties"][format!("{level}_datum")] = Json::from(datum);
-                }
-            }
-        }
         self.reading.server.tell(format!("{} · {matched} {}", self.reading.count(), tr("objecten", "objects")));
         Ok(Part { features, matched: Some(matched), end: if matched > room { End::Capped } else { End::All } })
     }
