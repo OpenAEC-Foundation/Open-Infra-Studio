@@ -6,7 +6,7 @@ use serde_json::json;
 use super::data_value;
 use super::doorsnede::spec_of;
 use super::heights::HeightReference;
-use super::riool::{gwsw_entity, num, vertices, yes, Materiaal, Stelsel};
+use super::riool::{gwsw_entity, num, round_as_drawn_now, vertices, yes, Materiaal, Stelsel};
 use crate::gis::crs::XY;
 use crate::hoogte::nap;
 use crate::lang::{tr, tr_format};
@@ -192,12 +192,15 @@ fn size_with_a_shape(term: Option<String>, width: Option<f64>, height: Option<f6
 }
 
 fn size_as_drawn(e: &EntityType) -> (String, Option<Bore>) {
-    let nominal = size_mm(e, "diameter");
-    let (shape, height) = (data_value(e, "vorm"), size_mm(e, "hoogte_leiding"));
+    let mut record = crate::object_data::data(e);
+    round_as_drawn_now(&mut record);
+    let size_mm = |key: &str| record.get(key).and_then(|v| v.trim().parse::<f64>().ok()).filter(|mm| SIZES_MM.contains(mm));
+    let nominal = size_mm("diameter");
+    let (shape, height) = (record.get("vorm").cloned(), size_mm("hoogte_leiding"));
     if shape.is_some() || height.is_some() {
         return size_with_a_shape(shape, nominal, height);
     }
-    let inside = size_mm(e, "binnendiameter").or(nominal);
+    let inside = size_mm("binnendiameter").or(nominal);
     (nominal.map(|mm| format!("ø{mm:.0}")).unwrap_or_default(), inside.map(|mm| Bore::new("round", mm / 1000.0, mm / 1000.0)))
 }
 

@@ -416,11 +416,13 @@ impl Vorm {
         ("uvorm", "U-vorm", "U-shaped", "UVR"),
         ("anders", "andere vorm", "other shape", ""),
     ];
+    const ROUND_IN_THE_WORDS_OF_A_SOURCE: [&str; 2] = ["rondmetmateriaal", "rondebuis"];
 
     pub fn unless_round(soort: &str, breedte: f64, hoogte: Option<f64>) -> Option<Vorm> {
         let soort: String = gwsw::term_of(soort).chars().filter(|c| c.is_alphanumeric() || *c == '-').collect();
         let hoogte = hoogte.filter(|h| *h > 0.0);
-        let round = if soort.is_empty() { hoogte.is_none_or(|h| (h - breedte).abs() < 0.5) } else { soort.eq_ignore_ascii_case("rond") };
+        let round_if_as_high_as_wide = soort.is_empty() || Vorm::ROUND_IN_THE_WORDS_OF_A_SOURCE.iter().any(|term| soort.eq_ignore_ascii_case(term));
+        let round = soort.eq_ignore_ascii_case("rond") || round_if_as_high_as_wide && hoogte.is_none_or(|h| (h - breedte).abs() < 0.5);
         (!round).then_some(Vorm { soort, hoogte })
     }
 
@@ -472,6 +474,16 @@ impl Drawn {
     fn new(bobs: (f64, f64), length: f64) -> Drawn {
         Drawn { bobs, length, cover: None, ground_parts: None, supply: None, on_same_ground: false, least_cover_now: None, named: false, lay_again: false }
     }
+}
+
+pub fn round_as_drawn_now(fields: &mut BTreeMap<String, String>) {
+    let of = |key: &str| fields.get(key).map(|v| v.trim()).filter(|v| !v.is_empty());
+    let number = |key: &str| of(key).and_then(|v| v.parse::<f64>().ok());
+    let (Some("leiding"), Some(_), Some(word), Some(dn)) = (of("rol"), of("riool"), of("vorm"), number("diameter")) else { return };
+    let Some(material) = of("materiaal").and_then(Materiaal::parse).filter(|_| Vorm::unless_round(word, dn, number("hoogte_leiding")).is_none()) else { return };
+    fields.remove("vorm");
+    fields.remove("hoogte_leiding");
+    fields.insert("binnendiameter".into(), format!("{:.1}", material.binnen(dn)));
 }
 
 fn ground_parts(length: f64, step: f64) -> usize {
@@ -7232,13 +7244,13 @@ mod tests {
     fn prandtl_colebrook_full_pipe() {
         let v = snelheid_vol(0.3, 0.004, 0.001);
         assert!((v - 0.9247).abs() < 0.001, "{v}");
-        for (width, shape, height, litres) in [(300.0, "Rond", 300.0, 65.4), (2000.0, "Rechthoekig", 1000.0, 2937.0), (1000.0, "Rechthoekig", 2000.0, 2937.0), (300.0, "Eivormig", 450.0, 63.2), (300.0, "EivormigOmgekeerd", 450.0, 63.2)] {
+        for (width, shape, height, litres) in [(300.0, "Rond", 300.0, 65.4), (300.0, "http://data.gwsw.nl/1.5/totaal/rond_met_materiaal", 300.0, 65.4), (2000.0, "Rechthoekig", 1000.0, 2937.0), (1000.0, "Rechthoekig", 2000.0, 2937.0), (300.0, "Eivormig", 450.0, 63.2), (300.0, "EivormigOmgekeerd", 450.0, 63.2)] {
             let pipe = Leiding { vorm: Vorm::unless_round(shape, width, Some(height)), ..Leiding::new(0, 1, width, Materiaal::Beton, Stelsel::Gwa) };
             let (slope, k) = if width == height { (0.004, 0.001) } else { (0.002, 0.003) };
             let (_, capacity) = pipe.full_flow(slope, k).unwrap();
             assert!((capacity / litres - 1.0).abs() < 0.002, "{shape} {width}×{height}: {capacity}");
         }
-        for (shape, height) in [("Muil", 600.0), ("Eivormig", 400.0), ("", 600.0)] {
+        for (shape, height) in [("Muil", 600.0), ("Eivormig", 400.0), ("", 600.0), ("rond_met_materiaal", 600.0)] {
             assert!(Leiding { vorm: Vorm::unless_round(shape, 800.0, Some(height)), ..Leiding::new(0, 1, 800.0, Materiaal::Beton, Stelsel::Gwa) }.full_flow(0.002, 0.003).is_none());
         }
         assert!(snelheid_vol(0.3, 0.004, 0.0004) > v && snelheid_vol(0.3, 0.008, 0.001) > v);

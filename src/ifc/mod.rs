@@ -1213,7 +1213,8 @@ impl<'a, W: Write> Exporter<'a, W> {
                 continue;
             }
             let layer = e.common().layer.clone();
-            let fields = crate::object_data::data(e);
+            let mut fields = crate::object_data::data(e);
+            crate::civiel::riool::round_as_drawn_now(&mut fields);
             let (ln, item) = match library_part(e, &fields) {
                 Some(part) => match part.primary {
                     Some(p) => (Some(p.role), Some(p.item)),

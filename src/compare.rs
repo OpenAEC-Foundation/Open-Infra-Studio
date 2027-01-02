@@ -320,6 +320,7 @@ impl Side {
                 }
             }
             expand_library(&mut fields);
+            crate::civiel::riool::round_as_drawn_now(&mut fields);
             let mut shapes = BTreeMap::new();
             for (part, e) in &parts {
                 let mut part = *part;
