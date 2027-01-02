@@ -164,6 +164,14 @@ impl Error {
         Error { status: None, withheld: false, firewall: false, unanswered: true, unasked: false, asks: false, nothing_there: false, markup: false, retry_after: None, silence: Duration::ZERO, said: format!("{}: {why}", host_of(url)) }
     }
 
+    fn fell_silent(&self) -> bool { self.unanswered && self.silence >= DOWNLOAD_IDLE_LIMIT }
+
+    fn or_silence_of(self, url: &str) -> Error {
+        if !self.fell_silent() { return self; }
+        let why = format!("{} {} s", tr("geen gegevens meer ontvangen in", "no data received for"), DOWNLOAD_IDLE_LIMIT.as_secs());
+        Error { silence: self.silence, ..Error::unanswered(url, why) }
+    }
+
     fn unanswered_by_the_proxy(proxy: String) -> Error {
         let says = crate::lang::tr_format!("De proxy {proxy} van deze computer geeft geen antwoord; de leverancier is niet bereikt. Klopt het adres in HTTPS_PROXY of HTTP_PROXY nog?", "The proxy {proxy} of this computer does not answer; the supplier was not reached. Is the address in HTTPS_PROXY or HTTP_PROXY still right?");
         Error { unanswered: true, ..says.into() }
@@ -369,6 +377,10 @@ fn wait(span: Duration) {
 
 type Request = ureq::RequestBuilder<ureq::typestate::WithoutBody>;
 type Response = ureq::http::Response<ureq::Body>;
+
+fn unless_silent(request: Request) -> Request {
+    request.config().timeout_connect(Some(CONNECT_LIMIT)).timeout_recv_response(Some(DOWNLOAD_IDLE_LIMIT)).timeout_per_read(Some(DOWNLOAD_IDLE_LIMIT)).build()
+}
 
 fn said_in(response: &Response, name: &str) -> Option<String> {
     response.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned)
@@ -1072,23 +1084,23 @@ impl Caller {
 
     pub fn get_range(&self, url: &str, start: u64, end: u64) -> Result<Vec<u8>, Error> {
         let range = format!("bytes={start}-{end}");
-        let once = || self.read(self.call(url, Asking::File, |up_to, at| default_agent(up_to).get(at).header("Range", &range))?, None).map(|f| f.body);
+        let once = || self.read(self.call(url, Asking::File, |up_to, at| unless_silent(default_agent(up_to).get(at).header("Range", &range)))?, None).map(|f| f.body);
         let mut answer = once();
         for attempt in 1..3 {
-            if answer.as_ref().map_or_else(|error| error.is_refused() || error.retry_after.is_some(), |_| true) {
+            if answer.as_ref().map_or_else(|error| error.is_refused() || error.retry_after.is_some() || (attempt > 1 && error.fell_silent()), |_| true) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(500 * attempt));
             answer = once();
         }
-        answer
+        answer.map_err(|error| self.cleaned(error.or_silence_of(url)))
     }
 
     pub fn content_length(&self, url: &str) -> Result<u64, Error> {
         if let Some(size) = draft_copy::size(url) {
             return Ok(size);
         }
-        let response = self.call(url, Asking::AboutFile, |up_to, at| default_agent(up_to).head(at))?;
+        let response = self.call(url, Asking::AboutFile, |up_to, at| unless_silent(default_agent(up_to).head(at))).map_err(|error| self.cleaned(error.or_silence_of(url)))?;
         said_in(&response, "content-length").and_then(|v| v.parse().ok()).ok_or_else(|| self.cleaned(Error::unanswered(url, crate::lang::tr("geen bestandsgrootte", "no file size"))))
     }
 

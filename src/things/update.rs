@@ -414,9 +414,15 @@ impl AreaText {
 
 fn open(form: &Form) -> Form {
     let mut open = form.clone();
-    open.filter.clear();
-    for l in &mut open.layers {
-        l.filter.clear();
+    let global = std::mem::take(&mut open.filter);
+    for layer in &mut open.layers {
+        let local = std::mem::take(&mut layer.filter);
+        if let Some(meaning) = layer.meaning.as_mut().or(open.meaning.as_mut()) {
+            for field in global.iter().chain(&local).map(|filter| &filter.field).filter(|field| !field.starts_with('@')) {
+                let kept = meaning.keep.get_or_insert_default();
+                if !kept.contains(field) { kept.push(field.clone()); }
+            }
+        }
     }
     open
 }
@@ -931,7 +937,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                     Some(rows) => rows.of_every_area(rows_of_this_area),
                     None => rows_of_this_area,
                 });
-                for said in delivery.short.iter().map(fetch::Short::says).chain(delivery.without_position().filter(|_| !form.personal)).chain(delivery.heights_disagree()).chain(delivery.personal_descriptions()).chain(delivery.not_listed()).chain(delivery.filed_in_one_square()).map(|said| format!("{form_id}: {said}")) {
+                for said in delivery.short.iter().map(fetch::Short::says).chain(delivery.without_position().filter(|_| !form.personal)).chain(delivery.scene_warning()).chain(delivery.heights_disagree()).chain(delivery.personal_descriptions()).chain(delivery.not_listed()).chain(delivery.filed_in_one_square()).map(|said| format!("{form_id}: {said}")) {
                     if !notes.contains(&said) {
                         notes.push(said);
                     }

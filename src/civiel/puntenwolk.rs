@@ -8,6 +8,7 @@ pub(crate) use trf;
 mod boundary;
 pub mod dunnen;
 pub mod grondfilter;
+mod water;
 
 use std::cell::{Cell, OnceCell, Ref, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -26,7 +27,7 @@ use crate::gis::ground_claim::{GroundClaim, GROUND_CLASSES};
 use crate::gis::pointcloud::{self, AskedEdition, Edition, Editions, Pass, Sample, TileAnswers};
 use crate::gis::site::Site;
 use crate::hoogte::nap;
-use crate::lang::tr;
+use crate::lang::{grouped, tr};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Invoer {
@@ -150,9 +151,15 @@ impl Klassen {
 }
 
 #[derive(Default)]
-struct ClassCounts(BTreeMap<Option<u8>, u64>);
+pub struct ClassCounts(BTreeMap<Option<u8>, u64>);
 
 impl ClassCounts {
+    pub fn total(&self) -> u64 { self.0.values().sum() }
+
+    pub fn numbered(&self) -> impl Iterator<Item = (u8, u64)> + '_ {
+        self.0.iter().filter_map(|(&class, &n)| Some((class?, n)))
+    }
+
     fn report(&self, classes: &Klassen) -> String {
         let Klassen::Lijst(wanted) = classes else { return String::new() };
         let mut counts = self.0.clone();
@@ -173,7 +180,7 @@ impl ClassCounts {
 }
 
 fn smrf_args(args: &Args) -> Result<Smrf, String> {
-    let mut s = Smrf { slope: 0.3, ..Smrf::default() };
+    let mut s = TinVraag::default().smrf;
     if let Some(h) = args.f64("HELLING")? {
         s.slope = h.clamp(0.01, 5.0);
     }
@@ -222,10 +229,14 @@ impl Bron {
                     Some(site) => {
                         let (crs, from) = crate::gis::rasterbestand::point_file_crs(site, path, given, ctx.opt.typed.as_deref())?;
                         let to = transformer(&crs, &site.crs)?;
-                        let height_unit = pointcloud::height_unit(path, site, &crs);
+                        let height_unit = pointcloud::height_unit(path, Some(site), &crs);
                         Ok(Bron { invoer: invoer.clone(), crs, crs_from: from, site: Some(site.clone()), f: ctx.f, to_site: to, from_site: OnceCell::new(), height_unit, copc, answers: RefCell::default(), beyond: RefCell::default(), left_out: Cell::default(), read: RefCell::default(), used: RefCell::default() })
                     }
-                    None => Ok(Bron { invoer: invoer.clone(), crs: String::new(), crs_from: "", site: None, f: ctx.f, to_site: None, from_site: OnceCell::new(), height_unit: crs::HeightUnit::METRE, copc, answers: RefCell::default(), beyond: RefCell::default(), left_out: Cell::default(), read: RefCell::default(), used: RefCell::default() }),
+                    None => {
+                        let (crs, crs_from) = crate::gis::rasterbestand::declared_point_crs(path, None, "").ok().flatten().unwrap_or_default();
+                        let height_unit = pointcloud::height_unit(path, None, &crs);
+                        Ok(Bron { invoer: invoer.clone(), crs, crs_from, site: None, f: ctx.f, to_site: None, from_site: OnceCell::new(), height_unit, copc, answers: RefCell::default(), beyond: RefCell::default(), left_out: Cell::default(), read: RefCell::default(), used: RefCell::default() })
+                    }
                 }
             }
         }
@@ -235,8 +246,11 @@ impl Bron {
         self.copc
     }
 
+    fn drawing_units_per_unit_without_a_site(&self) -> f64 { crs::plane_unit_in_metres(&self.crs) * self.f }
+
     fn placing(&self) -> impl Fn([f64; 3]) -> Option<P3> + '_ {
         let place = self.site.as_ref().map(|site| site.placing(self.f));
+        let size = self.drawing_units_per_unit_without_a_site();
         move |s| {
             let q = match &self.to_site {
                 Some(t) => t.apply([s[0], s[1]]).ok()?,
@@ -244,7 +258,7 @@ impl Bron {
             };
             let d = match &place {
                 Some(place) => place(q),
-                None => [q[0] * self.f, q[1] * self.f],
+                None => [q[0] * size, q[1] * size],
             };
             Some([d[0], d[1], s[2] * self.f])
         }
@@ -252,7 +266,8 @@ impl Bron {
 
     fn source_bbox(&self, r: [f64; 4]) -> Result<[f64; 4], String> {
         let Some(site) = &self.site else {
-            return Ok([r[0] / self.f - 1.0, r[1] / self.f - 1.0, r[2] / self.f + 1.0, r[3] / self.f + 1.0]);
+            let size = self.drawing_units_per_unit_without_a_site();
+            return Ok([r[0] / size - 1.0, r[1] / size - 1.0, r[2] / size + 1.0, r[3] / size + 1.0]);
         };
         let a = site.from_drawing([r[0], r[1]], self.f);
         let b = site.from_drawing([r[2], r[3]], self.f);
@@ -269,7 +284,10 @@ impl Bron {
     }
 
     fn in_source(&self, ring: &[XY]) -> Result<Vec<XY>, String> {
-        let Some(site) = &self.site else { return Ok(ring.iter().map(|p| p.map(|v| v / self.f)).collect()) };
+        let Some(site) = &self.site else {
+            let size = self.drawing_units_per_unit_without_a_site();
+            return Ok(ring.iter().map(|p| p.map(|v| v / size)).collect());
+        };
         let to = self.from_site(site)?;
         ring.iter().map(|p| site.from_drawing(*p, self.f)).map(|p| to.map_or(Ok(p), |to| to.apply(p))).collect()
     }
@@ -311,7 +329,7 @@ impl Bron {
         }
         if pass.withheld {
             self.left_out.set(pass.what_was_left_out());
-            api::note(api::WITHHELD, self.left_out.get());
+            self.note_left_out();
         }
         self.answers.borrow_mut().extend(std::mem::take(&mut pass.answers));
         self.beyond.borrow_mut().extend(std::mem::take(&mut pass.beyond));
@@ -350,6 +368,12 @@ impl Bron {
         self.used.borrow_mut().extend(editions);
     }
 
+    fn note_left_out(&self) {
+        if !self.left_out.get().is_empty() {
+            api::note(api::WITHHELD, self.left_out.get());
+        }
+    }
+
     pub fn note_editions(&self) {
         if let Some(said) = self.older_edition() {
             api::note(api::OLDER_EDITION, said);
@@ -367,7 +391,18 @@ impl Bron {
     fn position(&self) -> crs::Position {
         match &self.site {
             Some(site) => crs::Placement::current().position_of_a_file(self.crs_from != "project", &self.crs, &site.crs),
-            None => crs::Position::not_known(),
+            None if !self.crs.is_empty() => {
+                let name = crs::known(&self.crs).map_or_else(|| self.crs.clone(), |info| format!("{} · {}", info.code, info.name));
+                crs::Position::said(if crs::plane_unit_in_metres(&self.crs) == 1.0 {
+                    trf!("{name} zonder omzetting.", "{name} without conversion.")
+                } else {
+                    trf!(
+                        "{name}, alleen de eenheid is omgerekend. Stel voor de juiste plek op de kaart eerst de projectlocatie in.",
+                        "{name}, only the unit was converted. For the right place on the map, set the project location first."
+                    )
+                })
+            }
+            None => crs::Position::said(tr("Tekeningcoördinaten. Het stelsel van het bestand is niet bekend.", "Drawing coordinates. The file's coordinate system is unknown.").into()),
         }
     }
 
@@ -488,7 +523,7 @@ pub fn crs_source(from: &str) -> &'static str {
     }
 }
 
-pub fn bounds(ring: &[XY]) -> [f64; 4] {
+pub fn bounds<const N: usize>(ring: &[[f64; N]]) -> [f64; 4] {
     ring.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, p| [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])])
 }
 
@@ -501,22 +536,39 @@ pub struct TinVraag {
     pub cel: f64,
     pub tol: f64,
     pub max_driehoeken: usize,
-    pub gat: f64,
+    pub gat: Option<f64>,
     pub gebied: Option<Vec<XY>>,
     pub smrf: Smrf,
 }
 
+impl Default for TinVraag {
+    fn default() -> Self {
+        Self {
+            invoer: Invoer::Ahn(AskedEdition::default()),
+            klassen: Klassen::Default,
+            cel: 0.5,
+            tol: 0.10,
+            max_driehoeken: 200_000,
+            gat: None,
+            gebied: None,
+            smrf: Smrf { slope: 0.3, ..Smrf::default() },
+        }
+    }
+}
+
 impl TinVraag {
+    pub const MIN_GAP: f64 = 2.0;
     pub const ARGS: &'static [&'static str] = &["BRON", "BESTAND", "EDITIE", "KLASSEN", "TOL", "MAX", "GAT", "GEBIED", "HELLING", "VENSTER"];
 
     pub fn from_args(args: &Args) -> Result<TinVraag, String> {
+        let defaults = Self::default();
         Ok(TinVraag {
             invoer: Invoer::from_args(args)?,
             klassen: Klassen::from_args(args)?,
-            cel: args.f64("CEL")?.unwrap_or(0.5).clamp(0.05, 100.0),
-            tol: args.f64("TOL")?.unwrap_or(0.10).max(0.0),
-            max_driehoeken: args.f64("MAX")?.map(|m| m as usize).unwrap_or(200_000).clamp(1_000, 2_000_000),
-            gat: args.f64("GAT")?.unwrap_or(2.0).max(0.0),
+            cel: args.f64("CEL")?.unwrap_or(defaults.cel).clamp(0.05, 100.0),
+            tol: args.f64("TOL")?.unwrap_or(defaults.tol).max(0.0),
+            max_driehoeken: args.f64("MAX")?.map(|m| m as usize).unwrap_or(defaults.max_driehoeken).clamp(1_000, 2_000_000),
+            gat: args.f64("GAT")?.map(|gap| gap.max(0.0)),
             gebied: args.points("GEBIED")?,
             smrf: smrf_args(args)?,
         })
@@ -532,6 +584,7 @@ pub struct Grond {
     pub cell: f64,
     pub pass: Pass,
     classes: ClassCounts,
+    water: water::Water,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -544,34 +597,40 @@ fn ground_points(
     cell: f64,
     smrf: &Smrf,
     max_tiles: usize,
+    terrain: bool,
+    cancelled: &dyn Fn() -> bool,
+    counted: &dyn Fn(&ClassCounts),
     progress: &dyn Fn(String),
 ) -> Result<Grond, String> {
     let f = bron.f;
     let mut grid = CellGrid::new(cell * f, MAX_CELLS, klassen.filter(0));
+    if terrain { grid.prefer(|(_, water): (Option<Edition>, bool)| !water); }
     let mut classes = ClassCounts::default();
-    let (mut read, mut class2) = (0u64, 0u64);
+    let mut read = 0u64;
     let pass = bron.stream(rect, asked, cell / 2.0, max_tiles, progress, &mut |p, c, edition| {
+        if cancelled() { return false; }
         let inside = boundary.is_none_or(|b| b.includes(p));
         if !inside && !boundary.is_some_and(|b| b.near(p)) {
             return true;
         }
-        if inside && matches!(klassen, Klassen::Lijst(_)) {
+        if inside {
             *classes.0.entry(c).or_default() += 1;
         }
         if noise(c) {
             return true;
         }
         read += u64::from(inside);
-        if inside && c == Some(2) {
-            class2 += 1;
-        }
-        grid.add(p, edition, klassen.wanted(c));
+        grid.add(p, (edition, c == Some(9)), klassen.wanted(c));
         true
     })?;
-    let filtered = klassen.filter(class2) && !grid.is_empty();
-    let points = if filtered {
-        progress(trf!("Grondfilter (SMRF) over {} cellen…", "Ground filter (SMRF) over {} cells…", grid.len()));
-        let lows = grid.lowest();
+    if cancelled() { return Err(tr("Geannuleerd", "Cancelled").into()); }
+    if let Some(said) = bron.nothing_given() { return Err(said); }
+    counted(&classes);
+    let filtered = klassen.filter(classes.0.get(&Some(2)).copied().unwrap_or_default()) && !grid.is_empty();
+    let mut water = Vec::new();
+    let mut points: Vec<FromEdition> = if filtered {
+        progress(trf!("Grondfilter (SMRF) over {} cellen…", "Ground filter (SMRF) over {} cells…", grouped(grid.len() as f64, 0)));
+        let lows: Vec<_> = grid.lowest().into_iter().map(|(p, (edition, _))| (p, edition)).collect();
         let m: Vec<P3> = lows.iter().map(|(p, _)| [p[0] / f, p[1] / f, p[2] / f]).collect();
         let s = Smrf { cell: smrf.cell.max(grid.cell() / f), ..*smrf };
         let mask = grondfilter::ground(&m, &s)?;
@@ -579,159 +638,317 @@ fn ground_points(
         let keep = grondfilter::without_spikes(&m, grid.cell() / f, grondfilter::SPIKE);
         lows.into_iter().zip(keep).filter(|(_, k)| *k).map(|(p, _)| p).collect()
     } else {
-        grid.kept()
+        grid.kept().into_iter().map(|(p, (edition, wet))| {
+            if terrain { water.push(wet); }
+            (p, edition)
+        }).collect()
     };
-    Ok(Grond { points, read, filtered, cell: grid.cell() / f, pass, classes })
+    let cell = grid.cell() / f;
+    drop(grid);
+    let water = water::Water::from_returns(&mut points, &water, cell, f);
+    Ok(Grond { points, read, filtered, cell, pass, classes, water })
 }
 
 const COMMAND: &str = "CIV_TIN BESTAND=";
 
 pub(crate) fn create_tin(opt: &CivielOptions, v: &TinVraag, choice: &super::levering::Choice, progress: &dyn Fn(String)) -> Result<String, String> {
-    let ctx = Ctx::new(opt)?;
-    let f = ctx.f;
-    let bron = Bron::open(&ctx, &v.invoer)?;
-    let polygon = area_with(&ctx, &v.gebied, |e| terrain_ring(e, f, v.max_driehoeken))?;
-    let rect = match (&polygon, &v.invoer) {
-        (Some(p), _) => Some(bounds(p)),
-        (None, Invoer::Ahn(_)) => ctx.site.as_ref().map(|s| s.drawing_rect(f)),
-        (None, Invoer::Bestand(_)) => None,
-    };
-    let cel = match rect {
-        Some(r) => v.cel.max(((r[2] - r[0]) * (r[3] - r[1]) / (f * f) / MAX_CELLS as f64).sqrt()),
-        None => v.cel,
-    };
-    let margin = v.gat.max(3.0 * cel) * f;
-    let coordinates = |p| if v.gebied.is_some() { ctx.from_drawing(p) } else { p };
-    let boundary = polygon.clone().map(|ring| Boundary::new(ring, margin, f, coordinates)).transpose()?;
-    let read_rect = match (rect, &boundary) {
-        (Some([x, y, u, v]), Some(_)) => Some([x - margin, y - margin, u + margin, v + margin]),
-        _ => rect,
-    };
-    progress(trf!("{} lezen…", "Reading {}…", bron.label()));
-    let g = ground_points(&bron, read_rect, polygon.as_deref(), boundary.as_ref(), &v.klassen, cel, &v.smrf, 64, progress)?;
-    let counts = g.classes.report(&v.klassen);
-    if !counts.is_empty() {
-        api::note(api::POINT_CLASSES, counts.trim());
+    let samples = Samples::read(opt, v, None, &|| false, &|_| {}, progress)?;
+    let terrain = samples.triangulate(v, &|| false, progress)?;
+    samples.draw(v, terrain, choice, progress)
+}
+
+pub struct Samples {
+    ctx: Ctx,
+    bron: Bron,
+    boundary: Option<Boundary>,
+    gap: f64,
+    g: Grond,
+}
+
+pub struct Terrain {
+    tin: terrein::Tin,
+    inside: usize,
+    cut: String,
+    pub capped: bool,
+    pub error_m: f64,
+}
+
+impl Terrain {
+    pub fn triangles(&self) -> usize { self.tin.triangles.len() }
+
+    pub fn bounds(&self) -> [f64; 4] { terrein::tin_bbox(&self.tin) }
+}
+
+fn survey_gap(points: &[FromEdition], units: f64) -> f64 {
+    let plan: Vec<_> = points.iter().map(|(p, _)| [p[0] / units, p[1] / units, 0.0]).collect();
+    let [x, y, u, v] = bounds(&plan);
+    let guess = ((u - x) * (v - y) / plan.len().max(1) as f64).sqrt();
+    let spacing = super::mesh::spacing(&plan, (1.5 * guess).clamp(2.0, 100.0)).unwrap_or(0.0);
+    let proposed = 1.2 * spacing;
+    TinVraag::MIN_GAP.max((proposed * 10.0).ceil() / 10.0)
+}
+
+impl Samples {
+    pub fn read(opt: &CivielOptions, v: &TinVraag, picked: Option<ocs_plugin_api::host::codec::Handle>, cancelled: &dyn Fn() -> bool, counted: &dyn Fn(&ClassCounts), progress: &dyn Fn(String)) -> Result<Self, String> {
+        let ctx = Ctx::new(opt)?;
+        let f = ctx.f;
+        let bron = Bron::open(&ctx, &v.invoer)?;
+        let outline = |e: &EntityType| terrain_ring(e, f, v.max_driehoeken);
+        let polygon = match picked {
+            Some(handle) => Some(bridge::entities(&[handle])?.into_iter().next().flatten().as_ref().and_then(outline)
+                .ok_or(tr("Kies één gesloten polylijn of cirkel.", "Choose one closed polyline or circle."))?),
+            None => area_with(&ctx, &v.gebied, outline)?,
+        };
+        let rect = match (&polygon, &v.invoer) {
+            (Some(p), _) => Some(bounds(p)),
+            (None, Invoer::Ahn(_)) => ctx.site.as_ref().map(|s| s.drawing_rect(f)),
+            (None, Invoer::Bestand(_)) => None,
+        };
+        let cel = match rect {
+            Some(r) => v.cel.max(((r[2] - r[0]) * (r[3] - r[1]) / (f * f) / MAX_CELLS as f64).sqrt()),
+            None => v.cel,
+        };
+        let margin = v.gat.unwrap_or(TinVraag::MIN_GAP).max(3.0 * cel);
+        let read = |margin: f64| {
+            let margin = margin * f;
+            let coordinates = |p| if v.gebied.is_some() { ctx.from_drawing(p) } else { p };
+            let boundary = polygon.clone().map(|ring| Boundary::new(ring, margin, f, coordinates)).transpose()?;
+            let read_rect = match (rect, &boundary) {
+                (Some([x, y, u, v]), Some(_)) => Some([x - margin, y - margin, u + margin, v + margin]),
+                _ => rect,
+            };
+            progress(trf!("{} lezen…", "Reading {}…", bron.label()));
+            let g = ground_points(&bron, read_rect, polygon.as_deref(), boundary.as_ref(), &v.klassen, cel, &v.smrf, 64, true, cancelled, counted, progress)?;
+            Ok::<_, String>((boundary, g))
+        };
+        let (mut boundary, mut g) = read(margin)?;
+        let mut gap = v.gat.unwrap_or_else(|| survey_gap(&g.points, f));
+        if gap > 0.0 { gap = gap.max(3.0 * g.cell); }
+        if gap > margin && boundary.is_some() && matches!(v.invoer, Invoer::Bestand(_)) {
+            drop(g);
+            (boundary, g) = read(gap)?;
+            gap = gap.max(3.0 * g.cell);
+        }
+        bron.use_points_of(g.points.iter().filter_map(|p| p.1));
+        Ok(Self { ctx, bron, boundary, gap, g })
     }
-    let (points, editions): (Vec<P3>, Vec<Option<Edition>>) = g.points.into_iter().unzip();
-    bron.use_points_of(editions.into_iter().flatten());
-    let inside = points.iter().filter(|&&p| boundary.as_ref().is_none_or(|b| b.includes(p))).count();
-    if inside < 3 {
-        return Err(bron.too_few(trf!(
-            "{} {} in het gebied ({}): te weinig voor een terrein (kies andere KLASSEN of KLASSEN=AUTO).",
-            "{} {} in the area ({}): too few for a terrain (choose other KLASSEN or KLASSEN=AUTO).",
-            inside,
+
+    pub fn counts(&self) -> &ClassCounts { &self.g.classes }
+
+    pub fn cell(&self) -> f64 { self.g.cell }
+
+    pub fn why_larger_cells(&self, asked: f64) -> Option<String> {
+        (self.g.cell > asked * 1.001).then(|| {
+            let most = grouped(MAX_CELLS as f64, 0);
+            trf!("{} m geeft meer dan {most} cellen", "{} m gives more than {most} cells", fmt(asked))
+        })
+    }
+
+    pub fn water_off_level(&self) -> Option<String> {
+        self.g.water.off_level.map(|(off, [x, y])| {
+            let place = format!("{x:.1},{y:.1}");
+            trf!("Bij {place} ligt het getekende waterpeil {} m naast de metingen daar.", "Near {place} the drawn water level is {} m off the measurements there.", fmt(off))
+        })
+    }
+
+    pub fn gap(&self) -> f64 { self.gap }
+
+    pub fn older_edition(&self) -> Option<String> {
+        self.bron.older_edition().map(|_| trf!("Punten uit {}: de server geeft AHN5 niet voor het hele gebied.", "Points from {}: the server does not give AHN5 for the whole area.", self.bron.edition()))
+    }
+
+    pub fn has_water_surface(&self) -> bool { self.g.water.largest.is_some() }
+
+    pub fn fitting_tolerance(&self, v: &TinVraag, cancelled: &dyn Fn() -> bool, testing: &dyn Fn(f64)) -> Result<Option<(f64, usize)>, String> {
+        if self.g.water.bank.len() > v.max_driehoeken / 2 { return Ok(None); }
+        let (lo, hi) = self.g.points.iter().map(|(p, _)| p[2]).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), z| (lo.min(z), hi.max(z)));
+        let last = (((hi - lo) * 1000.0 / self.ctx.f).ceil() as u64).saturating_add(1);
+        let mut failed = (v.tol * 1000.0).floor() as u64;
+        let mut fits: Option<(u64, usize)> = None;
+        let mut trial = v.clone();
+        while failed < last {
+            if cancelled() { return Err(tr("Geannuleerd", "Cancelled").into()); }
+            let mm = if let Some((upper, _)) = fits {
+                if upper - failed <= (failed / 12).max(1) { break; }
+                failed + (upper - failed) / 2
+            } else {
+                failed.saturating_add((failed / 2).max(10)).min(last)
+            };
+            trial.tol = mm as f64 / 1000.0;
+            testing(trial.tol);
+            let result = self.triangulate(&trial, cancelled, &|_| {})?;
+            if result.capped {
+                failed = mm;
+            } else {
+                fits = Some((mm, result.triangles()));
+            }
+        }
+        Ok(fits.map(|(mm, triangles)| (mm as f64 / 1000.0, triangles)))
+    }
+
+    pub fn triangulate(&self, v: &TinVraag, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -> Result<Terrain, String> {
+        let Self { ctx, bron, boundary, g, .. } = self;
+        let water = &g.water;
+        let f = ctx.f;
+        let boundary = boundary.as_ref();
+        let counts = g.classes.report(&v.klassen);
+        if !counts.is_empty() {
+            api::note(api::POINT_CLASSES, counts.trim());
+        }
+        let points: Vec<_> = g.points.iter().map(|p| p.0).collect();
+        let inside = points.iter().filter(|&&p| boundary.is_none_or(|b| b.includes(p))).count();
+        let mut cut = String::new();
+        if water.isolated > 0 {
+            let count = grouped(water.isolated as f64, 0);
+            cut.push_str(&trf!(" {count} losse waterpunten weggelaten omdat ze geen groep van minstens drie vormen.", " Omitted {count} isolated water points in groups of fewer than three."));
+        }
+        if inside < 3 {
+            return Err(bron.too_few(trf!(
+                "{} {} in het gebied ({}): te weinig voor een terrein (kies andere KLASSEN of KLASSEN=AUTO).",
+                "{} {} in the area ({}): too few for a terrain (choose other KLASSEN or KLASSEN=AUTO).",
+                inside,
+                v.klassen.points(g.filtered),
+                bron.label()
+            ) + &counts + &cut, COMMAND));
+        }
+        progress(trf!("Driehoeken kiezen uit {} {}…", "Choosing triangles from {} {}…", points.len(), v.klassen.points(g.filtered)));
+        let gap = self.gap * f;
+        let limit = v.max_driehoeken;
+        let mut budget = limit;
+        let (mut tin, capped, max_error, gap_area) = loop {
+            let t = dunnen::greedy_tin_until_cancelled(&points, v.tol * f, budget, gap, &water.bank, cancelled).map_err(|why| why + &counts)?;
+            let faces: Vec<_> = t.triangles.iter().map(|tr| tr.map(|i| t.points[i])).collect();
+            let Some(b) = boundary else {
+                let tin = terrein::Tin::from_faces(&faces).ok_or(tr("geen driehoeken", "no triangles"))?;
+                break (tin, t.capped, t.max_error, t.gap_area / (f * f));
+            };
+            let excess = match b.cut(&faces, limit).map_err(|why| why + &counts)? {
+                Cut::Terrain(cut) => break (cut, t.capped || budget < limit, t.max_error, 0.0),
+                Cut::Excess(n) => n,
+            };
+            if budget <= 8 {
+                return Err(trf!("De omtrek vergt meer dan {limit} driehoeken. Verhoog MAX of kies een kleiner gebied.", "The boundary needs more than {limit} triangles. Increase MAX or choose a smaller area.") + &counts);
+            }
+            budget = budget.min(faces.len()).saturating_sub(excess.max(budget / 20)).max(budget / 2);
+        };
+        if let Some(b) = boundary {
+            let wanted = b.area;
+            let covered = tin.plan_area();
+            api::note("oppervlakte_m2", covered / (f * f));
+            cut.push_str(tr(" Het terrein is langs de omtrek afgeknipt.", " The terrain was cut at the boundary."));
+            if budget < limit {
+                cut.push_str(tr(" Voor de omtrek is het terrein verder uitgedund om binnen MAX te blijven.", " The terrain was thinned further to keep the boundary within MAX."));
+            }
+            if points.len() > inside {
+                cut.push_str(&trf!(" Aantal steunpunten buiten de omtrek: {}.", " Outside points used for the boundary: {}.", points.len() - inside));
+            }
+            if wanted - covered > wanted * 1e-8 {
+                cut.push_str(&trf!(" De punten dekken niet het hele gebied: {} van {} m² heeft terrein.", " The points do not cover the whole area: {} of {} m² has terrain.", fmt(covered / (f * f)), fmt(wanted / (f * f))));
+            }
+        }
+        if gap_area >= 0.5 {
+            api::note("open_m2", gap_area);
+            let area = grouped(gap_area, 0);
+            cut.push_str(&trf!(" Binnen de buitenrand is {area} m² zonder meetpunten opengelaten.", " Left {area} m² open inside the outer boundary where measurements were missing."));
+        }
+        if let Some((_, [low, high])) = water.largest {
+            api::note("watercorrectie_m", water.adjustment);
+            let levels = if high - low < 0.001 { fmt(low) } else { format!("{} {} {}", fmt(low), tr("tot", "to"), fmt(high)) };
+            cut.push_str(&trf!(" Water per oppervlak getekend, grootste watervlak op {levels} m. Grootste aanpassing aan een waterpunt: {} m.", " Water drawn as separate surfaces, largest at {levels} m. Largest water point adjustment: {} m.", fmt(water.adjustment)));
+        }
+        if let Some(said) = self.water_off_level() {
+            cut.push_str(&format!(" {said}"));
+        }
+        if let Some(why) = self.why_larger_cells(v.cel) {
+            cut.push_str(&trf!(" Cellen van {} m gebruikt: {why}.", " Used cells of {} m: {why}.", fmt(g.cell)));
+        }
+        if matches!(v.invoer, Invoer::Ahn(_)) {
+            tin.reference = super::heights::HeightReference::nap();
+        }
+        Ok(Terrain { tin, cut, inside, capped, error_m: max_error / f })
+    }
+
+    pub fn draw(&self, v: &TinVraag, terrain: Terrain, choice: &super::levering::Choice, progress: &dyn Fn(String)) -> Result<String, String> {
+        let Self { ctx, bron, g, .. } = self;
+        let f = ctx.f;
+        let Terrain { ref tin, cut, inside, capped, error_m } = terrain;
+        api::note_height_unit(&bron.height_unit);
+        bron.note_left_out();
+        let name = terrein::next_name();
+        let how = match &v.klassen {
+            _ if g.filtered => tr("grondfilter (SMRF)", "ground filter (SMRF)").to_string(),
+            Klassen::Default => Klassen::Lijst(GROUND_CLASSES.into_iter().filter(|c| g.classes.0.contains_key(&Some(*c))).collect()).label(),
+            classes => classes.label(),
+        };
+        let claim = v.klassen.claim(g.filtered);
+        let how = claim.after(how);
+        let source = trf!("{}, {}, cel {} m, tol {} m", "{}, {}, cell {} m, tol {} m", bron.label(), how, fmt(g.cell), fmt(v.tol));
+        use super::levering::{Origin, Placement};
+        let origin = if matches!(v.invoer, Invoer::Ahn(_)) { Origin::Model } else { Origin::Survey };
+        let placement = Placement::plan(choice, ctx.opt.nlcs.status, origin, &[(tin, Default::default())])?;
+        let mut out = Out::default();
+        let (faces_l, meshes) = terrein::draw(ctx, tin, &name, &source, 0.0, &placement.stamp(0), &mut out)?;
+        let (zmin, zmax) = tin.range();
+        api::note("terrein", name.clone());
+        api::note("driehoeken", tin.triangles.len());
+        api::note("punten", tin.points.len());
+        api::note("laag", faces_l.name.clone());
+        api::note("hoogte_min", zmin / f);
+        api::note("hoogte_max", zmax / f);
+        api::note("bron", bron.label());
+        api::note("crs", bron.crs_label());
+        api::note("punten_gelezen", g.read);
+        api::note(if claim == GroundClaim::Ground { "punten_grond" } else { "punten_klassen" }, inside);
+        api::note("grondfilter", g.filtered);
+        api::note("klassen", v.klassen.label());
+        api::note("cel_m", g.cell);
+        api::note("tol_m", v.tol);
+        api::note("gat_m", self.gap);
+        api::note("max_fout_m", error_m);
+        api::note("begrensd", capped);
+        if bron.tiles() > 0 {
+            api::note("tegels", bron.tiles());
+            api::note("opgehaald_mb", g.pass.bytes as f64 / 1e6);
+        }
+        progress(tr("Terrein tekenen…", "Drawing the terrain…").into());
+        let status = faces_l.name.chars().next().unwrap_or('B').to_string();
+        bron.note_editions();
+        let (drawn, replaced) = bridge::credited(&name, bron.attribution(), || {
+            let written = out.write_from(&name, &bron.invoer.group(), bron.position())?;
+            let handles = &written.drawn;
+            let new = &handles[..meshes.min(handles.len())];
+            bridge::index_add("tin", &status, new, false);
+            let replaced = placement.apply(&name, new)?;
+            Ok((written, replaced))
+        })?;
+        let handles = &drawn.drawn;
+        let written = handles.len();
+        let capped = if capped {
+            trf!(", begrensd op {} driehoeken: grootste afwijking {} m", ", capped at {} triangles: largest deviation {} m", v.max_driehoeken, fmt((error_m * 100.0).round() / 100.0))
+        } else {
+            String::new()
+        };
+        Ok(bron.way_out_after(drawn.tell(trf!(
+            "{}: {} {} na uitdunnen in het gebied, {} hoekpunten, {} driehoeken, {} tot {} m ({}{}; {}, cel {} m, opening {} m, tol {} m{}) — {} elementen op {}.",
+            "{}: {} {} retained in the area, {} vertices, {} triangles, {} to {} m ({}{}; {}, cell {} m, gap {} m, tol {} m{}) — {} entities on {}.",
+            name,
+            grouped(inside as f64, 0),
             v.klassen.points(g.filtered),
-            bron.label()
-        ) + &counts, COMMAND));
+            grouped(tin.points.len() as f64, 0),
+            grouped(tin.triangles.len() as f64, 0),
+            nap(zmin / f, 2),
+            nap(zmax / f, 2),
+            bron.label(),
+            if g.filtered { tr(", grond gevonden met het grondfilter", ", ground found by the ground filter") } else { "" },
+            how,
+            fmt(g.cell),
+            fmt(self.gap),
+            fmt(v.tol),
+            capped,
+            written,
+            faces_l.name
+        ) + &cut + &placement.report(replaced, &handles[..meshes.min(handles.len())])), COMMAND))
     }
-    progress(trf!("Driehoeken kiezen uit {} {}…", "Choosing triangles from {} {}…", points.len(), v.klassen.points(g.filtered)));
-    let gap = if v.gat > 0.0 { v.gat.max(3.0 * g.cell) * f } else { 0.0 };
-    let limit = v.max_driehoeken;
-    let mut budget = limit;
-    let (mut tin, capped, max_error) = loop {
-        let t = dunnen::greedy_tin(&points, v.tol * f, budget, gap).map_err(|why| why + &counts)?;
-        let faces: Vec<_> = t.triangles.iter().map(|tr| tr.map(|i| t.points[i])).collect();
-        let Some(b) = &boundary else {
-            let tin = terrein::Tin::from_faces(&faces).ok_or(tr("geen driehoeken", "no triangles"))?;
-            break (tin, t.capped, t.max_error);
-        };
-        let excess = match b.cut(&faces, limit).map_err(|why| why + &counts)? {
-            Cut::Terrain(cut) => break (cut, t.capped || budget < limit, t.max_error),
-            Cut::Excess(n) => n,
-        };
-        if budget <= 8 {
-            return Err(trf!("De omtrek vergt meer dan {limit} driehoeken. Verhoog MAX of kies een kleiner gebied.", "The boundary needs more than {limit} triangles. Increase MAX or choose a smaller area.") + &counts);
-        }
-        budget = budget.min(faces.len()).saturating_sub(excess.max(budget / 20)).max(budget / 2);
-    };
-    let mut cut = String::new();
-    if let Some(b) = &boundary {
-        let wanted = b.area;
-        let covered = tin.plan_area();
-        api::note("oppervlakte_m2", covered / (f * f));
-        cut.push_str(tr(" Het terrein is langs de omtrek afgeknipt.", " The terrain was cut at the boundary."));
-        if budget < limit {
-            cut.push_str(tr(" Voor de omtrek is het terrein verder uitgedund om binnen MAX te blijven.", " The terrain was thinned further to keep the boundary within MAX."));
-        }
-        if points.len() > inside {
-            cut.push_str(&trf!(" Aantal steunpunten buiten de omtrek: {}.", " Outside points used for the boundary: {}.", points.len() - inside));
-        }
-        if wanted - covered > wanted * 1e-8 {
-            cut.push_str(&trf!(" De punten dekken niet het hele gebied: {} van {} m² heeft terrein.", " The points do not cover the whole area: {} of {} m² has terrain.", fmt(covered / (f * f)), fmt(wanted / (f * f))));
-        }
-    }
-    if matches!(v.invoer, Invoer::Ahn(_)) {
-        tin.reference = super::heights::HeightReference::nap();
-    }
-    let name = terrein::next_name();
-    let how = if g.filtered { tr("grondfilter (SMRF)", "ground filter (SMRF)").to_string() } else { v.klassen.label() };
-    let claim = v.klassen.claim(g.filtered);
-    let how = claim.after(how);
-    let source = trf!("{}, {}, cel {} m, tol {} m", "{}, {}, cell {} m, tol {} m", bron.label(), how, fmt(g.cell), fmt(v.tol));
-    use super::levering::{Origin, Placement};
-    let origin = if matches!(v.invoer, Invoer::Ahn(_)) { Origin::Model } else { Origin::Survey };
-    let placement = Placement::plan(choice, opt.nlcs.status, origin, &[(&tin, Default::default())])?;
-    let mut out = Out::default();
-    let (faces_l, meshes) = terrein::draw(&ctx, &tin, &name, &source, 0.0, &placement.stamp(0), &mut out)?;
-    let (zmin, zmax) = tin.range();
-    api::note("terrein", name.clone());
-    api::note("driehoeken", tin.triangles.len());
-    api::note("punten", tin.points.len());
-    api::note("laag", faces_l.name.clone());
-    api::note("hoogte_min", zmin / f);
-    api::note("hoogte_max", zmax / f);
-    api::note("bron", bron.label());
-    api::note("crs", bron.crs_label());
-    api::note("punten_gelezen", g.read);
-    api::note(if claim == GroundClaim::Ground { "punten_grond" } else { "punten_klassen" }, inside);
-    api::note("grondfilter", g.filtered);
-    api::note("klassen", v.klassen.label());
-    api::note("cel_m", g.cell);
-    api::note("tol_m", v.tol);
-    api::note("max_fout_m", max_error / f);
-    api::note("begrensd", capped);
-    if bron.tiles() > 0 {
-        api::note("tegels", bron.tiles());
-        api::note("opgehaald_mb", g.pass.bytes as f64 / 1e6);
-    }
-    progress(tr("Terrein tekenen…", "Drawing the terrain…").into());
-    let status = faces_l.name.chars().next().unwrap_or('B').to_string();
-    bron.note_editions();
-    let (drawn, replaced) = bridge::credited(&name, bron.attribution(), || {
-        let written = out.write_from(&name, &bron.invoer.group(), bron.position())?;
-        let handles = &written.drawn;
-        let new = &handles[..meshes.min(handles.len())];
-        bridge::index_add("tin", &status, new, false);
-        let replaced = placement.apply(&name, new)?;
-        Ok((written, replaced))
-    })?;
-    let handles = &drawn.drawn;
-    let written = handles.len();
-    let capped = if capped {
-        trf!(", begrensd op {} driehoeken: grootste afwijking {} m", ", capped at {} triangles: largest deviation {} m", v.max_driehoeken, fmt((max_error / f * 100.0).round() / 100.0))
-    } else {
-        String::new()
-    };
-    Ok(bron.way_out_after(drawn.tell(trf!(
-        "{}: {} {} in het gebied, {} hoekpunten, {} driehoeken, {} tot {} m ({}{}; {}, cel {} m, tol {} m{}) — {} elementen op {}.",
-        "{}: {} {} in the area, {} vertices, {} triangles, {} to {} m ({}{}; {}, cell {} m, tol {} m{}) — {} entities on {}.",
-        name,
-        inside,
-        v.klassen.points(g.filtered),
-        tin.points.len(),
-        tin.triangles.len(),
-        nap(zmin / f, 2),
-        nap(zmax / f, 2),
-        bron.label(),
-        if g.filtered { tr(", grond gevonden met het grondfilter", ", ground found by the ground filter") } else { "" },
-        how,
-        fmt(g.cell),
-        fmt(v.tol),
-        capped,
-        written,
-        faces_l.name
-    ) + &cut + &placement.report(replaced, &handles[..meshes.min(handles.len())])), COMMAND))
 }
 
 
@@ -804,7 +1021,7 @@ impl Strook {
         let m = if may_filter { FILTER_MARGIN * f } else { 0.0 };
         let wide = rect.map(|r| [r[0] - m, r[1] - m, (r[2] + m).next_down(), (r[3] + m).next_down()]);
         let cell = (self.g.strook / 4.0).clamp(0.05, 0.5);
-        let g = ground_points(&self.bron, wide, asked, None, &self.g.klassen, cell, &self.g.smrf, 4, &|_| {})?;
+        let g = ground_points(&self.bron, wide, asked, None, &self.g.klassen, cell, &self.g.smrf, 4, false, &|| false, &|_| {}, &|_| {})?;
         self.filtered |= g.filtered;
         for (c, n) in g.classes.0 {
             *self.classes.0.entry(c).or_default() += n;
@@ -937,6 +1154,50 @@ mod tests {
         assert!(Grondbron::from_args(&Args::parse("BRON=TIN")).unwrap().is_none());
         assert!(fmt(0.5) == "0,5" || fmt(0.5) == "0.5");
         assert_eq!(fmt(2.0), "2");
+    }
+
+    #[test]
+    fn two_waters_keep_their_own_level_wherever_the_bank_between_them_falls() {
+        use crate::bridge::replacement_test_host::Drawing;
+        use crate::civiel::grading::{volume_tin, DesignPick, VolumeRequest};
+        use ocs_plugin_api::host::codec::CadDocument;
+
+        const SPACING: f64 = 0.25;
+        for (tab, shift) in [(208_249, 0.249), (208_250, 0.250)] {
+            let file = std::env::temp_dir().join(format!("two-waters-{}-{tab}.las", std::process::id()));
+            let mut survey = las::Writer::from_path(&file, las::Header::default()).unwrap();
+            for (column, row) in (0..=80).flat_map(|column| (-4..=84).map(move |row| (column, row))) {
+                let bank = (38..=42).contains(&column);
+                if !bank && !(0..=80).contains(&row) { continue; }
+                let (z, class) = if bank { (4.0, 2) } else { (if column < 38 { 1.0 } else { 3.0 }, 9) };
+                let (x, y) = (f64::from(column) * SPACING + shift, f64::from(row) * SPACING);
+                survey.write_point(las::Point { x, y, z, classification: las::point::Classification::new(class).unwrap(), ..Default::default() }).unwrap();
+            }
+            survey.close().unwrap();
+
+            let drawing = std::sync::Arc::new(Drawing::new(CadDocument::new(), false));
+            let target = bridge::Target { sender: drawing.clone(), tab_id: tab, unit_factor: 1.0, doc_path: None, writes: Default::default() };
+            let mut made = Default::default();
+            crate::settings::with_test_file(|| made = bridge::with_command_context(target, None, None, || {
+                let asked = Args::parse(&format!("BESTAND={} CEL=0.2 GEBIED={shift},0;{},20", file.display(), shift + 20.0));
+                create_tin(&CivielOptions::default(), &TinVraag::from_args(&asked).unwrap(), &super::super::levering::Choice::Default, &|_| {}).unwrap();
+                let level = CivielOptions { level: 2.0, ..Default::default() };
+                let request = VolumeRequest { design: DesignPick::Level, ground: None, loose: 1.0, compaction: 1.0, bands: 0, compare: false };
+                api::take();
+                volume_tin(&level, request, &|_| {}).unwrap();
+                api::take()
+            }));
+            std::fs::remove_file(&file).unwrap();
+
+            let drawn = drawing.doc.lock().unwrap();
+            let everything = drawn.model_space_entities().map(|entity| entity.common().handle).collect();
+            let terrain = terrein::Tin::from_document_with(&drawn, &everything).unwrap().unwrap();
+            let levels = [5.0, 15.0].map(|x| terrain.height([x + shift, 10.0]).unwrap());
+            assert!((levels[0] - 1.0).abs() < 0.001 && (levels[1] - 3.0).abs() < 0.001, "{shift}: {levels:?}");
+            let volume = |name: &str| made.get(name).and_then(serde_json::Value::as_f64).unwrap();
+            let (cut, fill) = (volume("afgraven_m3"), volume("ophogen_m3"));
+            assert!((cut - 235.833).abs() < 0.001 && (fill - 185.833).abs() < 0.001, "{shift}: cut {cut}, fill {fill}");
+        }
     }
 
     #[test]

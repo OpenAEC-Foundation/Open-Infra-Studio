@@ -298,23 +298,22 @@ pub trait Grids: Sync {
 
 pub type Tile = (i64, i64);
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Tiling {
-    pub west: f64,
-    pub north: f64,
-    pub side: f64,
-    pub pixel: f64,
-    pub across: i64,
+    pub level: crate::gis::tilegrid::Level,
+    pub across: Option<i64>,
 }
 
 impl Tiling {
     pub fn range(&self, b: [f64; 4]) -> [i64; 4] {
-        let nth = |from_edge: f64| ((from_edge / self.side).floor() as i64).clamp(0, self.across - 1);
-        [nth(b[0] - self.west), nth(b[2] - self.west), nth(self.north - b[3]), nth(self.north - b[1])]
+        let range = self.level.tile_range(b);
+        let [c0, c1] = range.columns;
+        let [r0, r1] = range.rows;
+        [c0, c1, r0, r1].map(|n| self.across.map_or(n, |size| n.clamp(0, size - 1)))
     }
 
     fn around(&self, [x, y]: XY) -> impl Iterator<Item = Tile> {
-        let beside = PIXELS_BESIDE * self.pixel;
+        let beside = PIXELS_BESIDE * self.level.resolution;
         let [c0, c1, r0, r1] = self.range([x - beside, y - beside, x + beside, y + beside]);
         (r0..=r1).flat_map(move |row| (c0..=c1).map(move |column| (column, row)))
     }
@@ -964,7 +963,7 @@ impl Sampler {
     }
 
     fn is_read(&self, at: XY) -> bool {
-        self.blocks.get(&self.key(at)).is_some_and(|block| block.whole || self.tiling.is_some_and(|tiling| tiling.around(at).all(|tile| block.tiles.contains(&tile))))
+        self.blocks.get(&self.key(at)).is_some_and(|block| block.whole || self.tiling.as_ref().is_some_and(|tiling| tiling.around(at).all(|tile| block.tiles.contains(&tile))))
     }
 
     pub fn load(&mut self, points: impl IntoIterator<Item = XY>) {
@@ -991,7 +990,7 @@ impl Sampler {
     }
 
     fn read_block(&mut self, ground: &mut Ground, bbox: [f64; 4], tiles: BTreeSet<Tile>) -> Block {
-        let part = self.tiling.map(|_| ground.read_tiles(bbox, self.cell, &tiles));
+        let part = self.tiling.as_ref().map(|_| ground.read_tiles(bbox, self.cell, &tiles));
         let read = match part {
             Some(Ok(pieces)) if !pieces.iter().any(Raw::may_have_a_pit) => return Block { tiles, whole: false, failed: false, pieces },
             Some(Err(e)) => Err(e),

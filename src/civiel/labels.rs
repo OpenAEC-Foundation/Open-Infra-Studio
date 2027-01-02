@@ -618,7 +618,7 @@ fn profile_map(doc: &CadDocument, design: &EntityType) -> Result<ProfileMap, Str
         .model_space_entities()
         .filter(|e| data_value(e, "lengteprofiel").is_some() && of_axis(e))
         .last()
-        .ok_or_else(|| crate::lang::tr_format!("geen lengteprofiel van {axis} gevonden", "no long profile of {axis} found"))?;
+        .ok_or_else(|| crate::lang::tr_format!("geen lengteprofiel van {axis} gevonden: maak er eerst een (CIV_LONG_PROFILE)", "no long profile of {axis} found: make one first (CIV_LONG_PROFILE)"))?;
     let get = |k: &str| data_value(frame, k).and_then(|v| v.parse::<f64>().ok()).ok_or_else(|| crate::lang::tr_format!("het lengteprofiel mist '{k}'", "the long profile lacks '{k}'"));
     let mut map = ProfileMap { x_nul: get("x_nul")?, y_basis: get("y_basis")?, basis: get("basis")?, v: get("overhoging")?, f: get("eenheid")?, start: get("beginstation")?, pvis, shift: [0.0, 0.0] };
     if let EntityType::LwPolyline(l) = design {
@@ -784,12 +784,17 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
         if picked.is_empty() { all } else { picked }
     };
     let mut kinds = req.kinds.clone();
+    let mut without_heights = String::new();
     if kinds.is_empty() {
         if axis.is_some() {
             kinds.extend([Kind::Stationering, Kind::Bogen]);
         }
-        if design.is_some() {
-            kinds.extend([Kind::Pvi, Kind::Hellingen]);
+        match design.map(|design| profile_map(&doc, design)) {
+            Some(Err(why)) if axis.is_some() => {
+                without_heights = crate::lang::tr_format!(" Zonder labels voor PVI's en hellingen: {why}.", " Without labels for PVIs and grades: {why}.");
+            }
+            Some(_) => kinds.extend([Kind::Pvi, Kind::Hellingen]),
+            None => {}
         }
         if kinds.is_empty() && selected.iter().any(|e| matches!(e, EntityType::Point(_))) {
             kinds.push(Kind::Punten);
@@ -870,13 +875,28 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     api::note("soorten", serde_json::json!(per_kind));
     api::note("stijl", style_path().display().to_string());
     let (list, path) = (summary.join(", "), style_path().display().to_string());
-    Ok(crate::lang::tr_format!("Labels: {total} elementen ({list}), stijl {path}.", "Labels: {total} entities ({list}), style {path}."))
+    Ok(crate::lang::tr_format!("Labels: {total} elementen ({list}), stijl {path}.{without_heights}", "Labels: {total} entities ({list}), style {path}.{without_heights}"))
+}
+
+pub(super) fn follow(opt: &CivielOptions, replaced: &[Handle], by: Handle) -> Result<usize, String> {
+    let moved: Vec<(String, String, Vec<Handle>)> = bridge::index_read()
+        .into_iter()
+        .filter(|(k, _, _)| k == "labels")
+        .filter_map(|(_, old, handles)| {
+            let (kind, source, variant) = parse_key(&old)?;
+            let follows = api::parse_handle(&source).is_ok_and(|source| replaced.contains(&source));
+            follows.then(|| (key(kind, &hex(by), &variant), old, handles))
+        })
+        .collect();
+    if moved.is_empty() {
+        return Ok(0);
+    }
+    let (new_keys, old_keys): (Vec<_>, Vec<_>) = moved.into_iter().map(|(new, old, handles)| ((new, handles), (old, Vec::new()))).unzip();
+    bridge::index_set_many("labels", &old_keys.into_iter().chain(new_keys.iter().cloned()).collect::<Vec<_>>());
+    Ok(redraw_changed(opt, new_keys, &|_| {})?.updated)
 }
 
 pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, String> {
-    let style = style()?;
-    let ctx = Ctx::new(opt)?;
-    let painter = Painter { ctx: &ctx, style: &style };
     let groups: Vec<(String, Vec<Handle>)> = bridge::index_read().into_iter().filter(|(k, _, _)| k == "labels").map(|(_, key, h)| (key, h)).collect();
     if groups.is_empty() {
         api::note("bijgewerkt", 0);
@@ -884,6 +904,24 @@ pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, 
         api::note("ongewijzigd", 0);
         return Ok(tr("Geen labels om bij te werken (CIV_LABELS).", "No labels to update (CIV_LABELS).").into());
     }
+    let Redrawn { updated, gone, same, unusable } = redraw_changed(opt, groups, progress)?;
+    api::note("bijgewerkt", updated);
+    api::note("verwijderd", gone);
+    api::note("ongewijzigd", same);
+    Ok(crate::lang::tr_format!("Labels bijgewerkt: {updated} bron(nen) opnieuw gelabeld, {gone} verwijderd (bron weg), {same} ongewijzigd.{unusable}", "Labels updated: {updated} source(s) labelled again, {gone} removed (source gone), {same} unchanged.{unusable}"))
+}
+
+struct Redrawn {
+    updated: usize,
+    gone: usize,
+    same: usize,
+    unusable: String,
+}
+
+fn redraw_changed(opt: &CivielOptions, groups: Vec<(String, Vec<Handle>)>, progress: &dyn Fn(String)) -> Result<Redrawn, String> {
+    let style = style()?;
+    let ctx = Ctx::new(opt)?;
+    let painter = Painter { ctx: &ctx, style: &style };
     let sources: Vec<Handle> = groups.iter().filter_map(|(k, _)| parse_key(k)).filter(|(_, b, _)| !b.starts_with("tin:")).filter_map(|(_, b, _)| api::parse_handle(&b).ok()).collect();
     let tins = groups.iter().any(|(k, _)| k.contains(" tin:"));
     let needs: &[&str] = if tins { &["lengteprofiel", "tin"] } else { &["lengteprofiel"] };
@@ -962,11 +1000,8 @@ pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, 
         changes.extend(write(tr("Labels bijwerken", "Update labels"), redraw)?);
     }
     bridge::index_set_many("labels", &changes);
-    api::note("bijgewerkt", updated);
-    api::note("verwijderd", gone);
-    api::note("ongewijzigd", same);
     let unusable = super::as_profiel::unusable_designs(sources.iter().filter_map(|h| doc.get_entity(*h)));
-    Ok(crate::lang::tr_format!("Labels bijgewerkt: {updated} bron(nen) opnieuw gelabeld, {gone} verwijderd (bron weg), {same} ongewijzigd.{unusable}", "Labels updated: {updated} source(s) labelled again, {gone} removed (source gone), {same} unchanged.{unusable}"))
+    Ok(Redrawn { updated, gone, same, unusable })
 }
 
 #[cfg(test)]

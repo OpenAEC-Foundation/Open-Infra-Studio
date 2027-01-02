@@ -167,7 +167,7 @@ fn projection(method: &str) -> Option<&'static str> {
     })
 }
 
-fn projected_terms(projcs: &Node) -> Option<Vec<String>> {
+fn projected_terms(projcs: &Node, comparing: bool) -> Option<Vec<String>> {
     let method = projcs.child("PROJECTION")?.text()?;
     let proj = projection(method)?;
     let unit = projcs.child("UNIT").and_then(Node::number).unwrap_or(1.0);
@@ -189,7 +189,7 @@ fn projected_terms(projcs: &Node) -> Option<Vec<String>> {
             "falsenorthing" => format!("+y_0={}", value * unit),
             "standardparallel1" => format!("+lat_1={degrees}"),
             "standardparallel2" => format!("+lat_2={degrees}"),
-            _ if value == 0.0 => continue,
+            _ if !comparing && value == 0.0 => continue,
             _ => return None,
         };
         terms.push(term);
@@ -318,11 +318,36 @@ pub fn datum_identity(wkt: &str) -> Option<(Identity, Option<Identity>)> {
     Some((identity_of(geogcs), datum))
 }
 
+pub(super) fn projection_for_comparison(wkt: &str, preferred: &str) -> Option<String> {
+    let whole = parse(wkt.trim())?;
+    let root = horizontal(&whole)?;
+    root.child("PARAMETER")?;
+    let geog = root.child("GEOGCS")?;
+    let ellipse = geog.child("DATUM")?.child("SPHEROID")?;
+    if *ellipse.numbers().get(1)? <= 0.0 || root.child("EXTENSION").is_some() {
+        return None;
+    }
+    if geog.child("PRIMEM")?.number()? != 0.0 && (degrees_per_unit(geog) - 1.0).abs() > 1e-12 {
+        return None;
+    }
+    if preferred == "EPSG:3857" && matches!(key(root.child("PROJECTION")?.text()?).as_str(), "mercator" | "mercator1sp" | "mercator2sp")
+        && ellipse.numbers().first() == Some(&6378137.0) && geog.child("PRIMEM")?.number()? == 0.0
+        && root.children("PARAMETER").all(|p| match p.text().map(key).as_deref() {
+            Some("scalefactor") => p.number() == Some(1.0),
+            Some("centralmeridian" | "latitudeoforigin" | "standardparallel1" | "falseeasting" | "falsenorthing") => p.number() == Some(0.0),
+            _ => false,
+        })
+    {
+        return None;
+    }
+    Some(projected_terms(root, true)?.join(" "))
+}
+
 pub fn to_proj4(wkt: &str) -> Option<(String, String)> {
     let whole = parse(wkt.trim())?;
     let root = horizontal(&whole)?;
     let terms = match root.keyword.to_ascii_uppercase().as_str() {
-        "PROJCS" => projected_terms(root)?,
+        "PROJCS" => projected_terms(root, false)?,
         "GEOGCS" if (degrees_per_unit(root) - 1.0).abs() < 1e-12 => {
             let mut terms = vec!["+proj=longlat".to_string()];
             terms.extend(geographic_terms(root)?);

@@ -641,6 +641,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             "crs": delivery.crs,
         });
         let left_out: usize = delivery.notes.iter().map(|n| if let fetch::Note::FilteredHere { dropped, .. } = n { *dropped } else { 0 }).sum();
+        if let Some(warning) = delivery.scene_warning() {
+            report["scene_warning"] = json!(warning);
+        }
         if request.form.personal {
             report["rows_left_out"] = json!(delivery.rows_left_out().in_short());
         } else if let Some(nowhere) = delivery.without_position() {
@@ -1339,7 +1342,7 @@ pub(crate) fn columns_left_out<'a>(records: impl Iterator<Item = &'a Record>) ->
 pub fn said_of_the_file(report: &Json) -> Vec<String> {
     let layers = || report["layers"].as_array().into_iter().flatten();
     let notes = |key: &'static str| layers().flat_map(move |l| l[key].as_array().into_iter().flatten()).filter_map(Json::as_str);
-    distinct(["sheet_order", "earlier_companion", "code_page_assumed", "personal_descriptions", "without_position", "two_shapes", "told_twice", "heights_disagree", "not_listed", "filed_in_one_square", "columns_left_out"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())).chain(notes("without_area")).chain(notes("omitted_values")))
+    distinct(["scene_warning", "sheet_order", "earlier_companion", "code_page_assumed", "personal_descriptions", "without_position", "two_shapes", "told_twice", "heights_disagree", "not_listed", "filed_in_one_square", "columns_left_out"].into_iter().flat_map(|key| layers().filter_map(move |l| l[key].as_str())).chain(notes("without_area")).chain(notes("omitted_values")))
 }
 
 pub fn left_unknown(report: &Json) -> Vec<String> {

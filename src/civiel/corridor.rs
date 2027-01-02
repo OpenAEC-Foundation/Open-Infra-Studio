@@ -413,6 +413,18 @@ pub enum Grade {
     AboveGround(f64),
 }
 
+impl Grade {
+    fn within_its_limits(&self, (lo, hi): (f64, f64)) -> (f64, f64) {
+        match self {
+            Grade::Profile(p) => {
+                let (from, to) = (p[0].s, p[p.len() - 1].s);
+                (if from > lo + SAME_STATION_M { from } else { lo }, if to < hi - SAME_STATION_M { to } else { hi })
+            }
+            Grade::Level(_) | Grade::AboveGround(_) => (lo, hi),
+        }
+    }
+}
+
 pub fn profile_of(doc: &CadDocument, axis: Handle, axis_name: &str) -> Result<Option<Vec<Pvi>>, String> {
     as_profiel::design_line(doc, axis, axis_name).map(as_profiel::design_of).transpose()
 }
@@ -764,10 +776,12 @@ fn list_name(name: &str, axis: Option<&str>, range: Option<(f64, f64)>) -> Strin
 }
 
 pub fn sections_of(axis: Handle) -> Result<Option<(String, Vec<[f64; 3]>)>, String> {
-    let mut mine: Vec<RunSections> = standing_sections()?.into_iter().filter(|r| super::api::parse_handle(&r.axis).ok() == Some(axis) && r.rows.len() >= 2).collect();
-    if let Some(i) = mine.iter().position(|r| r.whole) {
-        let r = mine.swap_remove(i);
-        return Ok(Some((r.corridor, r.rows)));
+    counted_once(standing_sections()?.into_iter().filter(|r| super::api::parse_handle(&r.axis).ok() == Some(axis) && r.rows.len() >= 2).collect())
+}
+
+fn counted_once(mut mine: Vec<RunSections>) -> Result<Option<(String, Vec<[f64; 3]>)>, String> {
+    if let Some((from, to)) = mine.iter().find(|r| r.whole).map(RunSections::span) {
+        mine.retain(|r| r.whole || r.span().0 < from - 1e-6 || r.span().1 > to + 1e-6);
     }
     let Some(name) = mine.first().map(|r| r.corridor.clone()) else { return Ok(None) };
     mine.sort_by(|a, b| a.rows[0][0].total_cmp(&b.rows[0][0]));
@@ -1503,6 +1517,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     let len_m = al.length() / f;
     let asm = req.assembly;
     let lines: Vec<(String, TargetLine)> = req.targets.iter().map(|(n, h)| Ok((n.clone(), target_line(&doc, *h, f)?))).collect::<Result<_, String>>()?;
+    let profiled = as_profiel::design_line(&doc, axis_h, &al.name).filter(|_| req.grade.is_none()).map(as_profiel::heights_of_design);
     let grade = match req.grade {
         Some(g) => g,
         None => Grade::Profile(profile_of(&doc, axis_h, &al.name)?.ok_or_else(|| {
@@ -1520,11 +1535,20 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     let terrains = super::levering::Terrains::of(&doc);
     let mut ground = Maaiveld::find_again(&ctx, &terrains, &was.or(super::graaf::laid_along(axis_h)?))?;
     let mut stations: Vec<f64> = al.stations(req.every.max(0.5) * f, true).into_iter().map(|s| s / f).collect();
-    let (lo, hi) = asked_stretch(&al, len_m, req.from, req.to);
+    let asked = asked_stretch(&al, len_m, req.from, req.to);
+    let (lo, hi) = grade.within_its_limits(asked);
+    let cut_short = (lo, hi) != asked;
+    let profile_runs = match &grade {
+        Grade::Profile(p) if cut_short => trf!("Het ontwerpprofiel van {} loopt van {} tot {}", "The design profile of {} runs from {} to {}", name, station(al.start + p[0].s), station(al.start + p[p.len() - 1].s)),
+        _ => String::new(),
+    };
+    if cut_short && hi - lo < 0.5 && asked.1 - asked.0 >= 0.5 {
+        return Err(trf!("{profile_runs}: op {} is er geen ontwerphoogte", "{profile_runs}: there is no design height on {}", stretch(&al, asked)));
+    }
     if hi - lo < 0.5 {
         return Err(trf!("VAN/TOT: geen bereik op de as ({} tot {})", "VAN/TOT: no range on the alignment ({} to {})", station(al.start), station(al.start + len_m)));
     }
-    if req.from.is_some() || req.to.is_some() {
+    if req.from.is_some() || req.to.is_some() || cut_short {
         stations.retain(|s| *s > lo + 0.05 && *s < hi - 0.05);
         stations.insert(0, lo);
         stations.push(hi);
@@ -1574,6 +1598,13 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         sections.push(section_with(&asm, *s, z0, curve, &mut g, &targets));
     }
     ground.confirm()?;
+    if let Some(Err(why)) = profiled.map(|profile| profile.check_what_is_known_against(&ground.reference())) {
+        return Err(trf!(
+            "het ontwerpprofiel van {name} en het maaiveld ({}) hebben niet hetzelfde peil: {why}. Afgraven en ophogen zijn zo niet te berekenen. Gebruik een maaiveld in het peil van het profiel, of herstel het peil in het bestand waar het niet klopt en lees dat opnieuw in",
+            "the design profile of {name} and the ground ({}) do not have the same height datum: {why}. So cut and fill cannot be calculated. Use ground in the datum of the profile, or correct the datum in the file where it is wrong and import that again",
+            ground.label()
+        ));
+    }
     if sections.len() < 2 {
         return Err(ground.error().unwrap_or_else(|| crate::lang::tr("te weinig dwarsprofielen met een ontwerphoogte", "too few cross sections with a design height").into()));
     }
@@ -1981,6 +2012,9 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         super::api::note("maaiveld_leveringen", g.name_list());
     }
     let mut overlap_t = told_from_the_drawing([&req.found]);
+    if cut_short {
+        overlap_t.push_str(&trf!(" {profile_runs}; de corridor en zijn hoeveelheden gaan niet verder.", " {profile_runs}; the corridor and its quantities go no further."));
+    }
     for r in &replaced {
         overlap_t.push_str(&trf!(
             " De corridor {} die hier al lag is vervangen.",
@@ -2101,6 +2135,18 @@ mod tests {
         let mut a = Assembly::symmetric("weg", vec![Part::new(PartKind::Lane, 3.25, -0.025), Part::new(PartKind::Shoulder, 1.5, -0.04)]);
         a.superelevation = 0.04;
         a
+    }
+
+    #[test]
+    fn a_corridor_goes_no_further_than_its_design_profile() {
+        let profile = |from: f64, to: f64| Grade::Profile(vec![Pvi { s: from, z: 10.0, l: 0.0 }, Pvi { s: to, z: 22.0, l: 0.0 }]);
+        assert_eq!(profile(200.0, 800.0).within_its_limits((0.0, 1000.0)), (200.0, 800.0));
+        assert_eq!(profile(200.0, 800.0).within_its_limits((300.0, 900.0)), (300.0, 800.0));
+        assert_eq!(profile(0.0, 1000.0).within_its_limits((0.0, 1000.0004)), (0.0, 1000.0004));
+        let run = |whole: bool, stations: &[f64]| RunSections { run: format!("{stations:?}"), corridor: "Corridor A".into(), axis: "8A".into(), whole, first: String::new(), rows: stations.iter().map(|s| [*s, 0.0, 10.0]).collect(), drawn_with: BTreeMap::new(), assembly: None };
+        let counted = |runs: Vec<RunSections>| counted_once(runs).map(|found| found.unwrap().1.into_iter().map(|row| row[0]).collect::<Vec<_>>());
+        assert_eq!(counted(vec![run(true, &[200.0, 500.0, 800.0]), run(false, &[0.0, 100.0, 200.0])]), Ok(vec![0.0, 100.0, 200.0, 500.0, 800.0]));
+        assert_eq!(counted(vec![run(true, &[0.0, 500.0, 1000.0]), run(false, &[0.0, 250.0, 400.0])]), Ok(vec![0.0, 500.0, 1000.0]));
     }
 
     #[test]

@@ -3360,7 +3360,7 @@ impl App {
                         grid = grid.smoothed();
                     }
                     let range = grid.range().ok_or_else(|| format!("{} {}", src.label(), tr("heeft hier geen hoogtes", "has no elevations here")))?;
-                    let lines = terrain::contours(&grid, &terrain::levels(range, opt.interval), (8.0 * opt.contour_cell).max(10.0));
+                    let lines = terrain::contours(&grid, &terrain::levels(range, opt.interval)?, (8.0 * opt.contour_cell).max(10.0));
                     let to = vector::data_to(&s, &src.crs, "EPSG:4326", &[])?;
                     let mut out = Vec::new();
                     for (level, polys) in &lines {
