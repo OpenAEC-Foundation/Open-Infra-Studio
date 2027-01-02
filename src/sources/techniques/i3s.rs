@@ -311,16 +311,20 @@ struct Layer {
     oid: Option<String>,
 }
 
-fn inherit_component(info: &mut Json, parent: &Json, crs: &str) -> Result<()> {
+fn inherit_component(info: &mut Json, parent: &Json, parent_crs: &str) -> Result<String> {
     for key in ["spatialReference", "heightModelInfo", "elevationInfo"] {
         if info[key].is_null() {
             info[key] = parent[key].clone();
         }
     }
-    if !same_system(&system(info)?, crs) {
+    let crs = system(info)?;
+    if !same_system(&crs, parent_crs) {
         return Err(invalid("spatialReference"));
     }
-    Ok(())
+    if crs::vertical_part(&crs).is_none() && crs::vertical_part(parent_crs).is_some() {
+        return Ok(parent_crs.to_owned());
+    }
+    Ok(crs)
 }
 
 fn skip_sublayer(layer: &Json, omissions: &mut Omissions) {
@@ -378,9 +382,7 @@ impl<'a> Scene<'a> {
         supported(&main)?;
         let crs = if let Some((id, _)) = key.split_once("/sublayers/") {
             let parent = reading.json(&format!("{base}/layers/{id}?f=json"))?;
-            let crs = system(&parent)?;
-            inherit_component(&mut main, &parent, &crs)?;
-            crs
+            inherit_component(&mut main, &parent, &system(&parent)?)?
         } else {
             system(&main)?
         };
@@ -413,8 +415,8 @@ impl<'a> Scene<'a> {
                     skip_sublayer(&info, &mut reading.omissions);
                     continue;
                 }
-                inherit_component(&mut info, &main, &crs)?;
-                layers.push(Layer { oid: None, url, prefix: format!("{sub}/"), heights: Heights::of(&info, &crs)?, info });
+                let component_crs = inherit_component(&mut info, &main, &crs)?;
+                layers.push(Layer { oid: None, url, prefix: format!("{sub}/"), heights: Heights::of(&info, &component_crs)?, info });
             }
         } else {
             layers.push(Layer { oid: None, url, prefix: String::new(), heights: Heights::of(&main, &crs)?, info: main });

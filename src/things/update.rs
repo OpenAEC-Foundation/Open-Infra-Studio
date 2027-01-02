@@ -1131,15 +1131,20 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                     Moved::Reshaped(u) => Moved::Reshaped(u * metres_per_unit),
                 });
             }
-            if form.technique == "i3s" && nameless_without_position {
+            if form.technique == "i3s" && (nameless_without_position || !without_position.is_empty()) {
                 let before = c.pairs.len();
-                c.pairs.retain(|(_, _, d)| d.moved.is_none() && !d.model);
+                c.pairs.retain(|(_, j, d)| {
+                    let incomplete = nameless_without_position || news[*j].identifier.as_ref().is_some_and(|id| without_position.contains(id));
+                    !incomplete || (d.moved.is_none() && !d.model)
+                });
                 let deferred = before - c.pairs.len();
                 if deferred > 0 {
-                    notes.push(format!("{form_id} · {layer} · {} {deferred}. {}", tr("Aantal gebouwen waarvan vorm en kenmerken nog niet zijn bijgewerkt:", "Buildings with shape and attribute changes deferred:"), tr(
-                        "Niet alle delen zijn aan een gebouw toe te wijzen. Ook echte wijzigingen in deze laag kunnen daardoor wachten. Probeer het opnieuw met de volledige levering.",
-                        "Some parts cannot be assigned to a building. This may also delay genuine changes in this layer. Try again with the complete delivery."
-                    )));
+                    let reason = if nameless_without_position {
+                        tr("Niet alle delen zijn aan een gebouw toe te wijzen. Ook echte wijzigingen in deze laag kunnen daardoor wachten.", "Some parts cannot be assigned to a building. This may also delay genuine changes in this layer.")
+                    } else {
+                        tr("Van deze gebouwen ontbreken delen.", "Parts of these buildings are missing.")
+                    };
+                    notes.push(format!("{form_id} · {layer} · {} {deferred}. {reason} {}", tr("Aantal gebouwen waarvan vorm en kenmerken nog niet zijn bijgewerkt:", "Buildings with shape and attribute changes deferred:"), tr("Probeer het opnieuw met de volledige levering.", "Try again with the complete delivery.")));
                 }
             }
             const TOO_FEW_TO_TELL: usize = 3;
