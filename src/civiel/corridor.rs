@@ -1010,6 +1010,8 @@ fn lane_slopes(asm: &Assembly, curve: Option<f64>, crown: [f64; 2]) -> [f64; 2] 
     }
 }
 
+const BEND_JOIN_M: f64 = 0.05;
+
 struct Bend {
     start: f64,
     full_from: f64,
@@ -1032,7 +1034,7 @@ impl Bend {
             let peak = if arc { f64::INFINITY } else { k0.abs().max(k1.abs()) };
             let full_from = if k0.abs() >= k1.abs() { start } else { end };
             let full_to = if k1.abs() >= k0.abs() { end } else { start };
-            if let Some(bend) = bends.last_mut().filter(|b| b.end == start && b.turn == turn) {
+            if let Some(bend) = bends.last_mut().filter(|b| b.turn == turn && start - b.end <= BEND_JOIN_M) {
                 bend.end = end;
                 if peak > bend.peak {
                     bend.full_from = full_from;
@@ -1124,6 +1126,11 @@ impl Crossfall {
                     diagram.warnings.push_str(crate::lang::tr(
                         " De tegengestelde bogen raken elkaar. Een doorlopende overgang past niet. Op het raakpunt geldt de verkanting van de eerste boog en direct erna die van de tweede.",
                         " The opposite arcs touch. No continuous transition fits. The first arc’s tilt applies at the join and the second arc’s tilt immediately after it.",
+                    ));
+                } else if bend.turn != next.turn && bend.exit.min(next.entry) <= BEND_JOIN_M {
+                    diagram.warnings.push_str(crate::lang::tr(
+                        " De tegengestelde bochten raken elkaar of liggen bijna tegen elkaar. Aan één kant of beide kanten is er hooguit 5 cm voor de overgang. De verkanting verandert daar abrupt.",
+                        " The opposite bends touch or nearly touch. One or both sides have at most 5 cm for the transition. The crossfall changes abruptly there.",
                     ));
                 }
             }
@@ -1720,8 +1727,18 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
             Grade::Profile(p) => Some(as_profiel::design_z(p, s)),
             Grade::Level(z) => Some(*z),
             Grade::AboveGround(dz) => {
-                let near: Vec<f64> = grade_stations.iter().zip(&axis_ground).filter(|(t, _)| (*t - s).abs() <= 50.0).filter_map(|(_, g)| *g).collect();
-                (!near.is_empty()).then(|| near.iter().sum::<f64>() / near.len() as f64 + dz)
+                let above = |at: f64| {
+                    let near: Vec<f64> = grade_stations.iter().zip(&axis_ground).filter(|(t, _)| (*t - at).abs() <= 50.0).filter_map(|(_, g)| *g).collect();
+                    (!near.is_empty()).then(|| near.iter().sum::<f64>() / near.len() as f64 + dz)
+                };
+                match grade_stations.binary_search_by(|t| t.total_cmp(&s)) {
+                    Err(i) if i > 0 && i < grade_stations.len() => {
+                        let (a, b) = (grade_stations[i - 1], grade_stations[i]);
+                        let z = above(a)?;
+                        Some(z + (above(b)? - z) * ((s - a) / (b - a)))
+                    }
+                    _ => above(s),
+                }
             }
         }
     };
