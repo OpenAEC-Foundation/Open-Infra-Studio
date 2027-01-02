@@ -251,14 +251,12 @@ fn wkt_identity(wkt: &str, otherwise: impl FnOnce(&str) -> Option<String>) -> Op
         if let Some(code) = id.code.as_ref().filter(|c| crs::known(c).is_some()) {
             return Some(code.clone());
         }
-        let Some(code) = id.name.as_deref().and_then(crs::code_for_name) else { continue };
+        let Some(name) = id.name.as_deref() else { continue };
+        let Some(code) = crs::code_for_name(name) else { continue };
         if unit.is_some_and(|metres| !crs::counts_in(&code, metres)) {
             continue;
         }
-        if crs::displacement_in_metres(&code, wkt).is_some_and(|distance| distance > 0.01) {
-            return None;
-        }
-        return Some(code);
+        return crs::matching_projection(name, code, wkt, unit);
     }
     otherwise(wkt).or_else(|| parts.first()?.code.clone())
 }

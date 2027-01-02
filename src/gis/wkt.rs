@@ -318,7 +318,7 @@ pub fn datum_identity(wkt: &str) -> Option<(Identity, Option<Identity>)> {
     Some((identity_of(geogcs), datum))
 }
 
-pub(super) fn projection_for_comparison(wkt: &str) -> Option<String> {
+pub(super) fn projection_for_comparison(wkt: &str, preferred: &str) -> Option<String> {
     let whole = parse(wkt.trim())?;
     let root = horizontal(&whole)?;
     root.child("PARAMETER")?;
@@ -328,6 +328,16 @@ pub(super) fn projection_for_comparison(wkt: &str) -> Option<String> {
         return None;
     }
     if geog.child("PRIMEM")?.number()? != 0.0 && (degrees_per_unit(geog) - 1.0).abs() > 1e-12 {
+        return None;
+    }
+    if preferred == "EPSG:3857" && matches!(key(root.child("PROJECTION")?.text()?).as_str(), "mercator" | "mercator1sp")
+        && ellipse.numbers().first() == Some(&6378137.0) && geog.child("PRIMEM")?.number()? == 0.0
+        && root.children("PARAMETER").all(|p| match p.text().map(key).as_deref() {
+            Some("scalefactor") => p.number() == Some(1.0),
+            Some("centralmeridian" | "latitudeoforigin" | "falseeasting" | "falsenorthing") => p.number() == Some(0.0),
+            _ => false,
+        })
+    {
         return None;
     }
     Some(projected_terms(root, true)?.join(" "))
