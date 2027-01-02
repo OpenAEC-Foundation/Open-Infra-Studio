@@ -2058,15 +2058,32 @@ impl<'a, W: Write> Exporter<'a, W> {
         let d0 = self.step.add("IFCDIRECTION", &format!("({},{},0.)", real(h[0].dir.cos()), real(h[0].dir.sin())))?;
         let cart = self.step.add("IFCAXIS2PLACEMENT3D", &format!("{p0},{},{d0}", self.c.z_axis))?;
         let lp = self.step.add("IFCLINEARPLACEMENT", &format!("$,{linear},{cart}"))?;
+        let stations = al.stationing(self.fr.f);
         let g = self.guid(object, "referent");
-        let referent = self.step.add("IFCREFERENT", &format!("{g},$,{},$,$,{lp},$,.STATION.", text(&crate::civiel::station(al.start))))?;
+        let referent = self.step.add("IFCREFERENT", &format!("{g},$,{},$,$,{lp},$,.STATION.", text(&stations.shown(0.0))))?;
         let station = self.step.add("IFCPROPERTYSINGLEVALUE", &format!("'Station',$,IFCLENGTHMEASURE({}),$", real(al.start)))?;
         let g = self.guid(object, "stationing");
         let pset = self.step.add("IFCPROPERTYSET", &format!("{g},$,'Pset_Stationing',$,({station})"))?;
         let g = self.guid(object, "stationing-rel");
         self.step.add("IFCRELDEFINESBYPROPERTIES", &format!("{g},$,$,$,({referent}),{pset}"))?;
+        let mut referents = vec![referent];
+        for (i, (_, back, equation)) in stations.equations().into_iter().enumerate() {
+            let along = self.step.add("IFCPOINTBYDISTANCEEXPRESSION", &format!("IFCLENGTHMEASURE({}),$,$,$,{composite}", real(equation.s)))?;
+            let linear = self.step.add("IFCAXIS2PLACEMENTLINEAR", &format!("{along},$,$"))?;
+            let lp = self.step.add("IFCLINEARPLACEMENT", &format!("$,{linear},$"))?;
+            let g = self.guid(object, &format!("equation{i}"));
+            let referent = self.step.add("IFCREFERENT", &format!("{g},$,{},$,$,{lp},$,.STATION.", text(&stations.shown(equation.s))))?;
+            let incoming = self.step.add("IFCPROPERTYSINGLEVALUE", &format!("'IncomingStation',$,IFCLENGTHMEASURE({}),$", real(back)))?;
+            let station = self.step.add("IFCPROPERTYSINGLEVALUE", &format!("'Station',$,IFCLENGTHMEASURE({}),$", real(equation.ahead)))?;
+            let increasing = self.step.add("IFCPROPERTYSINGLEVALUE", &format!("'HasIncreasingStation',$,IFCBOOLEAN({}),$", if equation.down { ".F." } else { ".T." }))?;
+            let g = self.guid(object, &format!("equation{i}-stationing"));
+            let pset = self.step.add("IFCPROPERTYSET", &format!("{g},$,'Pset_Stationing',$,({incoming},{station},{increasing})"))?;
+            let g = self.guid(object, &format!("equation{i}-stationing-rel"));
+            self.step.add("IFCRELDEFINESBYPROPERTIES", &format!("{g},$,$,$,({referent}),{pset}"))?;
+            referents.push(referent);
+        }
         let g = self.guid(object, "referents");
-        self.step.add("IFCRELNESTS", &format!("{g},$,$,$,{alignment},({referent})"))?;
+        self.step.add("IFCRELNESTS", &format!("{g},$,$,$,{alignment},{}", refs(&referents)))?;
 
         let layer = e.common().layer.clone();
         let ln = nlcs::parse_layer(&layer).ok();

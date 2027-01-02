@@ -8,7 +8,8 @@ use ocs_plugin_api::ipc::protocol::{PluginRequest, PluginResponse};
 
 use super::afgeleid::{self, Source};
 use super::as_profiel::{self, design_z, Alignment, Pvi, Seg};
-use super::{api, nice_step, record, station, CivielOptions, Ctx, Maaiveld, Out};
+use super::stationing::Stationing;
+use super::{api, nice_step, record, CivielOptions, Ctx, Maaiveld, Out};
 use crate::bridge;
 use crate::gis::crs::XY;
 use crate::hoogte::nap;
@@ -142,14 +143,14 @@ pub struct Span {
     pub centre: XY,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Frame {
     pub w: f64,
     pub h: f64,
     pub overlap: f64,
     pub max_len: f64,
     pub round: f64,
-    pub start: f64,
+    pub stations: Stationing,
 }
 
 const SIDE: f64 = 0.12;
@@ -194,7 +195,7 @@ pub fn divide(al: &Alignment, fr: &Frame) -> Vec<Span> {
         if fr.round <= 0.0 {
             return b;
         }
-        let r = ((fr.start + b) / fr.round).floor() * fr.round - fr.start;
+        let r = fr.stations.round_before(b, fr.round);
         if r > a + fr.round.min(longest / 4.0) {
             r
         } else {
@@ -237,7 +238,7 @@ pub fn divide(al: &Alignment, fr: &Frame) -> Vec<Span> {
         let mut even = vec![0.0];
         for i in 1..n {
             let b = len * i as f64 / n as f64;
-            let b = if fr.round > 0.0 { ((fr.start + b) / fr.round).round() * fr.round - fr.start } else { b };
+            let b = if fr.round > 0.0 { fr.stations.nearest_round(b, fr.round) } else { b };
             even.push(b);
         }
         even.push(len);
@@ -731,7 +732,7 @@ fn scaled(a: XY, k: f64) -> XY {
 }
 
 fn st(al: &Alignment, s: f64, f: f64) -> String {
-    station(al.start + s / f)
+    al.stationing(f).shown(s / f)
 }
 
 struct Sheets {
@@ -899,7 +900,7 @@ fn create_in_step(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) 
         overlap,
         max_len: graph_mm * k,
         round: nice_step(10.0 * req.scale / 1000.0) * f,
-        start: al.start * f,
+        stations: al.stationing(f),
     };
     let spans = divide(&al, &frame);
     let n = spans.len();
@@ -964,7 +965,7 @@ fn create_in_step(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) 
         let at = add(add(p, scaled(nrm, half - 30.0 * k)), scaled([dir.cos(), dir.sin()], -2.0 * k));
         let t = ctx.text(at, &format!("{} {label}", tr("AANSLUITLIJN", "MATCH LINE")), 2.5, dir + FRAC_PI_2, &match_t, None);
         out.put(&match_t, [t]);
-        matches.push(al.start + sp.s1 / f);
+        matches.push(sp.s1 / f);
     }
     let hw = HEADER_MM * k;
     let sizes: Vec<[f64; 2]> =
@@ -1038,7 +1039,11 @@ fn create_in_step(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) 
     api::note("vschaal", vert.v);
     api::note("vschaal_gevraagd", req.exaggeration);
     api::note("profiel_past", vert.fits);
-    api::note("aansluitlijnen", matches.clone());
+    let stations = al.stationing(f);
+    api::note("aansluitlijnen", matches.iter().map(|s| stations.raw(*s)).collect::<Vec<_>>());
+    if stations.has_equations() {
+        api::note("aansluitlijnen_tekst", matches.iter().map(|s| stations.shown(*s)).collect::<Vec<_>>());
+    }
     api::note("modelruimte", handles.len());
     api::note(
         "bladindeling",
@@ -1046,19 +1051,20 @@ fn create_in_step(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) 
             .iter()
             .enumerate()
             .map(|(i, sp)| {
-                serde_json::json!({
+                let sheet = serde_json::json!({
                     "blad": i + 1,
                     "van": al.start + sp.s0 / f,
                     "tot": al.start + sp.s1 / f,
                     "hoek_graden": sp.angle.to_degrees(),
                     "midden": [sp.centre[0], sp.centre[1]],
                     "layout": layouts.get(i),
-                })
+                });
+                stations.beside(sheet, &[("van", sp.s0 / f), ("tot", sp.s1 / f)])
             })
             .collect::<Vec<_>>(),
     );
     let (paper_name, vs) = (req.paper.name, (req.scale / vert.v).round());
-    let at = if matches.is_empty() { "—".to_string() } else { matches.iter().map(|m| station(*m)).collect::<Vec<_>>().join(", ") };
+    let at = if matches.is_empty() { "—".to_string() } else { matches.iter().map(|s| stations.shown(*s)).collect::<Vec<_>>().join(", ") };
     let list = layouts.join(", ");
     let mut msg = crate::lang::tr_format!("{name}: {n} blad(en) {paper_name} 1:{} (lengteprofiel verticaal 1:{vs}), aansluitlijnen op {at} — layouts {list}.", "{name}: {n} sheet(s) {paper_name} 1:{} (long profile vertical 1:{vs}), match lines at {at} — layouts {list}.", req.scale);
     bridge::sheets_were_made_again();
@@ -1741,7 +1747,7 @@ mod tests {
     }
 
     fn frame(w: f64, h: f64, overlap: f64, max_len: f64, round: f64) -> Frame {
-        Frame { w, h, overlap, max_len, round, start: 0.0 }
+        Frame { w, h, overlap, max_len, round, stations: Stationing::without_equations(0.0) }
     }
 
     fn inside(al: &Alignment, sp: &Span, fr: &Frame) -> bool {
@@ -1849,7 +1855,7 @@ mod tests {
     fn match_lines_on_round_stations() {
         let mut al = Alignment::from_pis(&[[0.0, 0.0], [700.0, 300.0], [1500.0, 300.0]], &[400.0]).unwrap();
         al.start = 1234.5;
-        let fr = Frame { w: 600.0, h: 300.0, overlap: 20.0, max_len: 560.0, round: 10.0, start: 1234.5 };
+        let fr = Frame { w: 600.0, h: 300.0, overlap: 20.0, max_len: 560.0, round: 10.0, stations: Stationing::without_equations(1234.5) };
         let spans = divide(&al, &fr);
         assert!(spans.len() >= 3);
         for s in &spans[..spans.len() - 1] {

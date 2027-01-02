@@ -205,6 +205,7 @@ mod tests {
         let al = Alignment {
             name: "A".into(),
             start: 0.0,
+            equations: Default::default(),
             segs: vec![
                 Seg::Line { a: [0.0, 0.0], b: [100.0, 0.0] },
                 Seg::Arc { c: [100.0, 200.0], r: 200.0, a0: -FRAC_PI_2, sweep: 0.5 },
@@ -233,7 +234,7 @@ mod tests {
 
     #[test]
     fn millimetre_drawings_scale_to_metres() {
-        let al = Alignment { name: "A".into(), start: 0.0, segs: vec![Seg::Line { a: [0.0, 0.0], b: [5000.0, 0.0] }] };
+        let al = Alignment { name: "A".into(), start: 0.0, equations: Default::default(), segs: vec![Seg::Line { a: [0.0, 0.0], b: [5000.0, 0.0] }] };
         assert!((horizontal(&al, 1000.0)[0].length - 5.0).abs() < 1e-12);
     }
 
