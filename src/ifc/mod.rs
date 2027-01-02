@@ -1061,10 +1061,16 @@ impl<'a, W: Write> Exporter<'a, W> {
                 let inner = num("binnendiameter").or_else(|| num("breedte_leiding")).or_else(|| num("diameter")).filter(|d| *d > 10.0).map(|d| d / 1000.0);
                 let Some(d) = inner else { return Ok(None) };
                 let t = num("wanddikte").unwrap_or(0.0).max(0.0) / 1000.0;
-                let (a, b) = (pts[0], pts[pts.len() - 1]);
-                let pa = self.step.add("IFCCARTESIANPOINT", &format!("({},{},{})", coord(a[0]), coord(a[1]), coord(b0 + d / 2.0)))?;
-                let pb = self.step.add("IFCCARTESIANPOINT", &format!("({},{},{})", coord(b[0]), coord(b[1]), coord(b1 + d / 2.0)))?;
-                let line = self.step.add("IFCPOLYLINE", &format!("({pa},{pb})"))?;
+                let steps: Vec<f64> = pts.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).collect();
+                let total = steps.iter().sum::<f64>().max(1e-9);
+                let mut run = 0.0;
+                let mut line = Vec::with_capacity(pts.len());
+                for (i, p) in pts.iter().enumerate() {
+                    run += if i == 0 { 0.0 } else { steps[i - 1] };
+                    let bob = if i + 1 == pts.len() { b1 } else { b0 + (b1 - b0) * run / total };
+                    line.push(self.step.add("IFCCARTESIANPOINT", &format!("({},{},{})", coord(p[0]), coord(p[1]), coord(bob + d / 2.0)))?);
+                }
+                let line = self.step.add("IFCPOLYLINE", &refs(&line))?;
                 let inner_r = if t > 0.0 { real(d / 2.0) } else { "$".into() };
                 self.step.add("IFCSWEPTDISKSOLID", &format!("{line},{},{inner_r},$,$", real(d / 2.0 + t)))?
             }
@@ -1207,7 +1213,8 @@ impl<'a, W: Write> Exporter<'a, W> {
                 continue;
             }
             let layer = e.common().layer.clone();
-            let fields = crate::object_data::data(e);
+            let mut fields = crate::object_data::data(e);
+            crate::civiel::riool::round_as_drawn_now(&mut fields);
             let (ln, item) = match library_part(e, &fields) {
                 Some(part) => match part.primary {
                     Some(p) => (Some(p.role), Some(p.item)),
