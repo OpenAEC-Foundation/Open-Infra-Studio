@@ -108,7 +108,8 @@ impl SewerMovements {
             }
             let candidate = (movement, length);
             let carried: Vec<&Moved> = found.manholes.iter().filter(|manhole| carries(&candidate, manhole)).collect();
-            if carried.len() > 2 && carried.iter().filter(|manhole| manhole.away() > SAME_DISTANCE_M).count() > 1 {
+            let no_coincidence = movement.turned == 0.0 || carried.len() > 2;
+            if no_coincidence && carried.iter().filter(|manhole| manhole.away() > SAME_DISTANCE_M).count() > 1 {
                 found.together.push(candidate);
             }
         }
@@ -131,6 +132,10 @@ impl SewerMovements {
         if let Some((movement, _)) = self.together.iter().find(nearly) {
             return one_further(*movement);
         }
+        let went_without_the_other = |end: &Moved| end.away() > SAME_DISTANCE_M && self.together.iter().any(|known| carries(known, end));
+        if ends.iter().any(went_without_the_other) {
+            return None;
+        }
         let apart = b.missed_by(&a.shift());
         if let Some(turned) = own.filter(|_| apart * apart / (2.0 * was[0].distance(was[1])) > NO_COINCIDENCE_M) {
             return as_one(turned);
@@ -143,7 +148,7 @@ impl SewerMovements {
             let went_the_same_way = |end: &Moved| self.manholes.iter().filter(|manhole| manhole.missed_by(&end.shift()) <= SAME_DISTANCE_M).count();
             return one_further(if went_the_same_way(&b) > went_the_same_way(&a) { b.shift() } else { a.shift() });
         }
-        own.and_then(as_one)
+        own.and_then(one_further)
     }
 }
 

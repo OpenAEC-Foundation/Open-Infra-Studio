@@ -6005,16 +6005,6 @@ fn stated_otherwise(e: &EntityType, net: &Net, i: usize) -> Option<String> {
     Some(t!("{} getekend {} m, opgegeven {} m", "{} drawn {} m, stated {} m", net.naam_leiding(i), dec(drawn, 2), dec(stated, 2)))
 }
 
-fn between_the_same_manholes(ctx: &Ctx, a: &EntityType, b: &EntityType) -> bool {
-    let named = |e: &EntityType| data_value(e, "beginpunt").zip(data_value(e, "eindpunt"));
-    if let Some(((a, b), (c, d))) = named(a).zip(named(b)) {
-        return (a == c && b == d) || (a == d && b == c);
-    }
-    let (a, b) = (route_of(ctx, a), route_of(ctx, b));
-    let near = |p: Metric, q: Metric| p.distance(q) < 1.0;
-    (near(a.start(), b.start()) && near(a.end(), b.end())) || (near(a.start(), b.end()) && near(a.end(), b.start()))
-}
-
 fn part_that_ends_loose(net: &Net, ends: [usize; 2], pipes: &[usize]) -> Option<usize> {
     let inserted = |p: usize| net.putten[p].identity.as_ref().is_none_or(|(_, source)| source.is_none());
     let beyond = |k: usize, p: usize| Some(&net.leidingen[k]).and_then(|l| if l.van == p { Some(l.naar) } else { (l.naar == p).then_some(l.van) });
@@ -6431,8 +6421,16 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
     let mut found: Vec<(usize, Vec<(usize, usize)>)> = met.iter().enumerate().filter(|(_, (e, ..))| !taken_before.contains_key(&id_of(e))).filter_map(|(i, (e, ..))| Some((i, stand_for.get(&id_of(e))?.clone()))).collect();
     let mut settled: HashSet<Handle> = found.iter().map(|(i, _)| met[*i].0.common().handle).collect();
     let pending: Vec<&EntityType> = in_the_drawing.iter().copied().filter(|e| !taken_before.contains_key(&id_of(e)) && !stand_for.contains_key(&id_of(e))).collect();
-    let has_a_rival = |e: &EntityType| pending.iter().any(|other| id_of(other) != id_of(e) && between_the_same_manholes(&ctx, e, other));
-    let undecided: Vec<&EntityType> = met.iter().filter(|one| in_parts(one, &settled, &given_away).is_some() && has_a_rival(one.0)).map(|(e, ..)| *e).collect();
+    let could_run_between = |e: &EntityType, [a, b]: [End; 2]| {
+        let (line, home) = (route_of(&ctx, e), network(e));
+        let origin = Origin { system: own_system(e), network: home.as_deref(), namespace: ids.source(e.common().handle).and_then(namespace) };
+        let could_end_in = |name: &str, id: &str, xy, manhole: End| {
+            manholes.at(&PipeEnd { id: end_id(e, id), name: data_value(e, name).as_deref(), xy, origin }).unwrap_or(Some(manhole)) == Some(manhole)
+        };
+        [(a, b), (b, a)].into_iter().any(|(start, end)| could_end_in("beginpunt", "beginpunt_id", line.start(), start) && could_end_in("eindpunt", "eindpunt_id", line.end(), end))
+    };
+    let has_a_rival = |e: &EntityType, ends: [End; 2]| pending.iter().any(|other| id_of(other) != id_of(e) && could_run_between(other, ends));
+    let undecided: Vec<&EntityType> = met.iter().filter(|one| in_parts(one, &settled, &given_away).is_some() && has_a_rival(one.0, one.2)).map(|(e, ..)| *e).collect();
     settled.extend(undecided.iter().map(|e| e.common().handle));
     while let Some((i, (_, parts))) = met.iter().enumerate().filter_map(|(i, one)| Some((i, in_parts(one, &settled, &given_away)?))).min_by(|(_, a), (_, b)| a.0.total_cmp(&b.0)) {
         given_away.extend(parts.iter().copied());
@@ -6440,6 +6438,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
         found.push((i, parts));
     }
     let mut joined_by_you = Vec::new();
+    let mut still_straight = Vec::new();
     let mut incomplete = Vec::new();
     let told = |e: &EntityType, ends: &[End; 2], parts: &[(usize, usize)]| {
         let names = parts.iter().map(|&(n, k)| existing[n].net.naam_leiding(k)).collect::<Vec<_>>().join(" + ");
@@ -6490,7 +6489,15 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
             }
             changed_since.push(net.naam_leiding(only));
         } else {
-            joined_by_you.push(parts.iter().map(|&(n, k)| existing[n].net.naam_leiding(k)).collect::<Vec<_>>().join(" + "));
+            let names = parts.iter().map(|&(n, k)| existing[n].net.naam_leiding(k)).collect::<Vec<_>>().join(" + ");
+            let drawn: f64 = parts.iter().map(|&(n, k)| existing[n].net.route(k).length()).sum();
+            let straight = parts.iter().all(|&(n, k)| existing[n].net.leidingen[k].bends.is_empty());
+            let in_its_place = matches!(*ends, [End::Old(n, from), End::Old(_, to)] if !lies_elsewhere(&existing[n].net, [from, to], line));
+            if straight && in_its_place && !line.bends().is_empty() && (line.length() - drawn).abs() > 0.01 {
+                still_straight.push(t!("{} (getekend {} m, in de bron {} m)", "{} ({} m as drawn, {} m in the source)", names, dec(drawn, 2), dec(line.length(), 2)));
+            } else {
+                joined_by_you.push(names);
+            }
         }
         superseded.push(e.common().handle);
     }
@@ -6501,6 +6508,14 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
     }
     if !joined_by_you.is_empty() {
         stayed.push_str(&t!("; {} leiding(en) lopen in de tekening via een put die u hebt ingevoegd en bleven zo: {}", "; {} pipe(s) run through a manhole you inserted and stay that way: {}", joined_by_you.len(), first_few(&joined_by_you)));
+    }
+    if !still_straight.is_empty() {
+        stayed.push_str(&t!(
+            "; {} leiding(en) met een put die u hebt ingevoegd bleven recht, terwijl de bron bochten heeft: {}. Wilt u de bochten, ontgrendel dan zo nodig de laag, wis die delen en de ingevoegde put, lees GWSW opnieuw in, voer CIV_SEWER_GWSW opnieuw uit en voeg de put daarna weer in met CIV_SEWER_UPDATE INVOEGEN=",
+            "; {} pipe(s) with a manhole you inserted stayed straight, while the source has bends: {}. To get the bends, unlock the layer if needed, erase those parts and the inserted manhole, read GWSW again, run CIV_SEWER_GWSW again and then insert the manhole again with CIV_SEWER_UPDATE INVOEGEN=",
+            still_straight.len(), first_few(&still_straight)
+        ));
+        api::note("recht_gebleven", still_straight);
     }
     if !incomplete.is_empty() {
         stayed.push_str(&t!(
