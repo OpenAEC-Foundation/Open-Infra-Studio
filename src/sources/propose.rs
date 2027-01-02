@@ -24,7 +24,7 @@ const IN_MORE_LANGUAGES: &[(&str, &[&str])] = &[
 ];
 
 const MATERIALS_IN_MORE_WORDS: &[(&str, &[&str])] = &[
-    ("concrete", &["non-reinforced concrete"]),
+    ("concrete", &["non-reinforced concrete", "Staalvezelbeton"]),
     ("reinforced_concrete", &["Stahlbeton", "béton armé"]),
     ("vitrified_clay", &["stoneware", "Steinzeug", "grès"]),
     ("pvc", &["UPVC", "polyvinyl chloride", "polyvinylchloride", "Polyvinylchlorid", "polychlorure de vinyle"]),
@@ -33,7 +33,7 @@ const MATERIALS_IN_MORE_WORDS: &[(&str, &[&str])] = &[
     ("grp", &["glass reinforced plastic", "glass fibre reinforced plastic", "fibreglass", "fiberglass", "glasvezelversterkt kunststof", "GFK", "glasfaserverstärkter Kunststoff", "PRV"]),
     ("cast_iron", &["Guss", "Gusseisen", "Grauguss", "fonte"]),
     ("ductile_iron", &["duktiles Gusseisen", "duktiler Guss", "Guss duktil", "Sphäroguss", "fonte ductile"]),
-    ("steel", &["Stahl", "Edelstahl", "acier"]),
+    ("steel", &["Stahl", "Edelstahl", "acier", "Betonstahl", "Betonstaal"]),
     ("asbestos_cement", &["asbest cement", "Asbestzement", "amiante-ciment"]),
     ("resin_aggregate", &["polymer concrete", "polyester resin concrete", "Polymerbeton", "béton polymère"]),
     ("masonry", &["brick", "brickwork", "baksteen", "Mauerwerk", "maçonné", "maçonnerie", "brique", "briquetage"]),
