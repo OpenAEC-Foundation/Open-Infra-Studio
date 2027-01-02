@@ -585,6 +585,7 @@ pub struct Grond {
     pub pass: Pass,
     classes: ClassCounts,
     water: water::Water,
+    duplicates: String,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -607,6 +608,10 @@ fn ground_points(
     if terrain { grid.prefer(|(_, water): (Option<Edition>, bool)| !water); }
     let mut classes = ClassCounts::default();
     let mut read = 0u64;
+    let check = terrain && matches!(&bron.invoer, Invoer::Bestand(path) if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("xyz")));
+    let mut heights = HashMap::<_, _, crate::quick_hash::QuickHash>::default();
+    let mut differences = 0usize;
+    let mut limited = false;
     let pass = bron.stream(rect, asked, cell / 2.0, max_tiles, progress, &mut |p, c, edition| {
         if cancelled() { return false; }
         let inside = boundary.is_none_or(|b| b.includes(p));
@@ -620,11 +625,37 @@ fn ground_points(
             return true;
         }
         read += u64::from(inside);
+        if check && inside {
+            let at = [p[0], p[1]].map(|v| (v / f * 1000.0).round() as i64);
+            if let Some(&first) = heights.get(&at) {
+                differences += usize::from(terrein::observations::different(p[2] - first, f));
+            } else if heights.len() < MAX_CELLS {
+                heights.insert(at, p[2]);
+            } else {
+                limited = true;
+            }
+        }
         grid.add(p, (edition, c == Some(9)), klassen.wanted(c));
         true
     })?;
     if cancelled() { return Err(tr("Geannuleerd", "Cancelled").into()); }
     if let Some(said) = bron.nothing_given() { return Err(said); }
+    drop(heights);
+    let mut duplicates = if differences == 0 {
+        String::new()
+    } else {
+        trf!(
+            " Voor het uitdunnen: {differences} punten op dezelfde plek met meer dan 5 cm verschil ten opzichte van de eerste hoogte.",
+            " Before thinning: {differences} points at the same position differing from the first height by more than 5 cm."
+        )
+    };
+    if limited {
+        let n = grouped(MAX_CELLS as f64, 0);
+        duplicates += &trf!(
+            " Dubbele hoogten zijn alleen geteld op de eerste {n} verschillende plekken. Alle punten zijn verwerkt voor het terrein.",
+            " Duplicate heights were counted only at the first {n} distinct positions. All points were processed for the terrain."
+        );
+    }
     counted(&classes);
     let filtered = klassen.filter(classes.0.get(&Some(2)).copied().unwrap_or_default()) && !grid.is_empty();
     let mut water = Vec::new();
@@ -646,7 +677,7 @@ fn ground_points(
     let cell = grid.cell() / f;
     drop(grid);
     let water = water::Water::from_returns(&mut points, &water, cell, f);
-    Ok(Grond { points, read, filtered, cell, pass, classes, water })
+    Ok(Grond { points, read, filtered, cell, pass, classes, water, duplicates })
 }
 
 const COMMAND: &str = "CIV_TIN BESTAND=";
@@ -947,7 +978,7 @@ impl Samples {
             capped,
             written,
             faces_l.name
-        ) + &cut + &placement.report(replaced, &handles[..meshes.min(handles.len())])), COMMAND))
+        ) + &g.duplicates + &cut + &placement.report(replaced, &handles[..meshes.min(handles.len())])), COMMAND))
     }
 }
 

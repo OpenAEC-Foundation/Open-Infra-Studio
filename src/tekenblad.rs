@@ -858,23 +858,10 @@ fn spline_points(s: &ocs_plugin_api::host::codec::entities::Spline) -> Vec<XY> {
         let src = if s.fit_points.len() >= 2 { &s.fit_points } else { cp };
         return src.iter().map(|q| [q.x, q.y]).collect();
     }
-    let w = |i: usize| s.weights.get(i).copied().filter(|w| *w > 0.0).unwrap_or(1.0);
     let at = |t: f64| -> XY {
         let span = (p..n).rev().find(|&i| k[i] <= t).unwrap_or(p);
-        let mut d: Vec<[f64; 3]> = (0..=p).map(|j| {
-            let i = j + span - p;
-            [cp[i].x * w(i), cp[i].y * w(i), w(i)]
-        }).collect();
-        for r in 1..=p {
-            for j in (r..=p).rev() {
-                let i = j + span - p;
-                let den = k[i + p + 1 - r] - k[i];
-                let a = if den > 0.0 { (t - k[i]) / den } else { 0.0 };
-                let blend = [0, 1, 2].map(|c| (1.0 - a) * d[j - 1][c] + a * d[j][c]);
-                d[j] = blend;
-            }
-        }
-        [d[p][0] / d[p][2], d[p][1] / d[p][2]]
+        let (point, weight) = crate::spline::de_boor(s, span, |_| t);
+        [point.x / weight, point.y / weight]
     };
     let steps = 16 * n;
     (0..=steps).map(|i| at(k[p] + (k[n] - k[p]) * i as f64 / steps as f64)).collect()

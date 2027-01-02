@@ -13,7 +13,11 @@ use crate::gis::ground_claim::GroundClaim;
 use crate::hoogte::nap;
 use crate::nlcs::Element;
 
+pub(super) mod observations;
 mod roles;
+mod spline;
+
+pub use observations::HeightOptions;
 
 pub type P3 = [f64; 3];
 
@@ -149,9 +153,24 @@ impl Tin {
     }
 
     pub fn build(points: &[P3], max_edge: f64, units_per_metre: f64) -> Result<Tin, String> {
+        Self::build_counting(points, max_edge, units_per_metre, &mut 0)
+    }
+
+    fn build_counting(points: &[P3], max_edge: f64, units_per_metre: f64, conflicts: &mut usize) -> Result<Tin, String> {
         let plan = Plan::of(points, units_per_metre);
-        let mut seen = HashSet::new();
-        let (pts, at): (Vec<P3>, Vec<XY>) = points.iter().map(|&p| (p, plan.at(p))).filter(|(_, at)| seen.insert(Plan::millimetre(*at))).unzip();
+        let mut seen = HashMap::new();
+        let (pts, at): (Vec<P3>, Vec<XY>) = points.iter().map(|&p| (p, plan.at(p))).filter(|(p, at)| {
+            match seen.entry(Plan::millimetre(*at)) {
+                std::collections::hash_map::Entry::Vacant(slot) => {
+                    slot.insert(p[2]);
+                    true
+                }
+                std::collections::hash_map::Entry::Occupied(slot) => {
+                    *conflicts += usize::from(observations::different(p[2] - *slot.get(), units_per_metre));
+                    false
+                }
+            }
+        }).unzip();
         if pts.len() < 3 {
             return Err(tr_format!("een terrein heeft minstens drie punten met een hoogte nodig ({} gevonden)", "a terrain needs at least three points with a level ({} found)", pts.len()));
         }
@@ -406,7 +425,7 @@ fn face_triangles(f: &Face3D) -> Vec<[P3; 3]> {
 
 pub fn points_from(doc: &CadDocument, selection: &HashSet<Handle>) -> Vec<P3> {
     let f = crate::gis::site::unit_factor_for_insunits(doc.header.insertion_units as i64);
-    points_from_in(doc, selection, f, &mut HeightReferences::default()).0
+    selected_heights(doc, selection, f, &HeightOptions::default(), &mut HeightReferences::default()).points
 }
 
 fn is_contour(layer: &str) -> bool {
@@ -418,52 +437,110 @@ fn recorded_zero_contour(e: &EntityType) -> bool {
         .find_map(|key| crate::object_data::value(e, key)).and_then(|v| v.parse::<f64>().ok()) == Some(0.0)
 }
 
-fn heights_in(e: &EntityType, f: f64) -> Vec<P3> {
-    match e {
-        EntityType::Point(_) => crate::object_data::DrawingPoint::read(e).and_then(|p| Some([p.xy[0], p.xy[1], p.height_drawing(f)?])).into_iter().collect(),
-        EntityType::Polyline3D(p) => p.vertices.iter().map(|v| [v.position.x, v.position.y, v.position.z]).collect(),
-        EntityType::LwPolyline(l) if l.elevation != 0.0 || recorded_zero_contour(e) => l.vertices.iter().map(|v| [v.location.x, v.location.y, l.elevation]).collect(),
-        EntityType::Line(l) if (l.start.z != 0.0 || l.end.z != 0.0) && !super::landmeten::is_cross(e) => [l.start, l.end].map(|v| [v.x, v.y, v.z]).into(),
-        EntityType::Face3D(f) => [f.first_corner, f.second_corner, f.third_corner, f.fourth_corner].map(|v| [v.x, v.y, v.z]).into(),
-        _ => Vec::new(),
+type Counts = HashMap<Option<GroundClaim>, HashSet<[i64; 2]>>;
+
+#[derive(Default)]
+struct Selected<'a> {
+    points: Vec<P3>,
+    shots: observations::Shots<'a>,
+    counted: Counts,
+    zeros: std::collections::BTreeMap<&'a str, usize>,
+    invalid: usize,
+}
+
+impl Selected<'_> {
+    fn report(&self, zero: bool) -> String {
+        let mut report = String::new();
+        if self.invalid > 0 {
+            report += &tr_format!(" Onleesbare splines overgeslagen: {}.", " Skipped unreadable splines: {}.", self.invalid);
+        }
+        if !self.zeros.is_empty() {
+            let count = self.zeros.values().sum::<usize>();
+            let mut layers = self.zeros.iter().take(3).map(|(layer, n)| format!("{layer} ({n})")).collect::<Vec<_>>().join(", ");
+            if self.zeros.len() > 3 {
+                let more = self.zeros.len() - 3;
+                layers += &tr_format!(" en nog {more}", " and {more} more");
+            }
+            report += &if zero {
+                tr_format!(" Lijnen op Z=0 zonder vastgelegde hoogte meegenomen: {count}. Lagen: {layers}.", " Included {count} lines at Z=0 without a recorded height. Layers: {layers}.")
+            } else {
+                tr_format!(" Lijnen op Z=0 zonder vastgelegde hoogte overgeslagen: {count}. Lagen: {layers}. Selecteer de bedoelde lijnen met de andere hoogten en gebruik >CIV_TIN BRON=SELECTIE NULHOOGTE=JA.",
+                    " Skipped {count} lines at Z=0 without a recorded height. Layers: {layers}. Select the intended lines with the other heights and use >CIV_TIN BRON=SELECTIE ZEROHEIGHT=YES.")
+            };
+        }
+        report
     }
 }
 
-fn selection_source(doc: &CadDocument, selection: &HashSet<Handle>, f: f64, all_survey: bool) -> String {
-    use crate::lang::tr;
-    let mut counted: HashMap<Option<GroundClaim>, HashSet<[i64; 2]>> = HashMap::new();
-    for e in doc.model_space_entities().filter(|e| selection.contains(&e.common().handle)) {
-        let points = heights_in(e, f);
+fn drawn_vertices<T>(vertices: &[T], flags: impl Fn(&T) -> u8) -> impl Iterator<Item = &T> {
+    use ocs_plugin_api::host::codec::entities::VertexFlags;
+    let fitted = vertices.iter().any(|v| flags(v) & (VertexFlags::SPLINE_VERTEX.bits() | VertexFlags::EXTRA_VERTEX.bits()) != 0);
+    vertices.iter().filter(move |v| !fitted || flags(v) & VertexFlags::SPLINE_CONTROL.bits() == 0)
+}
+
+fn selected_heights<'a>(doc: &'a CadDocument, selection: &HashSet<Handle>, f: f64, options: &HeightOptions, references: &mut HeightReferences) -> Selected<'a> {
+    let mut out = Selected::default();
+    let mut entities: Vec<_> = doc.model_space_entities().filter(|e| selection.contains(&e.common().handle)).collect();
+    if options.survey_first() {
+        entities.sort_by_cached_key(|e| !crate::object_data::DrawingPoint::is_survey(e));
+    }
+    for e in entities {
+        let points: Vec<P3> = match e {
+            EntityType::Point(_) => {
+                let Some(p) = crate::object_data::DrawingPoint::read(e) else { continue };
+                let Some(z) = p.height_drawing(f) else { continue };
+                if p.survey {
+                    out.shots.add(out.points.len(), &p, e.common().handle);
+                }
+                vec![[p.xy[0], p.xy[1], z]]
+            }
+            EntityType::Polyline3D(p) => drawn_vertices(&p.vertices, |v| v.flags as u8).map(|v| [v.position.x, v.position.y, v.position.z]).collect(),
+            EntityType::LwPolyline(l) => {
+                let points = l.vertices.iter().map(|v| [v.location.x, v.location.y, l.elevation]).collect();
+                crate::geoexport::to_world(l.normal, points)
+            }
+            EntityType::Polyline2D(p) => {
+                let vertices: Vec<_> = drawn_vertices(&p.vertices, |v| v.flags.bits()).map(|v| ([v.location.x, v.location.y], v.bulge, if p.elevation != 0.0 { p.elevation } else { v.location.z })).collect();
+                let points = super::grading::chords(&vertices, p.flags.is_closed(), Some(0.01 * f));
+                crate::geoexport::to_world(p.normal, points)
+            }
+            EntityType::Spline(s) => match spline::samples(s, f) {
+                Some(points) => points,
+                None => {
+                    out.invalid += 1;
+                    continue;
+                }
+            },
+            EntityType::Line(l) if !super::landmeten::is_cross(e) => [l.start, l.end].map(|v| [v.x, v.y, v.z]).into(),
+            EntityType::Face3D(f) => [f.first_corner, f.second_corner, f.third_corner, f.fourth_corner].map(|v| [v.x, v.y, v.z]).into(),
+            _ => continue,
+        };
         if points.is_empty() {
             continue;
         }
+        if matches!(e, EntityType::LwPolyline(_) | EntityType::Polyline2D(_) | EntityType::Line(_) | EntityType::Spline(_))
+            && points.iter().all(|p| p[2] == 0.0) && !recorded_zero_contour(e) {
+            *out.zeros.entry(&e.common().layer).or_default() += 1;
+            if !options.zero {
+                continue;
+            }
+        }
+        references.include(e);
         let middle = [0, 1].map(|i| (points.iter().map(|p| p[i]).sum::<f64>() / points.len() as f64 / f * 1000.0).round() as i64);
-        counted.entry(GroundClaim::of_heights(e)).or_default().insert(middle);
+        out.counted.entry(GroundClaim::of_heights(e)).or_default().insert(middle);
+        out.points.extend(points);
     }
+    out
+}
+
+fn selection_source(selection: &HashSet<Handle>, counted: Counts, all_survey: bool, options: &HeightOptions) -> String {
     let label = if all_survey { tr("meetpunten in de tekening", "survey points in drawing") } else { tr("geselecteerde elementen", "selected objects") };
-    let source = format!("{} {}", selection.len(), label);
+    let mut source = format!("{} {}", selection.len(), label);
+    options.label(&mut source);
     let Some(claim) = [GroundClaim::MoreThanGround, GroundClaim::Unstated].into_iter().find(|c| counted.contains_key(&Some(*c))) else { return source };
     let kinds = [Some(GroundClaim::MoreThanGround), Some(GroundClaim::Unstated), Some(GroundClaim::Ground), None];
     let counts: Vec<String> = kinds.iter().filter_map(|kind| Some(format!("{} {}", counted.get(kind)?.len(), kind.map_or(tr("andere", "others"), GroundClaim::heights)))).collect();
     claim.after(format!("{source}: {}", counts.join(", ")))
-}
-
-fn points_from_in(doc: &CadDocument, selection: &HashSet<Handle>, f: f64, references: &mut HeightReferences) -> (Vec<P3>, usize) {
-    let mut out = Vec::new();
-    let mut skipped = 0;
-    for e in doc.model_space_entities() {
-        if !selection.contains(&e.common().handle) {
-            continue;
-        }
-        let points = heights_in(e, f);
-        if !points.is_empty() {
-            references.include(e);
-        } else if matches!(e, EntityType::LwPolyline(l) if l.elevation == 0.0 && is_contour(&l.common.layer)) {
-            skipped += 1;
-        }
-        out.extend(points);
-    }
-    (out, skipped)
 }
 
 const MAX_TRIANGLES: usize = 275_000;
@@ -626,14 +703,26 @@ fn bridged(points: &[P3], own: &crate::sources::heights::OwnCells, tin: &Tin, re
 }
 
 pub fn create(opt: &super::CivielOptions, source: TinSource, large: bool, choice: &super::levering::Choice, progress: &dyn Fn(String)) -> Result<String, String> {
+    create_with_heights(opt, source, large, choice, &HeightOptions::default(), progress)
+}
+
+pub fn create_with_heights(opt: &super::CivielOptions, source: TinSource, large: bool, choice: &super::levering::Choice, options: &HeightOptions, progress: &dyn Fn(String)) -> Result<String, String> {
+    let source = if options.zero {
+        match source {
+            TinSource::Auto | TinSource::Selection => TinSource::Selection,
+            _ => return Err(tr("NULHOOGTE=JA geldt alleen voor geselecteerde lijnen. Gebruik BRON=SELECTIE.", "ZEROHEIGHT=YES only applies to selected lines. Use BRON=SELECTIE.").into()),
+        }
+    } else {
+        source
+    };
     if let TinSource::Puntenwolk(v) = &source {
-        return super::puntenwolk::create_tin(opt, v, choice, progress);
+        return super::puntenwolk::create_tin(opt, v, choice, progress).map(|reply| reply + options.external_note());
     }
     let ctx = Ctx::new(opt)?;
     if let Some((site, wish)) = to_fetch(&ctx, opt, &source, large)? {
-        return crate::sources::heights::lay_with(opt, &site, wish, choice, progress);
+        return crate::sources::heights::lay_with(opt, &site, wish, choice, progress).map(|reply| reply + options.external_note());
     }
-    let made = made(&ctx, opt, source, None, progress)?.ok_or_else(nothing_inside)?;
+    let made = made(&ctx, opt, source, None, options, progress)?.ok_or_else(nothing_inside)?;
     let detail = made.detail;
     draw_made(&ctx, opt, vec![made], detail, choice, progress)
 }
@@ -664,7 +753,7 @@ pub(crate) fn create_adjoining(opt: &super::CivielOptions, pieces: Vec<Heights>,
     let mut all = Vec::with_capacity(of);
     let mut counted_from = None;
     for piece in pieces {
-        let piece = made(&ctx, opt, TinSource::Form(Box::new(piece)), counted_from, progress)?;
+        let piece = made(&ctx, opt, TinSource::Form(Box::new(piece)), counted_from, &HeightOptions::default(), progress)?;
         counted_from = counted_from.or(piece.as_ref().and_then(|piece| piece.counted_from));
         all.extend(piece);
     }
@@ -696,7 +785,7 @@ struct Made {
     systems: Vec<(&'static str, String)>,
 }
 
-fn made(ctx: &Ctx, opt: &super::CivielOptions, source: TinSource, counted_from: Option<XY>, progress: &dyn Fn(String)) -> Result<Option<Made>, String> {
+fn made(ctx: &Ctx, opt: &super::CivielOptions, source: TinSource, counted_from: Option<XY>, options: &HeightOptions, progress: &dyn Fn(String)) -> Result<Option<Made>, String> {
     let fetched = matches!(source, TinSource::Ahn | TinSource::Form(_));
     let doc = if fetched { ocs_plugin_api::host::codec::CadDocument::new() } else { super::document(&["punten"], &[])? };
     let mut sel: HashSet<Handle> = match &source {
@@ -718,10 +807,13 @@ fn made(ctx: &Ctx, opt: &super::CivielOptions, source: TinSource, counted_from: 
             .collect(),
         TinSource::Layer(name) => doc.model_space_entities().filter(|e| e.common().layer.eq_ignore_ascii_case(name)).map(|e| e.common().handle).collect(),
     };
+    if sel.is_empty() && matches!(source, TinSource::Selection | TinSource::Coded { selected: true, .. }) {
+        return Err(tr("Selecteer de objecten voor het terrein en voer CIV_TIN opnieuw uit.", "Select the objects for the terrain and run CIV_TIN again.").into());
+    }
     if sel.is_empty() && matches!(source, TinSource::Coded { .. }) {
         return Err(crate::lang::tr("geen meetpunten voor ROLLEN", "no survey points for ROLLEN").into());
     }
-    if sel.is_empty() && matches!(source, TinSource::Selection | TinSource::Points | TinSource::Layer(_)) {
+    if sel.is_empty() && matches!(source, TinSource::Points | TinSource::Layer(_)) {
         return Err(match source {
             TinSource::Points => tr("geen meetpunten (OG-HOOGTEPUNT) of breuklijnen in de tekening", "no survey points (OG-HOOGTEPUNT) or breaklines in the drawing").into(),
             TinSource::Layer(n) => tr_format!("niets op laag {n}", "nothing on layer {n}"),
@@ -800,30 +892,30 @@ fn made(ctx: &Ctx, opt: &super::CivielOptions, source: TinSource, counted_from: 
         if crate::settings::things() {
             claims = bron.source().claims_said();
         }
+        gaps.push_str(options.external_note());
         site_edge = crate::settings::things().then(|| bron.drawing_rect_of(area));
         let every = if detail.is_some() { crate::sources::detail::size(spacing) } else { format!("{spacing} m") };
         (pts, bron.source().claim().after(format!("{} {} {every}", bron.label(), crate::lang::tr("om de", "every"))), Some((bron.source().short().to_owned(), bron.attribution().to_owned(), bron.position())), bron.reference())
     } else {
         let mut references = HeightReferences::default();
-        let points = if let TinSource::Coded { roles, table, .. } = &source {
-            let input = roles::survey(&doc, &sel, ctx.f, &mut references, roles, table.as_deref())?;
+        let (points, counted) = if let TinSource::Coded { roles, table, .. } = &source {
+            let input = roles::survey(&doc, &sel, ctx.f, &mut references, roles, table.as_deref(), options)?;
             lines = input.lines;
             gaps = input.report;
-            input.points
+            (input.points, input.counted)
         } else {
-            let (points, skipped) = points_from_in(&doc, &sel, ctx.f, &mut references);
-            if skipped > 0 {
-                gaps = tr_format!(
-                    " Hoogtelijnen overgeslagen: {skipped}. Zonder vastgelegde hoogte kan Z=0 ook een vlakke lijn zijn. Lees het hoogteraster opnieuw in om echte nullijnen mee te nemen.",
-                    " Skipped {skipped} contours. Without a recorded height, Z=0 could be a flat drawing line. Import the height grid again to include genuine zero contours.",
-                );
-            }
-            points
+            let mut selected = selected_heights(&doc, &sel, ctx.f, options, &mut references);
+            gaps = selected.report(options.zero);
+            let report = selected.shots.resolve(&mut selected.points, ctx.f, options)
+                .map_err(|why| if gaps.is_empty() { why } else { format!("{why}\n{gaps}") })?;
+            gaps.push_str(&report);
+            (selected.points, selected.counted)
         };
-        let reference = references.for_calculation().map_err(|why| format!("{why}. {}", crate::lang::tr(
+        let reference = references.for_calculation().map_err(|why| format!("{why}. {}{gaps}", crate::lang::tr(
             "Selecteer punten met dezelfde hoogtereferentie.", "Select points with a common height reference.",
         )))?;
-        (points, selection_source(&doc, &sel, ctx.f, matches!(source, TinSource::Coded { selected: false, .. })), None, reference)
+        let label = selection_source(&sel, counted, matches!(source, TinSource::Coded { selected: false, .. }), options);
+        (points, label, None, reference)
     };
     progress(tr_format!("Driehoeken maken van {} punten…", "Making triangles from {} points…", points.len()));
     let max_edge = if sel.is_empty() { spacing * 3.0 } else { opt.max_edge } * ctx.f;
@@ -833,7 +925,13 @@ fn made(ctx: &Ctx, opt: &super::CivielOptions, source: TinSource, counted_from: 
         notes.extend(kept);
         tin
     } else if lines.is_empty() {
-        Tin::build(&points, max_edge, ctx.f).map_err(|why| format!("{why}{gaps}"))?
+        let mut conflicts = 0;
+        let result = Tin::build_counting(&points, max_edge, ctx.f, &mut conflicts);
+        if conflicts > 0 {
+            gaps += &tr_format!(" Punten op dezelfde plek die meer dan 5 cm afwijken van de eerste hoogte: {conflicts}. De eerste hoogte is gebruikt.",
+                " Points at the same position differing from the first height by more than 5 cm: {conflicts}. Used the first height.");
+        }
+        result.map_err(|why| format!("{why}{gaps}"))?
     } else {
         roles::constrained(&points, &lines, max_edge, ctx.f)?
     };
