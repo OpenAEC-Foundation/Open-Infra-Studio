@@ -79,7 +79,7 @@ fn personal_details(text: &str) -> bool {
         })
 }
 
-fn has_address(text: &str) -> bool {
+pub(crate) fn has_address(text: &str) -> bool {
     text.match_indices('@').any(|(at, _)| {
         if !text[..at].ends_with(|c: char| c.is_alphanumeric() || "_+-".contains(c)) { return false; }
         let domain = text[at + 1..].split(|c: char| !c.is_alphanumeric() && !".-".contains(c)).next().unwrap_or_default();

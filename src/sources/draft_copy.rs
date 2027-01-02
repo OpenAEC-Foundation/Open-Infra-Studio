@@ -176,7 +176,7 @@ pub fn refused() -> Option<http::Error> {
 }
 
 pub fn stop(error: &http::Error) {
-    if matches!(error.status, Some(403 | 500..=599)) {
+    if matches!(error.status, Some(403 | 502..=599)) {
         CURRENT.with_borrow_mut(|r| {
             if let Some(reading) = r {
                 reading.refused = Some(error.clone());

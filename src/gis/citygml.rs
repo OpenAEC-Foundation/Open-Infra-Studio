@@ -83,7 +83,7 @@ pub struct Wholes {
 impl Wholes {
     pub(super) fn interior(&mut self, kind: &str, id: &str) {
         self.interiors += 1;
-        if self.interior_names.len() < crate::sources::meaning::NAMED_AT_MOST {
+        if self.interior_names.len() < crate::sources::meaning::NAMED_AT_MOST && !crate::sources::columns::has_address(id) {
             self.interior_names.push(format!("{kind} {id}").trim_end().to_owned());
         }
     }

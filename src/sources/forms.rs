@@ -1574,13 +1574,16 @@ fn fetched(request: Request) -> Result<fetch::Delivery, Fault> {
 }
 
 pub(super) fn refused_at(spot: &recognise::Spot, fault: Fault) -> Failed {
-    let says = match fault {
-        Fault::Locked(says) => says,
-        Fault::NoSystem { says, places } => return Failed { data: json!({"places": places}), ..failed(says) },
-        fault => return failed(fault),
-    };
-    store::ask_for_key(&spot.url);
-    needs_key(&spot.url, Some(spot.clone()), Some(says))
+    match fault {
+        Fault::Locked(says) => locked_at(&spot.url, Some(spot.clone()), says),
+        Fault::NoSystem { says, places } => Failed { data: json!({"places": places}), ..failed(says) },
+        fault => failed(fault),
+    }
+}
+
+fn locked_at(address: &str, spot: Option<recognise::Spot>, says: String) -> Failed {
+    store::ask_for_key(address);
+    needs_key(address, spot, Some(says))
 }
 
 fn find(address: &str, search: Option<&str>, here: Option<Area>, by_a_person: bool) -> Result<Json, Failed> {
@@ -2124,9 +2127,12 @@ pub fn table_for_draft(address: &str, by_a_person: bool, cancelled: &dyn Fn() ->
         let mut answer = match answer {
             Ok(answer) => answer,
             Err(error) if recognise::asks_for_a_key(&error) => return Ok(None),
-            Err(error) if matches!(error.status, Some(400 | 405 | 406 | 422)) => return Ok(None),
+            Err(error) if recognise::may_still_be_a_service(&error) => return Ok(None),
             Err(error) => return Err(error.in_plain_words()),
         };
+        if recognise::lists_files(url, &http::decode_text(answer.body.clone())) {
+            return Ok(None);
+        }
         answer.body.truncate(HEAD);
         answer.body
     };
@@ -2138,7 +2144,10 @@ pub fn resume_sample(form: &Form, area: Area, cancelled: &dyn Fn() -> bool) -> R
     let mut copy = super::draft_copy::Draft::continuing(form);
     let layer = &form.layers.first().ok_or_else(|| tr("Kies eerst een laag.", "Choose a layer first.").to_owned())?.name;
     let key = store::key_for(form).released();
-    let delivery = fetched(Request { form, layer, together: &Together::default(), area: area.clone(), key: key.as_deref(), most: Some(sampled(form)), large: true, cancelled, progress: &|_| {} }).map_err(Fault::message)?;
+    let delivery = fetched(Request { form, layer, together: &Together::default(), area: area.clone(), key: key.as_deref(), most: Some(sampled(form)), large: true, cancelled, progress: &|_| {} }).map_err(|fault| match fault {
+        Fault::Locked(says) => locked_at(&form.url, None, says).message,
+        fault => fault.message(),
+    })?;
     if let Some(copy) = &mut copy {
         copy.named(form, &area, if delivery.complete { Some(delivery.features.len() as u64) } else { delivery.count });
     }

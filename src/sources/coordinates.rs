@@ -37,7 +37,7 @@ impl Coordinates {
             columns.push(Column { name: name.clone(), samples });
             indices.push(i);
         }
-        Some(Self::placed(columns, &indices, table.geographic, table.projected, area))
+        (columns.len() > 1).then(|| Self::placed(columns, &indices, table.geographic, table.projected, area))
     }
 
     pub fn of_places(places: &[[f64; 2]], area: &Area) -> Self {

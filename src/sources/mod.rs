@@ -19,7 +19,7 @@ mod image_draft;
 pub(crate) mod personal;
 mod remaining;
 pub mod window;
-mod columns;
+pub(crate) mod columns;
 mod coordinates;
 pub mod kind_help;
 pub mod measure;

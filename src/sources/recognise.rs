@@ -303,6 +303,15 @@ fn catalogue_behind(caller: &Caller, text: &str, spot: &Spot) -> Option<Catalogu
     catalogue::read(caller, address, &json).filter(Catalogue::says_where_files_lie)
 }
 
+pub(super) fn may_still_be_a_service(error: &http::Error) -> bool {
+    matches!(error.status, Some(400 | 405 | 406 | 422 | 500 | 501))
+}
+
+pub(super) fn lists_files(address: &str, table: &str) -> bool {
+    !table.lines().next().is_some_and(crate::gis::files::csv_with_coordinates)
+        && Shape::Csv.rows(table, address).is_ok_and(|rows| catalogue::index(address, Shape::Csv, &rows).is_some())
+}
+
 pub(super) fn carrying(caller: &Caller, address: &str, key: Option<&str>) -> Caller {
     caller.with_key(key.map(|k| http::Credential {
         name: KEY_NAME.into(),
@@ -322,7 +331,7 @@ fn asked(caller: &Caller, address: &str, key: Option<&str>) -> Found {
     let fetched = match caller.get_start(&asked, &[("Accept", ACCEPTED)], 8 << 20) {
         Ok(fetched) => fetched,
         Err(error) if asks_for_a_key(&error) => return Found::NeedsKey { spot: known(address, Some(&Answer { json: &Json::Null, text: "" })), refusal: Some(error.in_plain_words()) },
-        Err(error) if matches!(error.status, Some(400 | 405 | 406 | 422)) => {
+        Err(error) if may_still_be_a_service(&error) => {
             return by_capabilities(&caller, address).unwrap_or_else(|| refused(error));
         }
         Err(error) => return refused(error),

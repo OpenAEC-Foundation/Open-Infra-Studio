@@ -105,60 +105,99 @@ struct Interrupted {
     comes_back: bool,
 }
 
-static INTERRUPTED: Mutex<Option<Interrupted>> = Mutex::new(None);
+impl Interrupted {
+    fn belongs_to(&self, drawing: &bridge::Target) -> bool {
+        self.window.target.opened() == drawing.opened()
+    }
+}
+
+static INTERRUPTED: Mutex<Vec<Interrupted>> = Mutex::new(Vec::new());
+static ON_SCREEN: Mutex<Option<bridge::OpenedDrawing>> = Mutex::new(None);
+
+fn is_on_screen(drawing: &bridge::Target) -> bool {
+    ON_SCREEN.lock().unwrap().as_ref() == Some(&drawing.opened())
+}
 
 impl Drop for Opened {
     fn drop(&mut self) {
         let Some(window) = self.0.take() else { return };
-        *INTERRUPTED.lock().unwrap() = Some(Interrupted { window, comes_back: false });
-        std::thread::spawn(|| tell_what_it_waits_for(true));
+        let own = window.target.clone();
+        take_interrupted_in(&own);
+        INTERRUPTED.lock().unwrap().push(Interrupted { window, comes_back: false });
+        std::thread::spawn(move || tell_what_it_waits_for(Some(own)));
     }
 }
 
-fn interrupted_in() -> Option<bridge::Target> {
-    INTERRUPTED.lock().unwrap().as_ref().map(|interrupted| interrupted.window.target.clone())
+fn take_interrupted_in(drawing: &bridge::Target) -> Option<Window> {
+    let mut all = INTERRUPTED.lock().unwrap();
+    let at = all.iter().position(|this| this.belongs_to(drawing))?;
+    Some(all.remove(at).window)
 }
 
-fn tell_what_it_waits_for(just_interrupted: bool) {
+fn show_on_the_window(says: &str) -> bool {
+    bridge::panel_updated(title(), HashMap::from([("notice".into(), Value::Text(says.into()))]))
+}
+
+fn tell_what_it_waits_for(just_interrupted: Option<bridge::Target>) {
     static ONE_AFTER_THE_OTHER: Mutex<()> = Mutex::new(());
     let in_turn = ONE_AFTER_THE_OTHER.lock().unwrap();
-    let Some((own, front)) = interrupted_in().zip(bridge::in_front()) else { return };
-    if own.is_closed() {
-        let Some(Interrupted { window, .. }) = INTERRUPTED.lock().unwrap().take() else { return };
-        let says = its_drawing_is_closed(window.session.is_some());
-        return bridge::with_command_context(front, None, None, || {
-            bridge::panel_updated(title(), HashMap::from([("notice".into(), Value::Text(says.into()))]));
-            bridge::push_info(says);
+    let Some(front) = bridge::in_front() else { return };
+    let (closed, own) = {
+        let mut all = INTERRUPTED.lock().unwrap();
+        let (closed, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut *all).into_iter().partition(|this| this.window.target.is_closed());
+        *all = waiting;
+        let concerned = || all.iter().filter(|this| just_interrupted.as_ref().is_none_or(|just| this.belongs_to(just)));
+        let here = concerned().find(|this| this.belongs_to(&front));
+        (closed, here.or_else(|| concerned().find(|this| is_on_screen(&this.window.target))).map(|this| this.window.target.clone()))
+    };
+    if !closed.is_empty() {
+        bridge::with_command_context(front.clone(), None, None, || {
+            for Interrupted { window, .. } in closed {
+                let says = its_drawing_is_closed(window.session.is_some());
+                if is_on_screen(&window.target) {
+                    show_on_the_window(says);
+                }
+                bridge::push_info(says);
+            }
         });
     }
+    let Some(own) = own else { return };
     let here = own.opened() == front.opened();
-    let waits_for = if here { another_command().into() } else { belongs_to(&own) };
+    let waits_for = match (here, is_on_screen(&own)) {
+        (true, true) => another_command().into(),
+        (true, false) => another_window().into(),
+        (false, _) => belongs_to(&own),
+    };
     bridge::with_command_context(front, None, None, || {
-        let shown = bridge::panel_updated(title(), HashMap::from([("notice".into(), Value::Text(waits_for))]));
-        {
-            let mut interrupted = INTERRUPTED.lock().unwrap();
-            let Some(this) = interrupted.as_mut().filter(|this| this.window.target.opened() == own.opened()) else { return };
-            if just_interrupted && !shown {
-                *interrupted = None;
-                return;
+        let shown = show_on_the_window(&waits_for);
+        if !is_on_screen(&own) {
+            if !here {
+                show_on_the_window("");
             }
+        } else if !shown && just_interrupted.is_some_and(|this| this.opened() == own.opened()) {
+            take_interrupted_in(&own);
+            return;
+        }
+        {
+            let mut all = INTERRUPTED.lock().unwrap();
+            let Some(this) = all.iter_mut().find(|this| this.belongs_to(&own)) else { return };
             this.comes_back = true;
         }
         drop(in_turn);
-        if here {
-            let _ = bridge::run_unseen("REDRAW");
+        if here && bridge::run_unseen("REDRAW").is_err() && !shown {
+            bridge::push_info(&waits_for);
         }
     });
 }
 
 pub(crate) fn notice_of_the_host(host: &mut dyn HostApi, notification: &HostNotification) {
     match notification {
-        HostNotification::TabActivated { .. } | HostNotification::DocumentTabClosed { .. } if interrupted_in().is_some() => {
-            std::thread::spawn(|| tell_what_it_waits_for(false));
+        HostNotification::TabActivated { .. } | HostNotification::DocumentTabClosed { .. } if !INTERRUPTED.lock().unwrap().is_empty() => {
+            std::thread::spawn(|| tell_what_it_waits_for(None));
         }
         HostNotification::CommandStateChanged { tab_id, command: None } => {
-            let comes_back = INTERRUPTED.lock().unwrap().as_ref().is_some_and(|this| this.comes_back && this.window.target.tab_id == *tab_id);
-            if comes_back && interrupted_in().zip(bridge::in_front()).is_some_and(|(own, front)| own.opened() == front.opened()) {
+            let own = INTERRUPTED.lock().unwrap().iter().find(|this| this.comes_back && this.window.target.tab_id == *tab_id).map(|this| this.window.target.clone());
+            if own.zip(bridge::in_front()).is_some_and(|(own, front)| own.opened() == front.opened()) {
                 open(host);
             }
         }
@@ -170,6 +209,13 @@ fn another_command() -> &'static str {
     tr(
         "Een andere opdracht onderbrak dit venster. Klik op de blauwe knop om hier verder te gaan. Je antwoorden blijven bewaard.",
         "Another command interrupted this window. Click the blue button to carry on here. Your answers are kept.",
+    )
+}
+
+fn another_window() -> &'static str {
+    tr(
+        "Voor deze tekening staat nog een venster klaar, met je antwoorden. Kies Bron toevoegen om daarin verder te gaan.",
+        "A window for this drawing is still waiting, with your answers. Choose Add a source to carry on there.",
     )
 }
 
@@ -205,8 +251,11 @@ pub fn open(host: &mut dyn HostApi) {
     let Ok((target, site)) = bridge::active_project() else {
         return bridge::error(tr("De actieve tekening is nu niet te lezen.", "Cannot read the active drawing right now."));
     };
-    let interrupted = INTERRUPTED.lock().unwrap().take();
-    if let Some(Interrupted { window, .. }) = interrupted.filter(|this| this.window.target.opened() == target.opened()) {
+    if is_on_screen(&target) && bridge::a_command_of_ours_waits_in(target.tab_id) {
+        return;
+    }
+    *ON_SCREEN.lock().unwrap() = Some(target.opened());
+    if let Some(window) = take_interrupted_in(&target) {
         return bridge::start_interactive(host, Box::new(Opened(Some(Window { interrupted: true, ..window }))));
     }
     let mut drafts = store::listed()

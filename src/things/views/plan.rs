@@ -64,7 +64,6 @@ pub fn text(kind: &Kind, template: &str, value: &dyn Fn(&str) -> Value, language
             Value::Number(n) => across(n),
             Value::Elevation(e) => super::level(in_the_unit(e.metres()), language),
             Value::Text(t) => told.map_or_else(|| t.replace('_', " "), |p| p.text_name(&t, language)),
-            Value::Unknown(_) if matches!(name, "material" | "diameter") => String::new(),
             Value::Table(_) | Value::Unknown(_) => "?".into(),
         });
     }
