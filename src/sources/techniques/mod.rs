@@ -8,7 +8,7 @@ macro_rules! techniques {
     };
 }
 
-techniques!(ogcapi_features, arcgis_layer, wfs, socrata, opendatasoft, atom, wcs, parquet, cog, arcgis_image, height_tiles, wms, wmts, xyz, arcgis_map, area_in_address, overpass, points, file);
+techniques!(ogcapi_features, i3s, arcgis_layer, wfs, socrata, opendatasoft, atom, wcs, parquet, cog, arcgis_image, height_tiles, wms, wmts, xyz, arcgis_map, area_in_address, overpass, points, file);
 
 pub const POINTS: &str = "points";
 pub const AREA_IN_ADDRESS: &str = "area_in_address";
