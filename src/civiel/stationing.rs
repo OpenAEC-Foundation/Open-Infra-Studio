@@ -40,6 +40,7 @@ pub struct Stationing {
     drawn_length: f64,
     unit: f64,
     equations: Vec<Equation>,
+    of_another_line: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -99,20 +100,23 @@ impl From<f64> for Typed {
 
 impl Stationing {
     pub fn without_equations(start: f64) -> Stationing {
-        Stationing { name: String::new(), start, drawn_length: 0.0, unit: 1.0, equations: Vec::new() }
+        Stationing { name: String::new(), start, drawn_length: 0.0, unit: 1.0, equations: Vec::new(), of_another_line: false }
     }
 
     pub fn of_file(name: &str, start: f64, length: f64, equations: &[Equation]) -> Stationing {
-        Stationing { name: name.to_owned(), start, drawn_length: length, unit: 1.0, equations: equations.to_vec() }
+        Stationing { name: name.to_owned(), start, drawn_length: length, unit: 1.0, equations: equations.to_vec(), of_another_line: false }
     }
 
     pub fn of_section(doc: &CadDocument, frame: &EntityType, unit: f64, start: f64) -> Stationing {
-        as_profiel::recorded_line(doc, frame)
+        let stations = as_profiel::recorded_line(doc, frame)
             .or_else(|| as_profiel::line_by_name(doc, frame))
             .and_then(|axis| Alignment::from_entity(&axis))
-            .map(|axis| axis.stationing(unit))
-            .filter(Stationing::has_equations)
-            .unwrap_or_else(|| Stationing::without_equations(start))
+            .map(|axis| axis.stationing(unit));
+        match stations {
+            Some(stations) if stations.has_equations() => stations,
+            Some(Stationing { name, of_another_line, .. }) => Stationing { name, of_another_line, ..Stationing::without_equations(start) },
+            None => Stationing::without_equations(start),
+        }
     }
 
     pub fn has_equations(&self) -> bool {
@@ -202,6 +206,9 @@ impl Stationing {
         }
         let of_it = if self.name.is_empty() { tr("de as", "the alignment").to_owned() } else { self.name.clone() };
         let said = station(typed.number);
+        if self.of_another_line {
+            return Err(tr_format!("station {said} R{} is nu niet te vinden. {}", "station {said} R{} cannot be found now. {}", typed.region.unwrap_or(1), not_used(&self.name)));
+        }
         if self.equations.is_empty() {
             return Err(tr_format!("{said} R{}: {of_it} heeft geen stationssprongen, dus laat R weg", "{said} R{}: {of_it} has no station equations, so leave out R", typed.region.unwrap_or(1)));
         }
@@ -334,7 +341,7 @@ impl Alignment {
         if self.equations.of_another_line {
             api::add_note(NOT_USED, not_used(&self.name));
         }
-        Stationing { name: self.name.clone(), start: self.start, drawn_length: self.length(), unit, equations: self.equations.list.clone() }
+        Stationing { name: self.name.clone(), start: self.start, drawn_length: self.length(), unit, equations: self.equations.list.clone(), of_another_line: self.equations.of_another_line }
     }
 }
 

@@ -644,11 +644,20 @@ fn station_equation(e: roxmltree::Node, start: f64, unit: f64) -> Result<(Equati
     Ok((Equation { s: needed("staInternal")? - start, ahead: needed("staAhead")?, down }, number_attr(e, "staBack", unit)?))
 }
 
-fn equations_of(al: roxmltree::Node, name: &str, [start, length]: [f64; 2], unit: f64) -> Result<Vec<Equation>, String> {
+fn equations_of(al: roxmltree::Node, name: &str, [start, length]: [f64; 2], joints: &[Joint], unit: f64) -> Result<Vec<Equation>, String> {
     const SAME_STATION: f64 = 0.01;
     let mut read = children(al, "StaEquation").map(|e| station_equation(e, start, unit)).collect::<Result<Vec<_>, _>>()?;
     read.sort_by(|a, b| a.0.s.total_cmp(&b.0.s));
     let equations: Vec<Equation> = read.iter().map(|(equation, _)| *equation).collect();
+    let filled_before = |s: f64| joints.iter().fold(0.0, |filled, joint| if joint.station - start - filled <= s + JOINED { filled + joint.gap } else { filled });
+    if let Some((after, missing)) = equations.iter().map(|one| (one, filled_before(one.s))).find(|(_, missing)| *missing > SAME_STATION) {
+        return Err(trf!(
+            "vóór staInternal {} ontbreekt {} m van de lijn. Een rechte vult dat gat, en het bestand zegt niet of de stations die meters meetellen",
+            "before staInternal {} the line misses {} m. A straight line fills that gap, and the file does not say whether the stations count those metres",
+            super::station(start + after.s),
+            n4(missing).with_decimal_mark()
+        ));
+    }
     if let Some(outside) = equations.iter().find(|one| one.s < 0.0 || one.s > length - JOINED) {
         return Err(trf!("staInternal {} ligt niet op de as", "staInternal {} is not on the alignment", super::station(start + outside.s)));
     }
@@ -933,7 +942,8 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
         let start = number_attr(al, "staStart", unit)?.unwrap_or(0.0);
         out.warnings.extend(left_out_of(al, geom).into_iter().map(|what| trf!("as {}: {}", "alignment {}: {}", name, what)));
         let along: f64 = segs.iter().map(Seg::length).sum();
-        let equations = equations_of(al, &name, [start, along], unit).unwrap_or_else(|why| {
+        let joints = joints_in(&segs, start, rounding);
+        let equations = equations_of(al, &name, [start, along], &joints, unit).unwrap_or_else(|why| {
             out.warnings.push(trf!(
                 "as {}: stationssprongen niet gebruikt, de stations tellen door vanaf het begin: {}",
                 "alignment {}: station equations not used, the stations count on from the start: {}",
@@ -960,7 +970,6 @@ pub fn parse(text: &str) -> Result<LandXml, String> {
                 first_few(&turned_one_way.iter().map(|along| stations.shown(*along)).collect::<Vec<_>>(), ", ")
             ));
         }
-        let joints = joints_in(&segs, start, rounding);
         let against: Vec<String> = joints.iter().filter(|joint| joint.turns_against).map(|joint| stations.shown_at(joint.station)).collect();
         if !against.is_empty() {
             out.warnings.push(trf!(
