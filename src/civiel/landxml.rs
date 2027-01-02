@@ -296,10 +296,10 @@ fn carried(seg: &Seg, place: &dyn Fn(XY) -> Result<XY, String>) -> Result<Seg, S
     })
 }
 
-pub(crate) fn alignment_placed_by(e: &EntityType, f: f64, place: &dyn Fn(XY) -> Result<XY, String>) -> Result<EntityType, String> {
+pub(crate) fn alignment_placed_by(e: &EntityType, drawn_in: f64, f: f64, place: &dyn Fn(XY) -> Result<XY, String>) -> Result<EntityType, String> {
     let (EntityType::LwPolyline(drawn), Some(was)) = (e, Alignment::from_entity(e)) else { return Err(crate::lang::tr("geen as", "no alignment").into()) };
     let segs = was.segs.iter().map(|seg| carried(seg, place)).collect::<Result<Vec<_>, _>>()?;
-    let lengths: Vec<[f64; 2]> = was.segs.iter().zip(&segs).map(|(was, is)| [was.length() / f, is.length() / f]).collect();
+    let lengths: Vec<[f64; 2]> = was.segs.iter().zip(&segs).map(|(was, is)| [was.length() / drawn_in, is.length() / f]).collect();
     let mut al = Alignment { segs, ..was };
     for equation in &mut al.equations.list {
         equation.s = along_the_new_line(&lengths, equation.s);

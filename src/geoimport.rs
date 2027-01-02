@@ -758,15 +758,16 @@ struct Builder<'a> {
 impl Builder<'_> {
     fn alignment_with_its_records(&self, e: &EntityType, shape_crs: &str) -> Option<EntityType> {
         let EntityType::LwPolyline(line) = e else { return None };
-        crate::civiel::herkomst::axis_on_any_layer(e).filter(|_| !self.exact)?;
-        let own = Site { crs: shape_crs.to_owned(), crs_proj4: String::new(), absolute: true, drawing_scale: None, ..self.site.clone() };
+        let Frame { site, unit_factor: drawn_in } = self.from?;
+        crate::civiel::herkomst::axis_on_any_layer(e).filter(|_| !self.exact || self.f != *drawn_in)?;
+        let own = Site { crs: shape_crs.to_owned(), ..site.clone() };
         let mut as_exported = line.clone();
         for vertex in &mut as_exported.vertices {
             let at = self.back.xy(self.site.from_drawing([vertex.location.x, vertex.location.y], self.f)).ok()?;
-            [vertex.location.x, vertex.location.y] = own.to_drawing(at, self.f);
+            [vertex.location.x, vertex.location.y] = own.to_drawing(at, *drawn_in);
         }
-        let place = |p: [f64; 2]| self.shift.xy(own.from_drawing(p, self.f)).map(|q| self.site.to_drawing(q, self.f));
-        crate::civiel::landxml::alignment_placed_by(&EntityType::LwPolyline(as_exported), self.f, &place).ok()
+        let place = |p: [f64; 2]| self.shift.xy(own.from_drawing(p, *drawn_in)).map(|q| self.site.to_drawing(q, self.f));
+        crate::civiel::landxml::alignment_placed_by(&EntityType::LwPolyline(as_exported), *drawn_in, self.f, &place).ok()
     }
 
     fn prop(&self, k: &str) -> Option<&str> {

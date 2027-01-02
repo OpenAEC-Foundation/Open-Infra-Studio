@@ -760,7 +760,7 @@ pub(crate) fn brought_into_the_project(doc: &CadDocument, site: &Site, unit_fact
         let alignments: Vec<Handle> = handles.iter().copied().filter(|h| doc.get_entity(*h).is_some_and(|e| crate::civiel::herkomst::axis_on_any_layer(e).is_some())).collect();
         for handle in alignments {
             handles.remove(&handle);
-            match crate::civiel::landxml::alignment_placed_by(&doc.get_entity(handle).unwrap().clone(), f, &place) {
+            match crate::civiel::landxml::alignment_placed_by(&doc.get_entity(handle).unwrap().clone(), f, f, &place) {
                 Ok(mut placed) => {
                     crate::civiel::herkomst::now_in_the_project(&mut placed, site);
                     brought.doc.get_entity_mut(handle).map(|drawn| *drawn = placed);
