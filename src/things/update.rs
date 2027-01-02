@@ -1131,6 +1131,14 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                     Moved::Reshaped(u) => Moved::Reshaped(u * metres_per_unit),
                 });
             }
+            if form.technique == "i3s" && nameless_without_position {
+                let before = c.pairs.len();
+                c.pairs.retain(|(_, _, d)| d.moved.is_none() && !d.model);
+                notes.push(format!("{form_id} · {layer} · {}: {}. {}", tr("Vormwijzigingen uitgesteld", "Shape changes deferred"), before - c.pairs.len(), tr(
+                    "Niet alle delen zijn aan een gebouw toe te wijzen. Ook echte wijzigingen in deze laag kunnen daardoor wachten. Probeer het later opnieuw met de volledige levering.",
+                    "Some parts cannot be assigned to a building. This may also delay genuine changes in this layer. Try again later with the complete delivery."
+                )));
+            }
             const TOO_FEW_TO_TELL: usize = 3;
             let is_far = |d: &Difference| matches!(d.moved, Some(Moved::By(m) | Moved::Reshaped(m)) if m > 100.0);
             let far: Vec<_> = c.pairs.iter().filter(|(_, _, d)| is_far(d)).map(|(i, j, _)| (compare::anchor(&old_list[*i].supplied.shape), compare::anchor(&news[*j].shape))).collect();

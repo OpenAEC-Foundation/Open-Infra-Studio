@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -727,7 +727,7 @@ struct Selection {
     objects: BTreeMap<String, Object>,
     wanted: HashSet<u64>,
     meshes: Vec<Mesh>,
-    incomplete: BTreeSet<String>,
+    incomplete: BTreeMap<String, Option<u64>>,
     uncertain: Vec<(Json, usize)>,
 }
 
@@ -871,7 +871,7 @@ impl Selection {
                             Some(id) => format!("{}{id}", layer.prefix),
                             None => format!("{}{}/{}", layer.prefix, mesh.node, f.id),
                         };
-                        self.incomplete.insert(key);
+                        self.incomplete.insert(key, object_id);
                         return None;
                     }
                     if !f.touches && !(across && self.wanted.contains(&f.id)) {
@@ -1148,7 +1148,7 @@ impl Selection {
                 let Some(bounds) = object.search_bounds(self.margin) else { continue };
                 for (node, _) in &self.uncertain {
                     if self.center(node, bounds)?.is_some() {
-                        self.incomplete.insert(key.clone());
+                        self.incomplete.entry(key.clone()).or_insert(None);
                         break;
                     }
                 }
@@ -1158,8 +1158,15 @@ impl Selection {
         }
         if !self.incomplete.is_empty() {
             let count = self.incomplete.len();
-            reading.nowhere.unread(count as u64);
-            let examples = self.incomplete.iter().take(crate::sources::meaning::NAMED_AT_MOST).cloned().collect::<Vec<_>>();
+            for id in self.incomplete.values() {
+                if let (Some(name), Some(id)) = (&layer.oid, id) {
+                    let feature = serde_json::json!({"properties": {(name): id}});
+                    reading.nowhere.see(reading.server, &feature, None);
+                } else {
+                    reading.nowhere.unread(1);
+                }
+            }
+            let examples = self.incomplete.keys().take(crate::sources::meaning::NAMED_AT_MOST).cloned().collect::<Vec<_>>();
             let names = crate::sources::meaning::some_of(&examples, count);
             reading.omissions.add(format!("{} · {names}", tr("Onvolledige objecten in hun geheel overgeslagen", "Incomplete objects skipped in full")), count);
             self.objects.retain(|key, object| {
@@ -1167,7 +1174,7 @@ impl Selection {
                     return true;
                 }
                 let id = layer.oid.as_ref().and_then(|name| object.attributes.get(name)).and_then(Json::as_u64);
-                !self.incomplete.contains(key) && !id.is_some_and(|id| self.incomplete.contains(&format!("{}{id}", layer.prefix)))
+                !self.incomplete.contains_key(key) && !id.is_some_and(|id| self.incomplete.contains_key(&format!("{}{id}", layer.prefix)))
             });
             self.incomplete.clear();
         }
