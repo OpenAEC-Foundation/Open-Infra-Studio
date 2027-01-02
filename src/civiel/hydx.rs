@@ -135,7 +135,7 @@ pub fn tables(nets: &[&Net], rd: &dyn Fn(Metric) -> Result<XY, String>, date: &s
                 sewage(l.stelsel),
                 pro,
                 if l.bestaand { "ACT" } else { "ONT" },
-                field(&(if l.stelsel.is_given() { l.label() } else { format!("{} {} {}", l.label(), l.gwsw_soort(), l.stelsel.told()) } + estimated)),
+                field(&(if l.gwsw_soort() == l.stelsel.gwsw_leiding() && !sewage(l.stelsel).is_empty() { l.label() } else { format!("{} {} {}", l.label(), l.gwsw_soort(), l.stelsel.told()) } + estimated)),
             ));
         }
     }

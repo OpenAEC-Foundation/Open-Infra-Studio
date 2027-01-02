@@ -30,7 +30,7 @@ pub fn told((nl, en): (&'static str, &'static str)) -> &'static str {
 }
 
 fn stated_system(word: &str) -> Option<&'static str> {
-    let word = word.to_ascii_lowercase();
+    let word = term_of(word).to_ascii_lowercase();
     let says = |parts: &[&str]| parts.iter().any(|p| word.contains(p));
     Some(match () {
         _ if says(&["drain", "dt_riool"]) => "DRAINAGE",
