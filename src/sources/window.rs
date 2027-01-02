@@ -505,7 +505,8 @@ impl Window {
                 self.input.layers.clear();
                 return Ok(self.replace());
             }
-            if let Some(points) = &mut self.input.coordinates {
+            let asks_for_a_layer = self.input.asks_for_a_layer();
+            if let Some(points) = self.input.coordinates.as_mut().filter(|_| !asks_for_a_layer) {
                 if !submit {
                     let Some(site) = &self.site else { return Ok(Act::None) };
                     if matches!(event.control_id.as_str(), "system" | "reading") {
@@ -699,6 +700,10 @@ fn problem(why: &str) -> String {
 }
 
 impl Input {
+    fn asks_for_a_layer(&self) -> bool {
+        !self.layers.is_empty() && self.coordinates.as_ref().is_none_or(Coordinates::names_files)
+    }
+
     fn read(&mut self, values: &Values) {
         if let Some(Value::FilePath(path)) = values.get("address") {
             if self.address != path.trim() {

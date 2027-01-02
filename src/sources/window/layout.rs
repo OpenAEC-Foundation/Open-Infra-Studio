@@ -153,10 +153,7 @@ impl Window {
                 .with_control(Control::Sketch { id: "site".into(), width: 272., height: 202., items: vec![] })
                 .hidden("site");
         }
-        if let Some(points) = &self.input.coordinates {
-            return position::layout(d, points, site);
-        }
-        if !self.input.layers.is_empty() {
+        if self.input.asks_for_a_layer() {
             return d
                 .with_control(button("back", tr("Terug", "Back")))
                 .with_control(heading(tr("Deze bron heeft meerdere lagen.", "This source has several layers.")))
@@ -169,6 +166,9 @@ impl Window {
                     height: Some(210.),
                 })
                 .with_control(label("notice", ""));
+        }
+        if let Some(points) = &self.input.coordinates {
+            return position::layout(d, points, site);
         }
         let mut d = d
             .with_control(heading(tr("Waar staat de bron?", "Where is the source?")))

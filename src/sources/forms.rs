@@ -1561,18 +1561,14 @@ fn needs_key(address: &str, spot: Option<recognise::Spot>, refusal: Option<Strin
     }
 }
 
-pub(super) fn with_a_key_once_refused<T>(spot: &recognise::Spot, form: &mut Form, ask: impl Fn(&Form, Option<&str>) -> Result<T, Fault>) -> Result<T, Fault> {
-    with_a_key_once_refused_at(&spot.url, spot.technique, form, ask)
-}
-
-fn with_a_key_once_refused_at<T>(url: &str, technique: &str, form: &mut Form, ask: impl Fn(&Form, Option<&str>) -> Result<T, Fault>) -> Result<T, Fault> {
-    let saved = store::key_at(url);
+pub(super) fn with_a_key_once_refused<T>(form: &mut Form, ask: impl Fn(&Form, Option<&str>) -> Result<T, Fault>) -> Result<T, Fault> {
+    let saved = store::key_for(form).released();
     let answer = ask(form, saved.as_deref());
     if form.key.is_some() || saved.is_none() || !matches!(answer, Err(Fault::Locked(_))) {
         return answer;
     }
-    let keyed = Form { key: Some(keyed_as(technique)?), ..form.clone() };
-    let answer = ask(&keyed, saved.as_deref())?;
+    let keyed = Form { key: Some(keyed_as(&form.technique)?), ..form.clone() };
+    let answer = ask(&keyed, store::key_for(&keyed).released().as_deref())?;
     form.key = keyed.key;
     Ok(answer)
 }
@@ -1582,7 +1578,7 @@ pub(super) fn column_sample(form: &Form, sample: &Sample, field: &str) -> Result
     let source = Form { meaning: None, ..form.clone() };
     let layer = source.layers.first().ok_or_else(|| tr("Kies eerst een laag.", "Choose a layer first.").to_owned())?;
     let area = Area { bbox: sample.area, crs: sample.crs.clone() };
-    let key = store::key_at(&source.url);
+    let key = store::key_for(&source).released();
     let server = Server::new(&source, layer, key.as_deref(), &|| false).within(Some(area.clone()));
     let described = server.describe().map_err(|f| f.says())?;
     let column = described.fields.into_iter().find(|f| f.name == field).unwrap_or_else(|| Field { name: field.into(), ..Field::default() });
@@ -1644,8 +1640,8 @@ fn find(address: &str, search: Option<&str>, here: Option<Area>, by_a_person: bo
     let layer = form::Layer { name: spot.layer.clone().unwrap_or_default(), ..form::Layer::default() };
     form.layers = vec![layer.clone()];
     let technique = techniques::find(spot.technique).map_err(failed)?;
-    form.answer = with_a_key_once_refused(&spot, &mut form, |form, key| technique.answered(&Server::new(form, &layer, key, &|| false), address)).map_err(|fault| refused_at(&spot, fault))?;
-    let offered = with_a_key_once_refused(&spot, &mut form, |form, key| Server::new(form, &layer, key, &|| false).within(here.clone()).offer(here.as_ref())).map_err(|fault| refused_at(&spot, fault))?;
+    form.answer = with_a_key_once_refused(&mut form, |form, key| technique.answered(&Server::new(form, &layer, key, &|| false), address)).map_err(|fault| refused_at(&spot, fault))?;
+    let offered = with_a_key_once_refused(&mut form, |form, key| Server::new(form, &layer, key, &|| false).within(here.clone()).offer(here.as_ref())).map_err(|fault| refused_at(&spot, fault))?;
     let words = words_of(search);
     let all = offered.len();
     let offered: Vec<Offered> = offered.into_iter().filter(|o| {
@@ -1663,7 +1659,7 @@ fn find(address: &str, search: Option<&str>, here: Option<Area>, by_a_person: bo
         let Some(area) = here.clone().filter(|_| matched <= COUNTED || spot.layer.as_deref() == Some(o.name.as_str())) else { return Json::Null };
         let mut probe = form.clone();
         probe.layers = vec![form::Layer { name: o.name.clone(), ..form::Layer::default() }];
-        match with_a_key_once_refused(&spot, &mut probe, |form, key| fetched(Request { form, layer: &o.name, together: &Together::default(), area: area.clone(), key, most: Some(COUNT_UP_TO), large: true, cancelled: &|| false, progress: &|_| {} })) {
+        match with_a_key_once_refused(&mut probe, |form, key| fetched(Request { form, layer: &o.name, together: &Together::default(), area: area.clone(), key, most: Some(COUNT_UP_TO), large: true, cancelled: &|| false, progress: &|_| {} })) {
             Ok(d) if d.features.len() as u64 >= COUNT_UP_TO => json!(format!("{COUNT_UP_TO}+")),
             Ok(d) => json!(d.features.len()),
             Err(e) => json!(format!("? {e}")),
@@ -2137,6 +2133,12 @@ pub struct Table {
     pub lists_files: bool,
 }
 
+impl Table {
+    fn has_the_column(&self, name: &str) -> bool {
+        crate::gis::files::point_columns(&self.text).is_some_and(|table| table.columns.iter().any(|column| column.eq_ignore_ascii_case(name)))
+    }
+}
+
 pub fn table_for_draft(address: &str, by_a_person: bool, cancelled: &dyn Fn() -> bool) -> Result<Option<Table>, String> {
     use std::io::Read;
     const HEAD: usize = 128 << 10;
@@ -2185,9 +2187,9 @@ pub fn table_for_draft(address: &str, by_a_person: bool, cancelled: &dyn Fn() ->
 pub fn resume_sample(form: &mut Form, area: Area, cancelled: &dyn Fn() -> bool) -> Result<(fetch::Delivery, Option<u64>), String> {
     let mut copy = super::draft_copy::Draft::continuing(form);
     let layer = form.layers.first().ok_or_else(|| tr("Kies eerst een laag.", "Choose a layer first.").to_owned())?.name.clone();
-    let (url, technique, was_open) = (form.url.clone(), form.technique.clone(), form.key.is_none());
-    let delivery = with_a_key_once_refused_at(&url, &technique, form, |form, key| fetched(Request { form, layer: &layer, together: &Together::default(), area: area.clone(), key, most: Some(sampled(form)), large: true, cancelled, progress: &|_| {} })).map_err(|fault| match fault {
-        Fault::Locked(says) => locked_at(&url, None, says).message,
+    let was_open = form.key.is_none();
+    let delivery = with_a_key_once_refused(form, |form, key| fetched(Request { form, layer: &layer, together: &Together::default(), area: area.clone(), key, most: Some(sampled(form)), large: true, cancelled, progress: &|_| {} })).map_err(|fault| match fault {
+        Fault::Locked(says) => locked_at(&form.url, None, says).message,
         fault => fault.message(),
     })?;
     if was_open && form.key.is_some() {
@@ -2224,9 +2226,9 @@ pub(super) fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, can
     let asking = |address: &str| typed(address, by_a_person).map(|up_to| Caller::no_nearer_than(up_to).guessing());
     let caller = asking(address)?;
     let by = args.str("BY").map(str::trim).filter(|b| !b.is_empty());
-    let holds_points = args.str("X").is_some();
+    let holds_points = |address: &str| args.str("X").is_some_and(|x| matches!(table_for_draft(address, by_a_person, cancelled), Ok(Some(table)) if table.has_the_column(x)));
     let recognised = |address: &str| match recognise::recognise(&caller, address) {
-        Found::Recognised(spot) if holds_points && spot.is_a_table_of_files() => Found::Recognised(recognise::Spot { technique: "file", url: spot.url, ..Default::default() }),
+        Found::Recognised(spot) if spot.is_a_table_of_files() && holds_points(address) => Found::Recognised(recognise::Spot { technique: "file", url: spot.url, ..Default::default() }),
         found => found,
     };
     let mut dataset = match args.str("DATASET") {
@@ -2273,7 +2275,7 @@ pub(super) fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, can
     if spot.technique == "arcgis_layer" && spot.url.to_ascii_lowercase().ends_with("/mapserver") && spot.layer.is_none() && args.str("KIND").is_none() && args.str("LAYER").is_none() {
         let mut candidate = draft::start(&spot, up_to);
         let unnamed = form::Layer::default();
-        let layers = with_a_key_once_refused(&spot, &mut candidate, |form, key| Server::new(form, &unnamed, key, cancelled).offer(None)).map_err(|fault| refused_at(&spot, fault))?;
+        let layers = with_a_key_once_refused(&mut candidate, |form, key| Server::new(form, &unnamed, key, cancelled).offer(None)).map_err(|fault| refused_at(&spot, fault))?;
         if layers.is_empty() {
             spot.technique = "arcgis_map";
         }
@@ -2314,8 +2316,8 @@ pub(super) fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, can
     };
     form.layers = vec![form::Layer { name: layer_name.clone(), ..form::Layer::default() }];
     ground_draft::ask_about_files(&mut form, &spot);
-    form.answer = with_a_key_once_refused(&spot, &mut form, |form, key| technique.answered(&Server::new(form, &form.layers[0], key, cancelled), address)).map_err(|fault| refused_at(&spot, fault))?;
-    let described = with_a_key_once_refused(&spot, &mut form, |form, key| Server::new(form, &form.layers[0], key, cancelled).within(given.clone().or(here.clone())).describe()).map_err(|fault| refused_at(&spot, fault))?;
+    form.answer = with_a_key_once_refused(&mut form, |form, key| technique.answered(&Server::new(form, &form.layers[0], key, cancelled), address)).map_err(|fault| refused_at(&spot, fault))?;
+    let described = with_a_key_once_refused(&mut form, |form, key| Server::new(form, &form.layers[0], key, cancelled).within(given.clone().or(here.clone())).describe()).map_err(|fault| refused_at(&spot, fault))?;
     draft::choose_layer(&mut form, &described, here.as_ref());
     form.id = match args.str("FORM") {
         Some(id) if store::is_shipped(id) => return Err(failed(format!("{id} · {} FORM={}", tr("deze bron zit al in het programma; geef het nieuwe formulier een eigen naam, bijvoorbeeld", "this source already comes with the program; give the new form a name of its own, such as"), store::free(id)))),
@@ -2342,7 +2344,7 @@ pub(super) fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, can
         Some(area) => area,
         None => here.clone().or_else(|| around(described.objects_in)).or_else(|| middle_of(described.extent)).ok_or_else(|| failed(tr("Geen gebied: geef AREA=…, of zet de locatie van de tekening.", "No area: give AREA=…, or set the drawing's location.")))?,
     };
-    let mut delivery = with_a_key_once_refused(&spot, &mut form, |form, key| fetched(Request { form, layer: &layer_name, together: &Together::default(), area: area.clone(), key, most: Some(sampled(form)), large: true, cancelled, progress: &|_| {} })).map_err(|fault| refused_at(&spot, fault))?;
+    let mut delivery = with_a_key_once_refused(&mut form, |form, key| fetched(Request { form, layer: &layer_name, together: &Together::default(), area: area.clone(), key, most: Some(sampled(form)), large: true, cancelled, progress: &|_| {} })).map_err(|fault| refused_at(&spot, fault))?;
     let key = store::key_at(&spot.url);
     if let Some((grid, sharper)) = draft::written_sharper(Request { form: &form, layer: &layer_name, together: &Together::default(), area: area.clone(), key: key.as_deref(), most: Some(sampled(&form)), large: true, cancelled, progress: &|_| {} }, &delivery) {
         form.request_crs = Some(grid);
@@ -2445,10 +2447,10 @@ impl Index<'_> {
         };
         form.layers = vec![form::Layer { name: layer.clone(), ..form::Layer::default() }];
         let looked_in = given.clone().or_else(|| here.clone());
-        let described = with_a_key_once_refused(spot, &mut form, |form, key| Server::new(form, &form.layers[0], key, cancelled).within(looked_in.clone()).describe()).map_err(|fault| refused_at(spot, fault))?;
+        let described = with_a_key_once_refused(&mut form, |form, key| Server::new(form, &form.layers[0], key, cancelled).within(looked_in.clone()).describe()).map_err(|fault| refused_at(spot, fault))?;
         let somewhere = [around(described.objects_in), middle_of(described.extent)].into_iter().flatten().filter(|_| given.is_none());
         for area in looked_in.into_iter().chain(somewhere) {
-            let sample = with_a_key_once_refused(spot, &mut form, |form, key| fetched(Request { form, layer: &layer, together: &Together::default(), area: area.clone(), key, most: Some(LOOKED_AT), large: true, cancelled, progress: &|_| {} })).map_err(|fault| refused_at(spot, fault))?;
+            let sample = with_a_key_once_refused(&mut form, |form, key| fetched(Request { form, layer: &layer, together: &Together::default(), area: area.clone(), key, most: Some(LOOKED_AT), large: true, cancelled, progress: &|_| {} })).map_err(|fault| refused_at(spot, fault))?;
             let rows: Vec<&Json> = sample.features.iter().map(|feature| &feature["properties"]).collect();
             if rows.is_empty() {
                 continue;
@@ -2470,7 +2472,7 @@ impl Index<'_> {
 
 fn only_layer(spot: &recognise::Spot, form: &mut Form, here: Option<&Area>, cancelled: &dyn Fn() -> bool) -> Result<String, Failed> {
     let unnamed = form::Layer::default();
-    let offered = with_a_key_once_refused(spot, form, |form, key| Server::new(form, &unnamed, key, cancelled).within(here.cloned()).offer(here)).map_err(|fault| refused_at(spot, fault))?;
+    let offered = with_a_key_once_refused(form, |form, key| Server::new(form, &unnamed, key, cancelled).within(here.cloned()).offer(here)).map_err(|fault| refused_at(spot, fault))?;
     match offered.as_slice() {
         [] => Err(failed(tr("Geen lagen gevonden. Controleer het gebied of geef het adres van een laag met GIS_FORM_DRAFT ADDRESS=…", "No layers found. Check the area or give the address of a layer using GIS_FORM_DRAFT ADDRESS=…"))),
         [only] => Ok(only.name.clone()),
