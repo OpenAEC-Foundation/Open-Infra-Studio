@@ -217,7 +217,8 @@ fn without_its_id(mut feature: Json) -> Json {
 }
 
 pub(crate) fn content(form: &Form, layer: &str, feature: &Json) -> u64 {
-    let supplied = without_results(feature.clone(), form.meaning(layer));
+    let mut supplied = without_results(feature.clone(), form.meaning(layer));
+    supplied.as_object_mut().map(|row| row.remove(people::LEFT_OUT_HERE));
     let text = if form.has_passing_ids(layer) { without_its_id(supplied) } else { supplied }.to_string();
     hash_of(&text)
 }
@@ -759,7 +760,8 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         let measured = crate::sources::series::gather(&fetch_request(), &mut delivery.features, None)?;
         progress(format!("{called}: {} {}", delivery.features.len(), tr("objecten ontvangen, omzetten naar de tekening…", "objects received, turning them into drawing objects…")));
         let read = Instant::now();
-        let omitted = people::leave_out(&request.form, layer, &mut delivery.features);
+        people::leave_out(&request.form, layer, &mut delivery.features);
+        let omitted = people::said_left_out(&request.form, layer, &delivery.features);
         if !omitted.is_empty() { report["omitted_values"] = json!(omitted); }
         let outcome = meaning::objects(&request.form, layer, &request.form.kinds, &delivery.features)?;
         let mut left_out: Vec<String> = Vec::new();

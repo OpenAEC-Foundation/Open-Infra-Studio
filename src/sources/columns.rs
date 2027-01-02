@@ -817,7 +817,7 @@ pub(super) fn read_selected(form: &mut form::Form, field: &str, as_status: bool)
     let Some(area) = &form.draft_sample else { return Ok(()) };
     let (column, mut sample) = super::forms::column_sample(form, area, field)?;
     if private(&column, &sample) { return Err(super::personal::private_column(field)); }
-    people::hide_phones_and_names(&mut sample);
+    people::hide(&mut sample);
     let number = form.draft_columns.get(field).and_then(|c| c.number);
     if let Some(mut info) = keep_only(&column, &sample) {
         info.number = number;

@@ -3,7 +3,7 @@ use serde_json::{json, Value as Json};
 use crate::gis::http::{self, Caller};
 use crate::sources::fetch::Answer;
 use crate::sources::forms::readable;
-use crate::sources::{recognise, techniques};
+use crate::sources::{people, recognise, techniques};
 
 macro_rules! portals {
     ($($name:ident),+) => {
@@ -77,7 +77,7 @@ fn origin(address: &str) -> Option<String> {
 }
 
 fn short(text: &str) -> String {
-    let text = readable(text).split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = people::without_contacts(&readable(text)).split_whitespace().collect::<Vec<_>>().join(" ");
     match text.char_indices().nth(ABOUT) {
         Some((at, _)) => format!("{}…", &text[..at]),
         None => text,

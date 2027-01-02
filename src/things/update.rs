@@ -80,21 +80,68 @@ struct Item {
     relabelled: Option<(String, String)>,
     layers: Option<(String, String)>,
     renewed: bool,
+    taken_out: BTreeMap<String, Vec<String>>,
     key: String,
 }
 
 impl Item {
     fn of(what: What, thing: Option<Uuid>, new: Option<usize>, kind: &str, source: Option<String>, own: bool) -> Item {
-        Item { what, thing, new, kind_before: kind.to_owned(), kind: kind.to_owned(), source, difference: Difference::default(), own, conflicts: Vec::new(), designed: Vec::new(), shape_stays: false, stood: None, body_erased: false, relabelled: None, layers: None, renewed: false, key: thing.map(|id| id.to_string()).unwrap_or_default() }
+        Item { what, thing, new, kind_before: kind.to_owned(), kind: kind.to_owned(), source, difference: Difference::default(), own, conflicts: Vec::new(), designed: Vec::new(), shape_stays: false, stood: None, body_erased: false, relabelled: None, layers: None, renewed: false, taken_out: BTreeMap::new(), key: thing.map(|id| id.to_string()).unwrap_or_default() }
     }
 
     fn becomes_another_kind(&self) -> bool {
         another_kind(&self.kind_before, &self.kind)
     }
 
+    fn without_what_tells_of_people(mut self, now: Option<&Meaning>, before: Option<&Meaning>) -> Item {
+        let mut words = Vec::new();
+        for (property, old, _) in &mut self.difference.properties {
+            let Some(value) = old.as_ref().map(|old| json!(old)) else { continue };
+            let meaning = [now, before].into_iter().flatten().find(|meaning| meaning.properties.contains_key(property.as_str()));
+            let columns = meaning.map(|meaning| columns_behind(meaning, property)).unwrap_or_default();
+            if people::is_left_out_of(meaning, &columns, &value) {
+                words.extend(value["value"].as_str().map(str::to_owned));
+                *old = Some(Value::Unknown(record::Reason::Placeholder));
+                self.taken_out.insert(property.clone(), columns);
+            }
+        }
+        for (column, old, _) in &mut self.difference.columns {
+            if people::is_left_out_of(now, std::slice::from_ref(column), old) {
+                *old = Json::Null;
+                self.taken_out.insert(of_source_column(column), Vec::new());
+            }
+        }
+        if let Some((old, _)) = self.difference.quality.as_mut().filter(|(old, _)| old.as_ref().is_some_and(|old| people::is_left_out_of(None, &[], &json!(old)))) {
+            *old = None;
+            self.taken_out.insert(QUALITY.into(), now.and_then(|meaning| meaning.quality.as_ref()?.from.clone()).into_iter().collect());
+        }
+        if let Some((old, _)) = self.relabelled.as_mut().filter(|(old, _)| words.iter().any(|word| old.contains(word.as_str()))) {
+            *old = people::said_taken_out(&[]);
+        }
+        self
+    }
+
+    fn said_before(&self, what: &str, otherwise: impl FnOnce() -> String) -> String {
+        self.taken_out.get(what).map_or_else(otherwise, |columns| people::said_taken_out(columns))
+    }
+
+    fn from_to(&self, before: Option<&Kind>, kind: Option<&Kind>, property: &str, old: Option<&Value>, new: Option<&Value>) -> String {
+        format!("{} → {}", self.said_before(property, || said_in_its_reference(before, property, old, new)), said_in_its_reference(kind, property, new, old))
+    }
+
     fn changes_the_reference(&self) -> impl Iterator<Item = &String> {
         self.difference.properties.iter().filter(|(_, old, new)| two_references(old.as_ref(), new.as_ref()).is_some()).map(|(property, ..)| property)
     }
+}
+
+const QUALITY: &str = "quality";
+
+fn of_source_column(column: &str) -> String {
+    format!("source:{column}")
+}
+
+pub(crate) fn columns_behind(meaning: &Meaning, property: &str) -> Vec<String> {
+    meaning.properties.get(property).into_iter().flat_map(PropertySource::fields).collect()
 }
 
 struct Group {
@@ -925,7 +972,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
             for area in &areas {
                 progress(format!("{form_id} · {layer} · {}", tr("opnieuw ophalen…", "fetching again…")));
                 let clock = Instant::now();
-                let delivery = fetch::fetch(fetch::Request { form: &opened, layer, together: &together[form_id], area: area.clone(), key: None, most: None, large: true, cancelled, progress }).map_err(|e| unreachable(&form, &e))?;
+                let delivery = fetch::fetch_with_people(fetch::Request { form: &opened, layer, together: &together[form_id], area: area.clone(), key: None, most: None, large: true, cancelled, progress }).map_err(|e| unreachable(&form, &e))?;
                 *timings.entry("fetch_ms").or_default() += clock.elapsed().as_millis() as u64;
                 if cancelled() {
                     return Err(place::cancelled_text());
@@ -974,7 +1021,8 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
             let tol = tolerance(&first_crs, &crs_new) / metres_per_unit;
             let read_now = |(mut kept, left): (Vec<Json>, Vec<Json>), timings: &mut BTreeMap<&str, u64>| -> Result<Now, String> {
                 let clock = Instant::now();
-                let omitted = people::leave_out(&form, layer, &mut kept);
+                people::leave_out(&form, layer, &mut kept);
+                let omitted = people::said_left_out(&form, layer, &kept);
                 let mut outcome = meaning::objects(&form, layer, &form.kinds, &kept)?;
                 *timings.entry("meaning_ms").or_default() += clock.elapsed().as_millis() as u64;
                 let placement = Placement::start();
@@ -1209,8 +1257,9 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 let kind = if stuck.is_empty() { after.kind.clone() } else { news[*j].kind.clone() };
                 let renewed = !d.none() && !another_kind(&r.kind, &kind) && only_new_readings(here.kinds.get(&r.kind), &d);
                 let layers = here.layers_worn(t, r, &after, &looks);
+                let made_with = r.origin.as_ref().and_then(|o| here.form(&o.form)).and_then(|form| form.meaning(layer));
                 let relabelled = (after.kind != r.kind).then(|| (here.labelled(&r.kind, r), here.labelled(&after.kind, &after))).filter(|(old, new)| old != new);
-                items.push(Item { what: What::Changed, thing: Some(t.id), new: Some(*j), key: t.id.to_string(), kind_before: r.kind.clone(), kind, relabelled, layers, source: news[*j].identifier.clone(), conflicts, own: own_work(r) || edited_unanswered(t), designed, body_erased: old_list[*i].supplied.model.is_some() && !t.views.iter().filter_map(|h| here.entity(h)).any(body::is_body), stood: d.model.then(|| old_list[*i].supplied.shape.clone()), difference: d, shape_stays: false, renewed });
+                items.push(Item { what: What::Changed, thing: Some(t.id), new: Some(*j), key: t.id.to_string(), kind_before: r.kind.clone(), kind, relabelled, layers, source: news[*j].identifier.clone(), conflicts, own: own_work(r) || edited_unanswered(t), designed, body_erased: old_list[*i].supplied.model.is_some() && !t.views.iter().filter_map(|h| here.entity(h)).any(body::is_body), stood: d.model.then(|| old_list[*i].supplied.shape.clone()), difference: d, shape_stays: false, renewed, taken_out: BTreeMap::new() }.without_what_tells_of_people(Some(&meaning_of), made_with));
             }
             let mut why_not: Vec<&str> = Vec::new();
             if !stable {
@@ -1381,7 +1430,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                     it.conflicts.retain(|c| c.property != change::SHAPE);
                     it.shape_stays = true;
                 } else {
-                    *it = Item { what: What::LeftOut, new: None, difference: Difference::default(), conflicts: Vec::new(), designed: Vec::new(), relabelled: None, layers: None, ..it.clone() };
+                    *it = Item { what: What::LeftOut, new: None, difference: Difference::default(), conflicts: Vec::new(), designed: Vec::new(), relabelled: None, layers: None, taken_out: BTreeMap::new(), ..it.clone() };
                 }
             }
             if !beyond.is_empty() {
@@ -1534,10 +1583,6 @@ fn said_in_its_reference(kind: Option<&Kind>, property: &str, v: Option<&Value>,
     }
 }
 
-fn from_to(before: Option<&Kind>, kind: Option<&Kind>, property: &str, old: Option<&Value>, new: Option<&Value>) -> String {
-    format!("{} → {}", said_in_its_reference(before, property, old, new), said_in_its_reference(kind, property, new, old))
-}
-
 fn objects(n: usize) -> String {
     match n {
         1 => tr("1 object", "1 object").into(),
@@ -1564,11 +1609,12 @@ fn item_json(here: &Here, it: &Item) -> Json {
         "kind_before": it.becomes_another_kind().then_some(&it.kind_before),
         "drawing_layers": it.layers,
         "source": it.source,
-        "properties": it.difference.properties.iter().map(|(p, old, new)| json!({"property": p, "name": property_word(kind, p), "old": old, "new": new, "says": from_to(before, kind, p, old.as_ref(), new.as_ref())})).collect::<Vec<_>>(),
+        "properties": it.difference.properties.iter().map(|(p, old, new)| json!({"property": p, "name": property_word(kind, p), "old": old, "new": new, "says": it.from_to(before, kind, p, old.as_ref(), new.as_ref())})).collect::<Vec<_>>(),
         "relations": it.difference.relations.iter().map(|(role, old, new)| json!({"role": role, "old": old, "new": new})).collect::<Vec<_>>(),
         "status": it.difference.status,
         "quality": it.difference.quality,
         "source_columns": it.difference.columns,
+        "taken_out": it.taken_out,
         "moved": it.difference.moved,
         "model": it.difference.model,
         "own": it.own,
@@ -1638,7 +1684,7 @@ fn item_line(here: &Here, it: &Item) -> String {
                 .properties
                 .iter()
                 .map(|(p, old, new)| {
-                    let mut part = format!("{} {}", property_word(if new.is_some() { kind } else { before }, p), from_to(before, kind, p, old.as_ref(), new.as_ref()));
+                    let mut part = format!("{} {}", property_word(if new.is_some() { kind } else { before }, p), it.from_to(before, kind, p, old.as_ref(), new.as_ref()));
                     if let Some((_, v)) = it.designed.iter().find(|(d, _)| d == p) {
                         part.push_str(&format!(" ({} {} {})", tr("jouw ontwerp", "your design"), said(before, p, Some(v)), tr("blijft", "stays")));
                     }
@@ -1653,11 +1699,11 @@ fn item_line(here: &Here, it: &Item) -> String {
                 parts.push(format!("{} {} → {}", tr("status", "status"), said(kind, change::STATUS, Some(&status_value(a))), said(kind, change::STATUS, Some(&status_value(b)))));
             }
             for (name, old, new) in &it.difference.columns {
-                parts.push(format!("{} · {name} {} → {}", tr("Bron", "Source"), record::source_text(old), record::source_text(new)));
+                parts.push(format!("{} · {name} {} → {}", tr("Bron", "Source"), it.said_before(&of_source_column(name), || record::source_text(old)), record::source_text(new)));
             }
             if let Some((a, b)) = &it.difference.quality {
                 let word = |w: &Option<String>| w.clone().unwrap_or_else(|| tr("niets", "nothing").to_owned());
-                parts.push(format!("{} {} → {}", tr("kwaliteit volgens de leverancier", "quality by the supplier"), word(a), word(b)));
+                parts.push(format!("{} {} → {}", tr("kwaliteit volgens de leverancier", "quality by the supplier"), it.said_before(QUALITY, || word(a)), word(b)));
             }
             match it.difference.moved {
                 Some(Moved::By(m)) => parts.push(format!("{} {}", tr("verplaatst", "moved"), metres(m))),
@@ -2250,6 +2296,9 @@ fn changed(here: &Here, g: &Group, gi: usize, it: &Item, choice: &Choice, wins: 
     removes.extend(vr);
     layers.extend(vl);
     let row = take_row.then_some((gi, j));
+    for taken in patch.iter_mut().filter(|p| p.layer == Layer::Supplied && p.old.is_some() && it.taken_out.contains_key(&p.property)) {
+        taken.old = Some(Value::Unknown(record::Reason::Placeholder));
+    }
     Ok(Some(Write { id, base_rev, record: Some(r), updates, adds, removes, layers, patch, row }))
 }
 

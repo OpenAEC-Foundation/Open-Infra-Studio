@@ -8,7 +8,7 @@ use serde_json::{json, Value as Json};
 use super::fetch::{self, Area, End, Fault, Offered, Request, Server, Short, Together};
 use super::form::{Filter, Form, Meaning, Op, PropertySource};
 use super::form::Measurement;
-use super::meaning;
+use super::{meaning, people};
 use super::propose;
 use super::strict::Judged;
 use crate::gis::crs::{self, Transformer};
@@ -480,7 +480,18 @@ impl Look<'_> {
         }), Ok))
     }
 
-    fn tally(&self, fields: &[&str], past_the_filter_on: Option<&str>, most: u64) -> Option<Result<fetch::Tally, Fault>> {
+    fn tally(&self, field: &str, past_the_filter: bool, most: u64) -> Option<Result<fetch::Tally, Fault>> {
+        let mut tallied = self.tally_with_people(&[field], past_the_filter.then_some(field), most)?;
+        let meaning = self.form.meaning(self.layer);
+        for raw in tallied.iter_mut().flat_map(|tally| &mut tally.rows).filter_map(|(row, _)| row.get_mut(field)) {
+            if people::is_left_out_of(meaning, &[field.to_owned()], raw) {
+                *raw = json!(people::LEFT_OUT);
+            }
+        }
+        Some(tallied)
+    }
+
+    fn tally_with_people(&self, fields: &[&str], past_the_filter_on: Option<&str>, most: u64) -> Option<Result<fetch::Tally, Fault>> {
         let server = Server::new(self.form, self.form.layer(self.layer)?, self.key, self.stop).remembering(self.together);
         let filters: Vec<&Filter> = server.filters().into_iter().filter(|f| Some(f.field.as_str()) != past_the_filter_on).collect();
         if fetch::askable(&filters).len() < filters.len() {
@@ -502,7 +513,7 @@ impl Look<'_> {
                 }
                 question.becomes.iter().find(|(word, _)| question.knows(&json!(word), raw) || meaning::text(raw).is_some_and(|said| meaning::same_text(&said, word))).map(|(_, to)| to.clone())
             };
-            let tallied = self.tally(&[&question.field], question.past_the_filter.then_some(&question.field), MOST_VALUES).and_then(Result::ok);
+            let tallied = self.tally(&question.field, question.past_the_filter, MOST_VALUES).and_then(Result::ok);
             let codes: Vec<Code> = match &tallied {
                 Some(tally) => tally.rows.iter().map(|(row, objects)| {
                     let raw = row.get(&question.field).unwrap_or(&Json::Null);
@@ -547,7 +558,7 @@ impl Look<'_> {
             let Some(field) = source.from.as_deref() else { return Vec::new() };
             let claim = format!("properties.{name} ({field})");
             let is_number = kind.property(name).is_some_and(|p| p.value_type() == ValueType::Number);
-            let tallied = self.tally(&[field], None, MOST_COMMON);
+            let tallied = self.tally(field, false, MOST_COMMON);
             let looked = match &tallied {
                 Some(Ok(_)) => Judged::Good,
                 Some(Err(fault)) if !fault.is_refusal() => Judged::NotLookedAt(self.why(fault)),
@@ -585,14 +596,14 @@ impl Look<'_> {
         if fields.iter().any(|f| f.starts_with('@')) {
             return Judged::OnlyAroundTheSample;
         }
-        let tally = match self.tally(&fields, None, MOST_REPEATS) {
+        let tally = match self.tally_with_people(&fields, None, MOST_REPEATS) {
             None => return Judged::OnlyAroundTheSample,
             Some(Ok(tally)) => tally,
             Some(Err(fault)) => return Judged::NotLookedAt(self.why(&fault)),
         };
         let repeated: Vec<_> = tally.rows.into_iter().filter(|(row, n)| n.is_some_and(|n| n > 1) && fields.iter().all(|f| row.get(*f).is_some_and(|raw| !meaning::blank(raw)))).collect();
         let too_many_objects = repeated.iter().filter_map(|(_, n)| n.map(|n| n - 1)).sum();
-        let most_repeated = repeated.iter().take(REPEATS_SHOWN).map(|(row, n)| (fields.iter().filter_map(|f| meaning::text(&row[*f])).collect::<Vec<_>>().join("/"), n.unwrap_or_default())).collect();
+        let most_repeated = repeated.iter().take(REPEATS_SHOWN).map(|(row, n)| (people::without_address(fields.iter().filter_map(|f| meaning::text(&row[*f])).collect::<Vec<_>>().join("/")), n.unwrap_or_default())).collect();
         let ids: Vec<Json> = repeated.iter().take(ROWS_AT_ONCE).filter_map(|(row, _)| row.get(first).cloned()).collect();
         if ids.is_empty() {
             return Judged::Good;
@@ -789,10 +800,27 @@ impl Look<'_> {
     }
 
     fn whole_layer(&self, question: &Question) -> Result<Option<Whole>, Fault> {
+        let mut whole = self.whole_layer_with_people(question)?;
+        let meaning = self.form.meaning(self.layer);
+        for found in whole.iter_mut().map(|whole| &mut whole.found) {
+            let mut left_out = 0;
+            found.retain(|_, (raw, rows)| {
+                let stays = !people::is_left_out_of(meaning, std::slice::from_ref(&question.field), raw);
+                left_out += if stays { 0 } else { *rows };
+                stays
+            });
+            if left_out > 0 {
+                found.insert(people::LEFT_OUT.to_owned(), (json!(people::LEFT_OUT), left_out));
+            }
+        }
+        Ok(whole)
+    }
+
+    fn whole_layer_with_people(&self, question: &Question) -> Result<Option<Whole>, Fault> {
         let filter = |op: Op, value: &Json| Filter { field: question.field.clone(), op, value: Some(value.clone()) };
         match &question.wanted {
             Wanted::Words(known) => {
-                match self.tally(&[&question.field], question.past_the_filter.then_some(&question.field), MOST_VALUES) {
+                match self.tally(&question.field, question.past_the_filter, MOST_VALUES) {
                     Some(Ok(tally)) => {
                         let mut all = Found::new();
                         for (row, n) in &tally.rows {

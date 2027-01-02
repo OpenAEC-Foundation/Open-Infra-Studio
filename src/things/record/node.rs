@@ -172,6 +172,11 @@ pub fn of(e: &EntityType) -> Option<Read> {
             if let Some(origin) = &mut record.origin {
                 origin.source = origin.source.take().map(people::without_address);
             }
+            for (_, target) in &mut record.relations {
+                if let Target::Source(number) = target {
+                    *number = people::without_address(std::mem::take(number));
+                }
+            }
             Read::Thing(record)
         }
         broken => broken,

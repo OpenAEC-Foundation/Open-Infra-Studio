@@ -13,7 +13,7 @@ pub const STATUS: &str = "status";
 pub const POSITION: &str = "position";
 use crate::sources::city;
 use crate::sources::fetch::Field;
-use crate::sources::{columns, draft, propose};
+use crate::sources::{columns, draft, people, propose};
 use crate::things::body::Body;
 use crate::things::kinds::{tokens, Kind, Kinds, LineEnd, Property, Quantity, Shape, ValueType};
 use crate::things::units::Unit;
@@ -331,6 +331,7 @@ pub fn id(raw: &Json) -> Option<String> {
 }
 
 pub fn names(given: &str, identifier: &str) -> bool {
+    let given = people::without_address(given.to_owned());
     given == identifier || given.split('/').map(undotted).eq(identifier.split('/'))
 }
 
@@ -475,6 +476,11 @@ impl Reader<'_> {
                 &Json::Null
             }
         }
+    }
+
+    fn number(&mut self, field: &str) -> Json {
+        self.get(field);
+        self.props.get(field).cloned().unwrap_or_default()
     }
 }
 
@@ -933,7 +939,7 @@ pub(crate) fn shown_name(form: &Form, layer: &str, feature: &Json) -> Option<Str
 }
 
 pub(crate) fn shown_name_or_id(form: &Form, layer: &str, feature: &Json) -> Option<String> {
-    if identifier_of(form, layer, feature).is_some() { shown_name(form, layer, feature) } else { id(&feature["id"]) }
+    if identifier_of(form, layer, feature).is_some() { shown_name(form, layer, feature) } else { id(&feature["id"]).map(people::without_address) }
 }
 
 fn identifier_is_private(meaning: &Meaning, feature: &Json) -> bool {
@@ -949,7 +955,7 @@ fn identifier(meaning: &Meaning, unproven: &BTreeSet<String>, mut get: impl FnMu
 }
 
 pub fn identifier_from(parts: &[Json]) -> Option<String> {
-    let parts: Vec<String> = parts.iter().map(id).collect::<Option<_>>()?;
+    let parts: Vec<String> = parts.iter().map(|part| id(part).map(people::without_address)).collect::<Option<_>>()?;
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
@@ -993,7 +999,7 @@ fn thing(meaning: &Meaning, personal: bool, unproven: &BTreeSet<String>, kinds: 
     if start == Some(StartAt::LastVertex) {
         start_at_last_vertex(&mut parts);
     }
-    let identifier = identifier(meaning, unproven, |field| reader.get(field).clone());
+    let identifier = identifier(meaning, unproven, |field| reader.number(field));
     let version = meaning.version.as_ref().and_then(|f| text(reader.get(f)));
     let status = status(meaning, personal, unproven, &mut reader, unmapped, on_layer).unwrap_or(Status::Unknown);
     let mut properties = BTreeMap::new();
@@ -1055,7 +1061,7 @@ fn thing(meaning: &Meaning, personal: bool, unproven: &BTreeSet<String>, kinds: 
     let mut relations = BTreeMap::new();
     for (role, relation) in meaning.relations.iter().filter(|(role, _)| !unproven.contains(&format!("relations.{role}")) && (start.is_some() || kind.role_end(role).is_none())) {
         let applies = relation.when().is_none_or(|when| when.iter().all(|(field, value)| text(reader.get(field)).is_some_and(|word| same_text(&word, value))));
-        if let Some(target) = id(reader.get(relation.field())).filter(|_| applies) {
+        if let Some(target) = id(&reader.number(relation.field())).filter(|_| applies).map(people::without_address) {
             relations.insert(role.clone(), format!("src:{target}"));
         }
     }
@@ -1087,7 +1093,7 @@ fn body_in_3d(meaning: &Meaning, kind: &Kind, properties: &BTreeMap<String, Valu
 
 fn told_as(feature: &Json, told: impl Fn(&str) -> bool) -> uuid::Uuid {
     let columns: Vec<(&String, &Json)> = feature["properties"].as_object().into_iter().flatten().filter(|(name, _)| told(name)).collect();
-    crate::identity::derive(uuid::Uuid::nil(), &json!([feature["geometry"], feature[city::BODY], columns]).to_string())
+    crate::identity::derive(uuid::Uuid::nil(), &json!([feature["geometry"], feature[city::BODY], columns, feature[people::LEFT_OUT_HERE]["told"]]).to_string())
 }
 
 fn numbers_of_the_supplier(meaning: &Meaning, features: &[Json]) -> BTreeSet<String> {

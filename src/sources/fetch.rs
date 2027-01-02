@@ -247,7 +247,7 @@ impl LeftOut {
             if raw.is_null() {
                 empty += 1;
             } else if filter.op != Op::Null {
-                *values.entry(meaning::text(raw).unwrap_or_else(|| raw.to_string())).or_default() += 1;
+                *values.entry(people::quoted(meaning::text(raw).unwrap_or_else(|| raw.to_string()))).or_default() += 1;
             }
             false
         });
@@ -272,7 +272,7 @@ fn left_out_at_the_supplier(request: &Request) -> Option<(Vec<LeftOut>, bool)> {
     let mut form = request.form.clone();
     form.filter.clear();
     form.layers.iter_mut().filter(|layer| layer.name == request.layer).for_each(|layer| layer.filter.clear());
-    let mut there = fetch(Request { form: &form, area: request.area.clone(), most: Some(LOOKED_AT), ..*request }).ok()?;
+    let mut there = fetch_with_people(Request { form: &form, area: request.area.clone(), most: Some(LOOKED_AT), ..*request }).ok()?;
     let filters = request.form.filter.iter().chain(request.form.layer(request.layer).into_iter().flat_map(|layer| &layer.filter));
     let left_out: Vec<LeftOut> = filters.map(|filter| LeftOut::by(filter, &mut there.features)).filter(|out| out.objects > 0).collect();
     there.features.is_empty().then_some((left_out, !there.complete))
@@ -362,7 +362,7 @@ impl Delivery {
         self.notes.iter().find_map(|note| match note {
             Note::TwoShapes { objects } => Some(format!("{} {}{}",
                 tr("Hetzelfde nummer met een andere vorm in twee bestanden, beide vormen getekend:", "The same number with a different shape in two files, both shapes drawn:"),
-                objects.iter().take(NAMED).map(|number| number.replace('\u{1f}', "/")).collect::<Vec<_>>().join(", "),
+                objects.iter().take(NAMED).cloned().collect::<Vec<_>>().join(", "),
                 objects.len().checked_sub(NAMED).filter(|more| *more > 0).map_or(String::new(), |more| format!(" (+{more})")))),
             _ => None,
         })
@@ -370,7 +370,7 @@ impl Delivery {
 
     pub fn told_twice(&self) -> Option<String> {
         let objects = self.notes.iter().find_map(|note| if let Note::ToldTwice { objects } = note { Some(objects) } else { None })?;
-        let named: Vec<String> = objects.iter().map(|told| format!("{} ({})", told.number.replace('\u{1f}', "/"), told.taken_from)).collect();
+        let named: Vec<String> = objects.iter().map(|told| format!("{} ({})", told.number, told.taken_from)).collect();
         Some(format!("{} {}.",
             tr("De leverancier levert hetzelfde object in twee bestanden, niet precies gelijk. Geplaatst is dat uit het bestand dat op naam het eerst komt:", "The supplier delivers the same object in two files, not quite alike. Placed is the one from the file that comes first by name:"),
             meaning::some_of(&named, named.len())))
@@ -849,6 +849,10 @@ pub enum Fault {
 
 impl Fault {
     pub fn message(self) -> String {
+        people::without_contacts(&self.with_contacts())
+    }
+
+    fn with_contacts(self) -> String {
         match self {
             Fault::Large { .. } => format!("{} {} LARGE=yes.", self.how_large().unwrap_or_default(), tr("Toch ophalen:", "To fetch it anyway:")),
             Fault::Cancelled => tr("Afgebroken.", "Cancelled.").to_owned(),
@@ -1371,7 +1375,10 @@ impl<'a> Server<'a> {
     }
 
     pub fn describe(&self) -> Result<Offered, Fault> {
-        self.technique()?.describe(self).map(|o| o.told(self)).map_err(|f| self.told(f))
+        let mut offered = self.technique()?.describe(self).map(|o| o.told(self)).map_err(|f| self.told(f))?;
+        people::hide_in_fields(&mut offered.fields);
+        offered.description = people::without_contacts(&offered.description);
+        Ok(offered)
     }
 
     pub fn fields(&self) -> Result<BTreeSet<String>, Fault> {
@@ -1686,7 +1693,7 @@ fn compare(value: Option<&Json>, raw: &Json) -> Option<Ordering> {
 
 pub(crate) fn kept(form: &Form, layer: &str, feature: &Json) -> bool {
     let mut filters = form.filter.iter().chain(form.layer(layer).into_iter().flat_map(|l| &l.filter));
-    filters.all(|f| feature["properties"].get(&f.field).is_none_or(|raw| passes(f, raw)))
+    filters.all(|f| people::was_replaced(feature, &f.field) || feature["properties"].get(&f.field).is_none_or(|raw| passes(f, raw)))
 }
 
 pub(crate) fn passes(filter: &Filter, raw: &Json) -> bool {
@@ -2450,7 +2457,7 @@ fn whole(answer: Delivery) -> Result<Vec<Json>, Fault> {
 fn delivered_around(request: &Request, areas: &[Area]) -> Result<Vec<Json>, Fault> {
     let mut features = Vec::new();
     for area in areas {
-        features.extend(whole(fetch(Request { area: area.grown(LOOKED_AROUND_METRES), ..*request })?)?);
+        features.extend(whole(fetch_with_people(Request { area: area.grown(LOOKED_AROUND_METRES), ..*request })?)?);
     }
     Ok(features)
 }
@@ -2487,7 +2494,8 @@ fn asked_by_identifier(request: &Request, areas: &[Area], sought: &Sought, deliv
     let mut unasked = BTreeSet::new();
     let mut askable: Vec<Vec<Json>> = Vec::new();
     for (identifier, parts) in sought {
-        let stored = parts.len() == fields.len() && meaning::identifier_from(parts).as_ref() == Some(identifier);
+        let as_sent = parts.iter().filter_map(Json::as_str).all(|part| !people::stands_for_an_address(part));
+        let stored = as_sent && parts.len() == fields.len() && meaning::identifier_from(parts).as_ref() == Some(identifier);
         match parts.iter().zip(&control).map(|(part, delivered)| written_like(part, delivered)).collect::<Option<Vec<_>>>().filter(|_| stored) {
             Some(parts) => askable.push(parts),
             None => {
@@ -2514,7 +2522,7 @@ fn asked_by_identifier(request: &Request, areas: &[Area], sought: &Sought, deliv
     }
     let mut features = Vec::new();
     for some in askable.chunks(AT_ONCE) {
-        let answer = whole(fetch(Request { form: &asking_for(some), area: area.clone(), ..*request })?)?;
+        let answer = whole(fetch_with_people(Request { form: &asking_for(some), area: area.clone(), ..*request })?)?;
         if !answer.iter().any(|f| named(f) == named(delivered)) {
             return Err(tr("de bron gaf een object dat net geleverd is niet terug toen ernaar gevraagd werd", "the source did not return an object it had just delivered when asked for it").into());
         }
@@ -2548,7 +2556,7 @@ fn counted(request: Request) -> Result<Counted, Fault> {
     let server = server(&request)?;
     match server.technique()?.count(&server) {
         Some(counted) => counted.map_err(|fault| server.told(fault)),
-        None => fetch(Request { most: Some(1), ..request }).map(|delivery| {
+        None => fetch_with_people(Request { most: Some(1), ..request }).map(|delivery| {
             let there = |filter: &Filter| delivery.notes.iter().any(|n| matches!(n, Note::FilteredThere { fields } if fields.contains(&filter.field)));
             let counted_all = !delivery.short.iter().any(|s| matches!(s, Short::Limit { .. }));
             Counted { objects: delivery.count, before_filter: !counted_all && !delivery.asked.filter.iter().all(there), ..Counted::default() }
@@ -2557,6 +2565,13 @@ fn counted(request: Request) -> Result<Counted, Fault> {
 }
 
 pub fn fetch(request: Request) -> Result<Delivery, Fault> {
+    let (form, layer) = (request.form, request.layer);
+    let mut delivery = fetch_with_people(request)?;
+    people::leave_out(form, layer, &mut delivery.features);
+    Ok(delivery)
+}
+
+pub fn fetch_with_people(request: Request) -> Result<Delivery, Fault> {
     let at = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string();
     let form = request.form;
     let server = server(&request)?;
