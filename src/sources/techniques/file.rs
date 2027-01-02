@@ -24,7 +24,7 @@ use crate::sources::form::{AxisOrder, Filter, OWN_ID};
 use crate::sources::find::{is_not_there_yet, Finder, Found, Patience};
 use crate::sources::techniques::listing;
 use crate::sources::techniques::zipped::{self, Origin, Taken};
-use crate::sources::{city, columns, gml, meaning, recognise};
+use crate::sources::{city, columns, gml, meaning, people, recognise};
 use crate::things::kinds::tokens;
 
 pub struct Reader;
@@ -1081,6 +1081,10 @@ fn named_row(server: &Server, feature: &Json) -> (Option<String>, Json) {
     (meaning::identifier_of(server.form, &server.layer.name, &row), row)
 }
 
+fn shown_number(number: &str) -> String {
+    people::without_address(number.replace('\u{1f}', "/"))
+}
+
 fn called_by_a_column(row: &Json) -> Option<String> {
     const NAMING: &[&str] = &["id", "nummer", "number", "numero", "nr", "no", "code", "naam", "name", "nom"];
     let names_the_row = |field: &str| tokens(field).iter().any(|word| NAMING.iter().any(|naming| word == naming || naming.len() > 3 && word.ends_with(naming)));
@@ -1105,7 +1109,7 @@ pub(super) struct Named {
 impl Named {
     fn of(server: &Server, feature: &Json, line: Option<usize>) -> Named {
         let (identifier, row) = named_row(server, feature);
-        let called = meaning::shown_name(server.form, &server.layer.name, &row).or_else(|| called_by_a_column(&row)).or_else(|| Some(meaning::named_or_row(None, line? - 1)));
+        let called = meaning::shown_name(server.form, &server.layer.name, &row).or_else(|| called_by_a_column(&row)).map(people::quoted).or_else(|| Some(meaning::named_or_row(None, line? - 1)));
         Named { identifier, called }
     }
 }
@@ -1999,10 +2003,10 @@ impl Session for Several<'_> {
             notes.push(Note::Duplicates { dropped: self.dropped });
         }
         if !self.two_shapes.is_empty() {
-            notes.push(Note::TwoShapes { objects: self.two_shapes.iter().cloned().collect() });
+            notes.push(Note::TwoShapes { objects: self.two_shapes.iter().map(|number| shown_number(number)).collect() });
         }
         if !self.told_twice.is_empty() {
-            notes.push(Note::ToldTwice { objects: self.told_twice.iter().map(|(number, file)| ToldTwice { number: number.clone(), taken_from: file.clone() }).collect() });
+            notes.push(Note::ToldTwice { objects: self.told_twice.iter().map(|(number, file)| ToldTwice { number: shown_number(number), taken_from: file.clone() }).collect() });
         }
         if !self.not_listed.is_empty() {
             notes.push(Note::NotListed { files: self.not_listed.clone() });

@@ -189,27 +189,6 @@ fn update_columns(form: &mut Form) {
     }
 }
 
-pub(crate) fn omit_addresses(form: &Form, layer: &str, rows: &mut [Json]) -> Vec<String> {
-    let Some(meaning) = form.meaning(layer).filter(|_| form.personal) else { return Vec::new() };
-    let mut notes = Vec::new();
-    for field in meaning.fields_read() {
-        let mut count = 0;
-        for row in &mut *rows {
-            let Some(value) = row["properties"].get_mut(&field) else { continue };
-            if super::columns::contains_address(value) {
-                *value = Json::Null;
-                count += 1;
-            }
-        }
-        if count > 0 {
-            notes.push(crate::lang::tr_format!(
-                "«{field}» · Aantal waarden weggelaten vanwege een e-mailadres: {count}.",
-                "«{field}» · Values left out because they contain an email address: {count}."));
-        }
-    }
-    notes
-}
-
 pub(super) fn private_column(field: &str) -> String {
     crate::lang::tr_format!(
         "Kolom «{field}» is overgeslagen omdat deze persoonsgegevens kan bevatten. Kies een andere kolom.",
@@ -241,6 +220,7 @@ fn local_references(form: &mut Form, project: Option<&Area>) {
 }
 
 pub(super) fn prepare(form: &mut Form, sample: &[Json], project: &Area) {
+    super::people::leave_out_of_terms(form);
     if !form.personal { return; }
     if !form.draft_columns.is_empty() {
         form.draft_sample = form.check.as_mut().and_then(|check| check.sample.take());

@@ -27,7 +27,7 @@ use crate::sources::form::{Form, OWN_ID};
 use crate::sources::rounded::Rounded;
 use crate::sources::series::without_results;
 use crate::sources::meaning::{self, Part, Thing};
-use crate::sources::own_file;
+use crate::sources::{own_file, people};
 
 pub const VIEW_PATH: &[&str] = &["OPENINFRA", "VIEW"];
 pub const DELIVERY_PATH: &[&str] = &["OPENINFRA", "DELIVERY"];
@@ -77,6 +77,7 @@ struct Delivered {
     delivery: Uuid,
     header: originals::Header,
     things: Vec<Ready>,
+    told_of_people: bool,
     report: Json,
 }
 
@@ -217,7 +218,8 @@ fn without_its_id(mut feature: Json) -> Json {
 }
 
 pub(crate) fn content(form: &Form, layer: &str, feature: &Json) -> u64 {
-    let supplied = without_results(feature.clone(), form.meaning(layer));
+    let mut supplied = without_results(feature.clone(), form.meaning(layer));
+    supplied.as_object_mut().map(|row| row.remove(people::LEFT_OUT_HERE));
     let text = if form.has_passing_ids(layer) { without_its_id(supplied) } else { supplied }.to_string();
     hash_of(&text)
 }
@@ -757,13 +759,15 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             report["placed"] = json!(0);
             report["held_because"] = json!(tr("De levering is onvolledig.", "The delivery is incomplete."));
             report["held_back"] = json!(tr("De levering is onvolledig en is niet geplaatst. Geef INCOMPLETE=ja om haar toch te plaatsen; ze blijft dan gemarkeerd.", "The delivery is incomplete and was not placed. Give INCOMPLETE=yes to place it anyway; it then stays marked."));
-            deliveries.push(Delivered { delivery: Uuid::new_v4(), header: Default::default(), things: Vec::new(), report });
+            deliveries.push(Delivered { delivery: Uuid::new_v4(), header: Default::default(), things: Vec::new(), told_of_people: false, report });
             continue;
         }
         let measured = crate::sources::series::gather(&fetch_request(), &mut delivery.features, None)?;
         progress(format!("{called}: {} {}", delivery.features.len(), tr("objecten ontvangen, omzetten naar de tekening…", "objects received, turning them into drawing objects…")));
         let read = Instant::now();
-        let omitted = crate::sources::personal::omit_addresses(&request.form, layer, &mut delivery.features);
+        people::leave_out(&request.form, layer, &mut delivery.features);
+        let told_of_people = people::told_of_people(&delivery.features);
+        let omitted = people::said_left_out(&request.form, layer, &delivery.features);
         if !omitted.is_empty() { report["omitted_values"] = json!(omitted); }
         let outcome = meaning::objects(&request.form, layer, &request.form.kinds, &delivery.features)?;
         let mut left_out: Vec<String> = Vec::new();
@@ -862,7 +866,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
                 report["held_back"] = json!(format!("{because} {}",
                     tr("Geef INCOMPLETE=ja om toch te plaatsen.", "Give INCOMPLETE=yes to place it anyway.")));
                 report["held_because"] = json!(because);
-                deliveries.push(Delivered { delivery: Uuid::new_v4(), header: Default::default(), things: Vec::new(), report });
+                deliveries.push(Delivered { delivery: Uuid::new_v4(), header: Default::default(), things: Vec::new(), told_of_people: false, report });
                 continue;
             }
             report["without_grid"] = json!(shortfall);
@@ -959,7 +963,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             file_modified,
             project_area: if request.area == super::update::project_area(&setting.site) { area.clone() } else { String::new() },
         };
-        deliveries.push(Delivered { delivery: id, header, things, report });
+        deliveries.push(Delivered { delivery: id, header, things, told_of_people, report });
     }
     timings.insert("prepare_ms", t0.elapsed().as_millis() as u64);
     let said = request.said.into_iter().chain(layers_of_new_kinds(&used, &layers)).collect();
@@ -1016,13 +1020,14 @@ fn earlier_deliveries() -> Result<HashMap<Uuid, originals::Header>, String> {
     Ok(out)
 }
 
-fn here(doc: &CadDocument, form: &Form, other_revisions: &[Form], earlier: &HashMap<Uuid, originals::Header>, drawn: &copies::Drawn) -> Result<Here, String> {
+fn here(doc: &CadDocument, form: &Form, leaving_people_out: &HashSet<&str>, other_revisions: &[Form], earlier: &HashMap<Uuid, originals::Header>, drawn: &copies::Drawn) -> Result<Here, String> {
     let ours = supplier(&form.url);
     let same_file: HashSet<&str> = earlier.values().map(|h| h.form.as_str()).filter(|_| own_file::is_name(&form.url)).filter(|other| drawn.form(other).is_some_and(|other| own_file::read_the_same(form, other))).collect();
     let same_supplier = |h: &originals::Header| supplier(&h.address) == ours && (!own_file::is_name(&form.url) || same_file.contains(h.form.as_str()));
     let same = |o: &Origin| o.form.split('@').next() == Some(form.id.as_str()) || earlier.get(&o.delivery).is_some_and(same_supplier);
     let mut found = Here::default();
     let mut by_another_revision: BTreeMap<Uuid, BTreeMap<(KindAndLayer, u32), String>> = BTreeMap::new();
+    let mut with_people: BTreeMap<Uuid, Vec<(KindAndLayer, u32)>> = BTreeMap::new();
     for e in doc.entities() {
         if let Some(Read::Thing(r)) = record::of(e) {
             let kind = without_revision(&r.kind).to_string();
@@ -1030,6 +1035,9 @@ fn here(doc: &CadDocument, form: &Form, other_revisions: &[Form], earlier: &Hash
                 let saved = (o.delivery, o.row);
                 found.kinds.insert(saved, kind.clone());
                 found.contents.entry((kind.clone(), o.layer.clone(), o.content)).or_default().push(saved);
+                if leaving_people_out.contains(o.layer.as_str()) {
+                    with_people.entry(o.delivery).or_default().push(((kind.clone(), o.layer.clone()), o.row));
+                }
                 if another_revision(&o.form, form) {
                     by_another_revision.entry(o.delivery).or_default().insert(((kind, o.layer), o.row), o.form);
                 } else if let Some(source) = o.source {
@@ -1039,10 +1047,18 @@ fn here(doc: &CadDocument, form: &Form, other_revisions: &[Form], earlier: &Hash
             }
         }
     }
+    for (delivery, rows) in with_people {
+        for (((kind, layer), row), feature) in originals::features(&delivery, rows.into_iter().map(|(key, row)| ((key, row), row)))? {
+            let mut feature: Json = serde_json::from_str(&feature).unwrap_or_default();
+            people::leave_out(form, &layer, std::slice::from_mut(&mut feature));
+            found.contents.entry((kind, layer.clone(), content(form, &layer, &feature))).or_default().push((delivery, row));
+        }
+    }
     for (delivery, things) in by_another_revision {
         for ((key, made_with, row), feature) in originals::features(&delivery, things.into_iter().map(|((key, row), made_with)| ((key, made_with, row), row)))? {
-            let feature: Json = serde_json::from_str(&feature).unwrap_or_default();
+            let mut feature: Json = serde_json::from_str(&feature).unwrap_or_default();
             let (_, layer) = &key;
+            people::leave_out(form, layer, std::slice::from_mut(&mut feature));
             let other = other_revisions.iter().find(|other| other.key() == made_with);
             let one = Earlier {
                 saved: (delivery, row),
@@ -1083,7 +1099,8 @@ pub fn write(mut p: Prepared) -> Result<(Json, Vec<(Uuid, Vec<Handle>)>), String
     }
     let earlier = earlier_deliveries()?;
     let doc = bridge::view_once_free().ok_or_else(unavailable)?;
-    let here = here(&doc, &p.form, &p.other_revisions, &earlier, &drawn)?;
+    let leaving_people_out = p.deliveries.iter().filter(|d| d.told_of_people).map(|d| d.header.layer.as_str()).collect();
+    let here = here(&doc, &p.form, &leaving_people_out, &p.other_revisions, &earlier, &drawn)?;
     let elsewhere = super::update::placed_by_another_conversion(&doc, &earlier)?;
     let layers_here: HashSet<String> = doc.layers.iter().map(|l| l.name.to_ascii_uppercase()).collect();
     let standing: Vec<(Handle, Standing)> = spots::standing_in(&doc).collect();

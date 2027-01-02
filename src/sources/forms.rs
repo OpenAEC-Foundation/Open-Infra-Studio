@@ -19,7 +19,7 @@ use crate::sources::portals::{self, Listing};
 use crate::sources::recognise::{self, Found};
 use crate::sources::rounded::{self, Rounded};
 use crate::sources::strict::Judged;
-use crate::sources::{apart, beyond, catalogue, draft, form_file, ground_draft, kind_help, meaning, measure, near, own_file, propose, series, store, strict, techniques};
+use crate::sources::{apart, beyond, catalogue, draft, form_file, ground_draft, kind_help, meaning, measure, near, own_file, people, propose, series, store, strict, techniques};
 use crate::things::kinds::{everyday, tokens, Kind, Kinds, Shape, ValueType};
 use crate::things::moment::{self, DateFrom};
 use crate::things::record::{Reason, Status};
@@ -146,6 +146,7 @@ fn offered(form: &Form, area: Area, key: Option<&str>, together: &Together, apar
             lines.push((TextStyle::Warning, at(format!("{} {} {}", without_geometry.len(), tr("objecten van de leverancier hebben geen geometrie en komen niet in de tekening:", "of the supplier's objects have no geometry and do not come into the drawing:"), meaning::some_of(&without_geometry, without_geometry.len())))));
         }
         lines.extend(delivery.without_position().into_iter().chain(delivery.scene_warning()).chain(delivery.personal_descriptions()).chain(outcome.left_without_area()).map(|said| (TextStyle::Warning, at(said))));
+        lines.extend(people::said_left_out(form, &layer, &delivery.features).into_iter().map(|said| (TextStyle::Warning, at(said))));
         for field in &outcome.absent_fields {
             green = false;
             lines.push((TextStyle::Danger, at(outcome.without(field))));
@@ -497,7 +498,7 @@ fn same_page(a: &str, b: &str) -> bool {
 fn pages_of(text: &str) -> Vec<String> {
     links(text).into_iter().filter(|l| {
         let format = l.split(['?', '&']).find_map(|p| p.strip_prefix("f="));
-        !l.contains("opengis.net/def/") && !l.contains("json-schema.org") && format.is_none_or(|f| f.starts_with("text%2Fhtml") || f == "html")
+        !l.contains("opengis.net/def/") && !l.contains("json-schema.org") && format.is_none_or(|f| f.starts_with("text%2Fhtml") || f == "html") && people::leads_to_nobody(l)
     }).collect()
 }
 
@@ -552,7 +553,7 @@ fn page_text(caller: &Caller, url: &str) -> Result<(String, String, Vec<String>)
     let text = match serde_json::from_str::<Json>(&raw) {
         Ok(json) => strings_of(&json).join("\n"),
         Err(_) if html => readable(&raw),
-        Err(_) if markup => format!("{}\n{}", readable(&raw), found.join("\n")),
+        Err(_) if markup => format!("{}\n{}", readable(&raw), found.iter().filter(|link| people::leads_to_nobody(link)).cloned().collect::<Vec<_>>().join("\n")),
         Err(_) => unmarked(&entities(&raw)),
     };
     let readable_length = text.split_whitespace().map(str::len).sum::<usize>();
@@ -575,8 +576,9 @@ fn strings_of(json: &Json) -> Vec<String> {
 
 fn quote(said: &str, says: &str) -> bool {
     let letters = |text: &str| normal(text).replace(' ', "");
-    let says = letters(says);
-    !says.is_empty() && letters(said).contains(&says)
+    let stands_in = |said: &str, says: &str| !says.is_empty() && letters(said).contains(&letters(says));
+    let without = people::without_contacts(says);
+    stands_in(said, says) || without.contains(people::LEFT_OUT) && stands_in(&people::without_contacts(said), &without)
 }
 
 fn field_words(field: &Field) -> String {
@@ -1589,7 +1591,7 @@ pub(super) fn column_sample(form: &Form, sample: &Sample, field: &str) -> Result
 }
 
 fn fetched(request: Request) -> Result<fetch::Delivery, Fault> {
-    let delivery = fetch::fetch(request)?;
+    let delivery = fetch::fetch_with_people(request)?;
     let locked = delivery.short.iter().find_map(|short| match short {
         fetch::Short::Failed { error: error @ Fault::Locked(_) } => Some(error.clone()),
         _ => None,
@@ -1607,7 +1609,7 @@ pub(super) fn refused_at(spot: &recognise::Spot, fault: Fault) -> Failed {
 
 fn locked_at(address: &str, spot: Option<recognise::Spot>, says: String) -> Failed {
     store::ask_for_key(address);
-    needs_key(address, spot, Some(says))
+    needs_key(address, spot, Some(people::without_contacts(&says)))
 }
 
 fn find(address: &str, search: Option<&str>, here: Option<Area>, by_a_person: bool) -> Result<Json, Failed> {
@@ -1707,8 +1709,8 @@ fn listed(listing: &Listing, search: Option<&str>) -> Json {
         "found": if listing.about.is_some() { "dataset" } else { "portal" },
         "portal": listing.portal,
         "matched": listing.matched,
-        "entries": listing.entries,
-        "about": listing.about,
+        "entries": people::said_without_contacts(json!(listing.entries)),
+        "about": people::said_without_contacts(json!(listing.about)),
         "next": next,
     })
 }
@@ -1720,6 +1722,10 @@ pub(super) fn question(claim: impl Into<String>, ask: impl Into<String>, seen: V
 const LISTED: usize = 40;
 const COUNTED: usize = 8;
 const COUNT_UP_TO: u64 = 1000;
+
+pub(super) fn said_about_the_layer(described: &Offered, words: &[&str]) -> Vec<Evidence> {
+    sentences(&people::without_contacts(&described.said), words).into_iter().map(|said| Evidence::words(said, "layer")).collect()
+}
 
 pub(super) const DATUM_WORDS: &[&str] = &["datum", "navd", "ngvd", "ahd", "nap", "msl", "sea level", "ngf", "ign69", "evrf", "dhhn", "odn", "cgvd", "egm", "geoid", "altitude", "elevation", "peil", "höhe", "hauteur", "nivel"];
 
@@ -1782,9 +1788,12 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind, whole: bool) {
                 }
             }
         }
+        let private: BTreeSet<String> = fields.iter().filter(|field| super::columns::private(field, &d.sample)).map(|field| field.name.clone()).collect();
+        people::hide(&mut d.sample);
+        people::hide_in_fields(&mut fields);
         fields.retain(|field| {
             if d.form.personal && field.name == super::gml::OTHER_GEOMETRIES { return false; }
-            let private = super::columns::private(field, &d.sample);
+            let private = private.contains(&field.name);
             if d.form.personal {
                 let excluded = if private { Some(form::DraftColumn { private, ..Default::default() }) } else { super::columns::keep_only(field, &d.sample) };
                 if let Some(info) = excluded {
@@ -1873,7 +1882,7 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind, whole: bool) {
                 }
             }
             if property.quantity == Some(crate::things::kinds::Quantity::Elevation) {
-                let seen = sentences(&d.described.said, DATUM_WORDS).into_iter().map(|s| Evidence::words(s, "layer")).collect();
+                let seen = said_about_the_layer(&d.described, DATUM_WORDS);
                 questions.push(question(format!("properties.{name}.datum"), format!("{} «{}»? {}", tr("Ten opzichte van welk peil is", "Relative to which datum is"), field.name, tr("Geef een verticale EPSG-code met de woorden van de leverancier; een eigen peil met naam en van wie, zoals Cero Wharton (Montevideo); of laat de hoogte zonder peil.", "Give a vertical EPSG code with the supplier's words; its own datum by name and whose it is, such as Cero Wharton (Montevideo); or leave the elevation without a datum.")), seen));
             }
             let empties = propose::empties(&d.sample, &field.name, property.quantity == Some(crate::things::kinds::Quantity::Elevation));
@@ -1937,7 +1946,7 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind, whole: bool) {
                 }
                 meaning.status = Some(StatusSource::Field(form::StatusMapping { field: found.field, map, optional: false }));
             }
-            None => questions.push(question("status", tr("Bestaan de objecten? Schrijf dan \"status\": {\"all\": \"existing\"} in meaning, met de woorden van de leverancier in evidence.status. Of zegt een veld het? Dan \"status\": {\"field\": \"<veld>\", \"map\": {\"<woord van de leverancier>\": \"existing\"}}. Zegt niemand het, laat status dan weg: de objecten komen dan binnen als niet vermeld. Geen veld heet status of toestand.", "Do the objects exist? Then write \"status\": {\"all\": \"existing\"} in meaning, with the supplier's words in evidence.status. Or does a field say so? Then \"status\": {\"field\": \"<field>\", \"map\": {\"<the supplier's word>\": \"existing\"}}. If nobody says it, leave status out: the objects then come in as not stated. No field is called status or condition."), sentences(&d.described.said, &["exist", "current", "status", "inventory", "inventaire", "bestaand"]).into_iter().map(|s| Evidence::words(s, "layer")).collect())),
+            None => questions.push(question("status", tr("Bestaan de objecten? Schrijf dan \"status\": {\"all\": \"existing\"} in meaning, met de woorden van de leverancier in evidence.status. Of zegt een veld het? Dan \"status\": {\"field\": \"<veld>\", \"map\": {\"<woord van de leverancier>\": \"existing\"}}. Zegt niemand het, laat status dan weg: de objecten komen dan binnen als niet vermeld. Geen veld heet status of toestand.", "Do the objects exist? Then write \"status\": {\"all\": \"existing\"} in meaning, with the supplier's words in evidence.status. Or does a field say so? Then \"status\": {\"field\": \"<field>\", \"map\": {\"<the supplier's word>\": \"existing\"}}. If nobody says it, leave status out: the objects then come in as not stated. No field is called status or condition."), said_about_the_layer(&d.described, &["exist", "current", "status", "inventory", "inventaire", "bestaand"]))),
         }
     }
     if let Some(defined) = kind.geometry_defined.get("en") {
@@ -1953,7 +1962,7 @@ fn propose_meaning(d: &mut Drafted, kind: &Kind, whole: bool) {
             .chain(kind.roles.iter().filter(|(_, r)| r.end.is_some()).map(|(n, r)| format!("relations.{n} ({})", serde_json::to_value(r.end).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()))).collect();
         questions.push(question("start", format!("{} {}. {}", tr("Welk eind van elke lijn is het begin? Waarden horen bij een eind:", "Which end of each line is the start? Values belong to an end:"), ends.join(", "),
             tr("Zet start op first_vertex, last_vertex of {field, map}, met de woorden van de leverancier. Meet het ook: liggen de beginwaarden bij het eerste punt van de lijn? Zonder start blijven waarden bij een eind onbekend.", "Set start to first_vertex, last_vertex or {field, map}, with the supplier's words. Measure it too: do the start values sit at the line's first vertex? Without start, values at an end stay unknown.")),
-            sentences(&d.described.said, &["direction", "flow", "upstream", "downstream", "digiti", "stroom", "richting", "amont", "aval", "sens"]).into_iter().map(|s| Evidence::words(s, "layer")).collect()));
+            said_about_the_layer(&d.described, &["direction", "flow", "upstream", "downstream", "digiti", "stroom", "richting", "amont", "aval", "sens"])));
     }
     let declared = d.described.identifier.as_deref().filter(|&name| fields.iter().any(|f| f.name == name));
     match propose::identifier(&fields, &d.sample, declared) {
@@ -2018,15 +2027,15 @@ pub(super) fn terms_seen(described: &Offered, owner: &OwnerSays, dataset: Option
     let mut documents: Vec<String> = links(&said).into_iter().filter(|l| {
         let lower = l.to_lowercase();
         ["licen", "terms", "condition", "legal", "copyright", "rights", "nutzung", "gebruik", "cgu", "disclaimer", "use"].iter().any(|w| lower.contains(w))
-    }).chain(owner.documents.iter().cloned()).collect();
+    }).chain(owner.documents.iter().cloned()).filter(|link| people::leads_to_nobody(link)).collect();
     documents.sort();
     documents.dedup();
     json!({
-        "words": sentences(&said, LICENCE_WORDS),
+        "words": sentences(&people::without_contacts(&said), LICENCE_WORDS),
         "documents": documents,
-        "portal": owner.portal,
-        "item": owner.item,
-        "dataset": about,
+        "portal": people::said_without_contacts(json!(owner.portal)),
+        "item": people::said_without_contacts(json!(owner.item)),
+        "dataset": people::said_without_contacts(json!(about)),
         "asked": {
             "commercial": "may a customer use it in commercial work?",
             "automated": "may it be read by software, including AI?",
@@ -2369,13 +2378,13 @@ pub(super) fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, can
     let doubt = Transformer::new(&area.crs, &delivery.crs).and_then(|t| t.probe([(w + e) / 2.0, (s + n) / 2.0]))
         .and_then(|c| Transformer::new(&delivery.crs, &area.crs).map(|t| t.doubt_near(c))).unwrap_or(0.0);
     if crs::is_geographic(&delivery.crs) && crs::normalize(&delivery.crs) != crs::normalize(&area.crs) && doubt >= 0.005 && form.meaning.as_ref().is_none_or(|m| m.position.is_none()) {
-        let seen = sentences(&described.said, &["coordinate", "projection", "state plane", "published", "datum", "nad83", "nad 83", "wgs", "epsg", "spatial reference", "collected"]);
+        let seen = said_about_the_layer(&described, &["coordinate", "projection", "state plane", "published", "datum", "nad83", "nad 83", "wgs", "epsg", "spatial reference", "collected"]);
         form.questions.push(question("position", format!("{} {}. {} {} {}",
             tr("De ligging komt in lengte en breedte", "The positions come in longitude and latitude"), delivery.crs,
             tr("Dat zegt niet hoe de leverancier daar kwam. In welk stelsel houdt hij de gegevens bij, en welke omzetting paste zijn publicatie toe? Zet meaning.position: {\"kept_in\": \"EPSG:…\", \"published_by\": \"<EPSG- of ESRI-code>\" of \"none\" als de getallen zonder verschuiving zijn overgenomen}, met bewijs: de woorden van de leverancier (page …), of measured: jouw meting tegen de kopie in zijn eigen stelsel, die een ander herhaalt (measured.repeated). Zonder dit verschillen de mogelijke omzettingen hier tot",
                "That does not say how the supplier got there. In which system does it keep the data, and which operation did its publishing apply? Set meaning.position: {\"kept_in\": \"EPSG:…\", \"published_by\": \"<EPSG or ESRI code>\" or \"none\" when the numbers were copied without a shift}, with evidence: the supplier's words (page …), or measured: your measurement against the copy in its own system, which somebody else repeats (measured.repeated). Without it, the possible operations here differ by up to"),
             format!("{doubt:.2}"), tr("m, en zo onzeker blijft de ligging.", "m, and the position stays that uncertain.")),
-            seen.into_iter().map(|s| Evidence::words(s, "layer")).collect()));
+            seen));
     }
     let whole = delivery.complete && delivery.count.is_none_or(|n| n <= delivery.features.len() as u64);
     let left_out = delivery.rows_left_out().in_full();
@@ -2450,7 +2459,8 @@ impl Index<'_> {
         let described = with_a_key_once_refused(&mut form, |form, key| Server::new(form, &form.layers[0], key, cancelled).within(looked_in.clone()).describe()).map_err(|fault| refused_at(spot, fault))?;
         let somewhere = [around(described.objects_in), middle_of(described.extent)].into_iter().flatten().filter(|_| given.is_none());
         for area in looked_in.into_iter().chain(somewhere) {
-            let sample = with_a_key_once_refused(&mut form, |form, key| fetched(Request { form, layer: &layer, together: &Together::default(), area: area.clone(), key, most: Some(LOOKED_AT), large: true, cancelled, progress: &|_| {} })).map_err(|fault| refused_at(spot, fault))?;
+            let mut sample = with_a_key_once_refused(&mut form, |form, key| fetched(Request { form, layer: &layer, together: &Together::default(), area: area.clone(), key, most: Some(LOOKED_AT), large: true, cancelled, progress: &|_| {} })).map_err(|fault| refused_at(spot, fault))?;
+            people::hide(&mut sample.features);
             let rows: Vec<&Json> = sample.features.iter().map(|feature| &feature["properties"]).collect();
             if rows.is_empty() {
                 continue;
@@ -2495,10 +2505,10 @@ const PAGE_PART: usize = 20_000;
 
 fn page(url: &str, from: usize, by_a_person: bool) -> Result<Json, Failed> {
     let (kind, text, found) = page_text(&Caller::no_nearer_than(typed(url, by_a_person)?), url).map_err(failed)?;
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = people::without_contacts(&text).split_whitespace().collect::<Vec<_>>().join(" ");
     let total = text.chars().count();
     let shown: String = text.chars().skip(from).take(PAGE_PART).collect();
-    let mut answer = json!({"url": url, "type": kind, "characters": total, "from": from, "text": shown, "to_pages": found.into_iter().take(80).collect::<Vec<_>>()});
+    let mut answer = json!({"url": url, "type": kind, "characters": total, "from": from, "text": shown, "to_pages": found.into_iter().filter(|link| people::leads_to_nobody(link)).take(80).collect::<Vec<_>>()});
     if from + PAGE_PART < total {
         answer["more"] = json!(format!(">GIS_FORM_PAGE URL={url} FROM={}", from + PAGE_PART));
     }

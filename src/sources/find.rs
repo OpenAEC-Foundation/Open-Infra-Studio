@@ -11,7 +11,7 @@ use crate::lang::tr;
 use crate::sources::answers::Shape;
 use crate::sources::fetch::{kept, passes, Area, End, Fault, Server};
 use crate::sources::form::{AxisOrder, Delivery, FieldMap, Filter, Form, Layer, Limits, Op, Problem, Step};
-use crate::sources::meaning;
+use crate::sources::{meaning, people};
 use crate::sources::techniques::area_in_address::{at, choices, complaint, filled, holds, is_of_the_area, names_an_area, unreadable_area, Written, LONLAT};
 use crate::sources::techniques::file::{bounds, short};
 
@@ -176,7 +176,7 @@ fn from_fields(template: &str, row: &Json) -> Option<String> {
 
 fn fields_of(row: &Json) -> String {
     match row {
-        Json::Object(fields) => fields.keys().take(30).cloned().collect::<Vec<_>>().join(", "),
+        Json::Object(fields) => fields.keys().take(30).cloned().map(people::quoted).collect::<Vec<_>>().join(", "),
         Json::Array(rows) => rows.first().map(fields_of).unwrap_or_default(),
         _ => String::new(),
     }

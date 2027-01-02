@@ -239,7 +239,7 @@ fn look(server: &Server, url: &str, a_missing_one_may_be_refused: bool) -> Resul
     match standing {
         Ok(standing) => Ok(Looked::There(standing)),
         Err(Fault::Answered { status: 404 | 410, .. }) => Ok(Looked::Missing),
-        Err(Fault::Locked(says) | Fault::Answered { status: 403, says, .. }) if a_missing_one_may_be_refused => Ok(Looked::Refused(says)),
+        Err(Fault::Locked(says) | Fault::Answered { status: 403, says, .. }) if a_missing_one_may_be_refused => Ok(Looked::Refused(crate::sources::people::without_contacts(&says))),
         Err(fault) => Err(fault),
     }
 }

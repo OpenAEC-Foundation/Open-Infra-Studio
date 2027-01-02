@@ -16,6 +16,7 @@ mod ground_draft;
 pub mod heights;
 pub mod image;
 mod image_draft;
+pub(crate) mod people;
 pub(crate) mod personal;
 mod remaining;
 pub mod window;

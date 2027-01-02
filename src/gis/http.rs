@@ -12,7 +12,7 @@ use super::reach::{self, agent_that_reaches, Nearness};
 use super::routes::Routes;
 use super::secret::Secret;
 use crate::lang::tr;
-use crate::sources::draft_copy;
+use crate::sources::{draft_copy, people};
 
 const USER_AGENT: &str = concat!(
     "OpenInfra/",
@@ -191,7 +191,7 @@ impl Error {
         let body = body.trim_start_matches('\u{feff}').trim_start();
         let explained = service_error(body);
         let markup = explained.is_none() && body.starts_with('<');
-        let detail = explained.unwrap_or_else(|| if markup { page_text(body) } else { body.chars().take(160).collect() });
+        let detail = explained.unwrap_or_else(|| if markup { page_text(body) } else { people::start_of(body, 160) });
         Error {
             status: Some(status),
             withheld: false,
@@ -1427,7 +1427,7 @@ fn without_tags(html: &str) -> String {
 }
 
 fn page_text(text: &str) -> String {
-    without_tags(text).chars().take(160).collect()
+    people::start_of(&without_tags(text), 160)
 }
 
 pub fn service_error(text: &str) -> Option<String> {
@@ -1439,7 +1439,7 @@ pub fn service_error(text: &str) -> Option<String> {
         let msg = text[start..end].replace("<![CDATA[", "").replace("]]>", "");
         let msg = msg.trim();
         if !msg.is_empty() {
-            return Some(if super::web::is_page(msg) { page_text(msg) } else { msg.to_string() });
+            return Some(if super::web::is_page(msg) { page_text(msg) } else { people::without_contacts(msg) });
         }
     }
     None

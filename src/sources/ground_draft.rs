@@ -6,11 +6,11 @@ use crate::lang::tr;
 use crate::sources::fetch::{self, Area, Fault, Offered, Server};
 use crate::sources::find::Finder;
 use crate::sources::form::{self, Check, Delivery, Evidence, Form, PropertySource, Sample, Subject};
-use crate::sources::forms::{around, as_given, failed, middle_of, own_file_question, question, refused_at, sentences, terms_question, terms_seen, with_a_key_once_refused, Failed, DATUM_WORDS};
+use crate::sources::forms::{around, as_given, failed, middle_of, own_file_question, question, refused_at, said_about_the_layer, sentences, terms_question, terms_seen, with_a_key_once_refused, Failed, DATUM_WORDS};
 use crate::sources::portals::Listing;
 use crate::sources::recognise::Spot;
 use crate::sources::techniques::{self, located::{patterned, Locator}};
-use crate::sources::{draft, image_draft, points, store};
+use crate::sources::{draft, image_draft, people, points, store};
 
 const CELLS: f64 = 100.0;
 const SPANS: [f64; 13] = [100.0, 200.0, 250.0, 500.0, 1000.0, 1250.0, 2000.0, 2500.0, 5000.0, 10_000.0, 20_000.0, 50_000.0, 100_000.0];
@@ -140,7 +140,7 @@ fn points_seen(form: &Form, area: &Area, cancelled: &dyn Fn() -> bool) -> Result
 
 fn asks(form: &mut Form, seen: &Seen, described: &Offered) {
     let is_cloud = form.delivery == Delivery::Points;
-    let from_the_supplier = |words: &[&str]| sentences(&described.said, words).into_iter().map(|said| Evidence::words(said, "layer")).collect::<Vec<_>>();
+    let from_the_supplier = |words: &[&str]| said_about_the_layer(described, words);
     let mut questions = Vec::new();
     let unit_at = if is_cloud { "properties.height" } else { "properties.height.unit" };
     questions.push(question("properties.height.unit", format!("{} meaning.evidence[\"{unit_at}\"]: {{\"says\": …, \"at\": \"page https://…\"}}.", tr("In welke eenheid staan de hoogtes? Zet meaning.properties.height.unit, zoals \"m\", \"cm\", \"ft\" of \"us-ft\", met de woorden van de leverancier in", "In which unit are the heights? Set meaning.properties.height.unit, such as \"m\", \"cm\", \"ft\" or \"us-ft\", with the supplier's words in")), from_the_supplier(&["unit", "metre", "meter", "feet", "foot"])));
@@ -163,12 +163,12 @@ pub(super) fn ask_about_files(form: &mut Form, spot: &Spot) {
     let mut questions = Vec::new();
     if let Some(catalogue) = &spot.catalogue {
         if catalogue.is_a_layer {
-            questions.push(question("find.where", tr("Elk object van deze laag wijst een bestand aan. Op één plek kunnen er meer liggen: een oudere uitgave, een andere maat of een ander stelsel. Kies met where welke meetellen, en met newest het veld met de datum (de nieuwste ligt boven). Een rij zegt:", "Every object of this layer names a file. At one place there can be more: an older edition, another cell size or another system. Choose with where which ones count, and with newest the field with the date (the newest goes on top). A row says:"), catalogue.other_rows.iter().map(|row| Evidence::words(row, "layer")).collect()));
+            questions.push(question("find.where", tr("Elk object van deze laag wijst een bestand aan. Op één plek kunnen er meer liggen: een oudere uitgave, een andere maat of een ander stelsel. Kies met where welke meetellen, en met newest het veld met de datum (de nieuwste ligt boven). Een rij zegt:", "Every object of this layer names a file. At one place there can be more: an older edition, another cell size or another system. Choose with where which ones count, and with newest the field with the date (the newest goes on top). A row says:"), catalogue.other_rows.iter().map(|row| Evidence::words(people::without_contacts(row), "layer")).collect()));
         } else if !catalogue.other_rows.is_empty() {
-            questions.push(question("find.where", tr("Het antwoord noemt meer bestanden, en zegt niet waar ze liggen. Klopt het voorgestelde bestand? Kies anders een ander door het object in where te vervangen door een van deze regels.", "The answer names more files, and does not say where they lie. Is the proposed file right? To choose another, replace the object in where with one of these lines."), catalogue.other_rows.iter().map(|row| Evidence::words(row, "answer")).collect()));
+            questions.push(question("find.where", tr("Het antwoord noemt meer bestanden, en zegt niet waar ze liggen. Klopt het voorgestelde bestand? Kies anders een ander door het object in where te vervangen door een van deze regels.", "The answer names more files, and does not say where they lie. Is the proposed file right? To choose another, replace the object in where with one of these lines."), catalogue.other_rows.iter().map(|row| Evidence::words(people::without_contacts(row), "answer")).collect()));
         }
         if !catalogue.other_files.is_empty() {
-            questions.push(question("find.link", format!("{} {}. {}", tr("Een rij noemt meer bestanden. Gekozen is", "A row names more files. Chosen is"), form.find.last().map_or("", |step| step.link.as_str()), tr("Is dat het goede? Anders een van deze in link, met technique cog voor hoogtes of beelden, points voor .las en .laz, file voor objecten:", "Is that the right one? If not, one of these in link, with technique cog for heights or images, points for .las and .laz, file for objects:")), catalogue.other_files.iter().map(|path| Evidence::words(path, "answer")).collect()));
+            questions.push(question("find.link", format!("{} {}. {}", tr("Een rij noemt meer bestanden. Gekozen is", "A row names more files. Chosen is"), form.find.last().map_or("", |step| step.link.as_str()), tr("Is dat het goede? Anders een van deze in link, met technique cog voor hoogtes of beelden, points voor .las en .laz, file voor objecten:", "Is that the right one? If not, one of these in link, with technique cog for heights or images, points for .las and .laz, file for objects:")), catalogue.other_files.iter().map(|path| Evidence::words(people::without_contacts(path), "answer")).collect()));
         }
     }
     form.questions.extend(questions);
@@ -281,7 +281,8 @@ pub(super) fn draft(started: Started) -> Result<Json, Failed> {
         _ => heights_seen(&mut form, key.as_deref(), &area, cancelled),
     };
     let seen = match seen {
-        Err(Fault::Failed(said)) if spot.catalogue.as_ref().is_some_and(|catalogue| catalogue.is_a_layer) => {
+        Err(fault @ Fault::Failed(_)) if spot.catalogue.as_ref().is_some_and(|catalogue| catalogue.is_a_layer) => {
+            let said = fault.message();
             form.questions.push(question("find", format!("{} {said}", tr("Het bestand van het eerste object kon nog niet gelezen worden:", "The file of the first object could not be read yet:")), Vec::new()));
             Some(Seen { says: vec![said], classes: Vec::new() })
         }

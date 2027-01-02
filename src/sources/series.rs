@@ -10,7 +10,7 @@ use crate::gis::{files, http};
 use crate::lang::tr;
 use crate::sources::fetch::{self, Fault, Request, Server};
 use crate::sources::form::{Decimal, Form, Meaning, Op, RowFormat, Rows, Series};
-use crate::sources::meaning;
+use crate::sources::{meaning, people};
 
 pub const RESULTS: [&str; 11] = ["last", "last_time", "last_status", "highest", "highest_time", "lowest", "lowest_time", "count", "first_time", "below", "above"];
 const FAILED: &str = "failed";
@@ -213,7 +213,7 @@ impl Series {
 
     fn row(&self, row: &dyn Fn(&str) -> Json) -> Row {
         if let Some(filter) = self.use_only.iter().find(|filter| !fetch::passes(filter, &row(&filter.field))) {
-            let word = meaning::text(&row(&filter.field)).unwrap_or_else(|| tr("leeg", "empty").to_owned());
+            let word = meaning::text(&row(&filter.field)).map_or_else(|| tr("leeg", "empty").to_owned(), people::quoted);
             return Row::Refused(format!("{} = {word}", filter.field));
         }
         let status = self.status.as_deref().map(row).unwrap_or_default();
@@ -232,7 +232,7 @@ impl Series {
         if measured.is_none() && !meaning::blank(&raw) {
             return Row::Unread;
         }
-        Row::Counts(measured, word, self.preference(&status))
+        Row::Counts(measured, word.map(people::quoted), self.preference(&status))
     }
 
     fn read(&self, body: &str, now: DateTime<Utc>, until: Option<NaiveDate>) -> Result<Read, String> {
@@ -381,7 +381,7 @@ fn address(series: &Series, template: &str, properties: &Json) -> Option<Result<
     address.push_str(rest);
     let allowed = series.origin.as_deref().and_then(http::origin);
     if template.starts_with('{') && http::origin(&address) != allowed {
-        return Some(Err(format!("{address} · {} {}", tr("wijst niet naar de server die het formulier noemt:", "does not lead to the server the form names:"), series.origin.as_deref().unwrap_or_default())));
+        return Some(Err(format!("{} · {} {}", people::quoted(address), tr("wijst niet naar de server die het formulier noemt:", "does not lead to the server the form names:"), series.origin.as_deref().unwrap_or_default())));
     }
     Some(Ok(address))
 }

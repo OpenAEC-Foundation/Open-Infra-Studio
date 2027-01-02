@@ -85,3 +85,12 @@ journal of an import and an edit. `tests/it/things_dwg.rs` reads it to check
 that such a drawing keeps every thing and value. Source: OpenAEC Foundation,
 Open Infra Studio, 2026. Licence: GPL-3.0-only, like
 [LICENSE](../../../LICENSE).
+
+`address-as-id-d942d5db1.dwg` was written by Open CAD Studio with the code of Open
+Infra at commit `d942d5db1`, the last one that kept an e-mail address as the
+number of an object: two invented manholes from a GeoJSON file whose ids are
+addresses of invented people, one with a telephone number in its material.
+`tests/e2e/things_update.py` reopens it to check that placing and updating
+still recognise both, and that no address leaves it in an export. Source:
+OpenAEC Foundation, Open Infra Studio, 2026. Licence: GPL-3.0-only, like
+[LICENSE](../../../LICENSE).

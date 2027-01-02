@@ -1,6 +1,7 @@
 import copy
 import json
 import math
+import shutil
 import sys
 import tempfile
 import time
@@ -8,7 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from infra_objects import drawing, fields
+from infra_objects import FIXTURES, drawing, fields
 from replay import made_here
 from things_objects import (AREAS, FORMS, Arcgis, Ogc, Replay, as_if_proven, all_handles, area_text, by_source, drawn, extent, handles, ifc_things, inner, localized,
                             inspect_things, originals_by_source, path_length, place, points, rows_of, run_on, served_features, settings, things_on, value, xy)
@@ -839,6 +840,35 @@ def a_row_that_lost_its_position_is_not_gone(root):
         assert found == ({"2": "gone"}, set("134")), ("a row that is taken out of the file is gone", found)
 
 
+def an_older_drawing_with_an_address_as_id_keeps_its_objects(root):
+    things_on()
+    settings(root)
+    old = root / "old.dwg"
+    shutil.copyfile(FIXTURES / "address-as-id-d942d5db1.dwg", old)
+    table, path, exported = root / "manholes.geojson", root / "own-manholes.json", root / "out.geojson"
+
+    def supplied(moved):
+        table.write_text(json.dumps({"type": "FeatureCollection", "crs": {"type": "name", "properties": {"name": "urn:ogc:def:crs:EPSG::28992"}}, "features": [
+            {"type": "Feature", "id": who, "properties": {"material": material}, "geometry": {"type": "Point", "coordinates": [x, 425000]}}
+            for who, material, x in (("person1@example.org", "call 06-12345678", 105000), ("person2@example.org", "concrete", 105005 + moved))]}))
+    path.write_text(json.dumps(promised({"form": 1, "id": "own-manholes", "revision": 1, "name": {"en": "Own manholes"}, "attribution": "Invented test data", "subject": "utilities", "technique": "file", "url": table.name,
+                                         "own_file": True, "crs": "EPSG:28992", "layers": [{"name": "manholes"}], "delivery": "objects",
+                                         "meaning": {"properties": {"material": {"from": "material"}}, "evidence": {"properties.material": {"says": "made for this test", "at": "layer"}}}},
+                                        kind="manhole", status={"all": "existing"})))
+    supplied(0)
+    with drawing(root, old) as (send, command):
+        before = {t["id"] for t in inspect_things(command, "before")["things"]}
+        place(command, path)
+        assert {t["id"] for t in inspect_things(command, "again")["things"]} == before, "an object that stands there is not placed a second time"
+        supplied(1)
+        command(f"GIS_UPDATE FORM={path}", "look", part="things")
+        command(f"GIS_UPDATE FORM={path} TAKE=all", "take", part="things")
+        after = inspect_things(command, "after")["things"]
+        assert {t["id"] for t in after} == before, "a moved object stays the same object"
+        command(f"GIS_EXPORT_GEOJSON {exported}", "export", part=None)
+    assert "@example.org" not in json.dumps(after) + exported.read_text(), "no address leaves the drawing"
+
+
 def pipe(pid, a, b, up, down):
     return {"type": "Feature", "geometry": {"type": "LineString", "coordinates": [a, b]}, "properties": {
         "WwPipeID": pid, "ServiceStatus": "In Service", "Type": "Gravity", "DiameterDescription": "225", "Construction": "PVC", "UpstreamInvert": 10.0,
@@ -874,7 +904,7 @@ SCENARIOS = (lyon_updated_from_the_source, buildings_updated_from_the_source, pi
              two_forms_updated_each_from_its_own_delivery, lines_updated_stay_cut_at_the_area, placements_keep_their_own_area, a_property_taken_while_the_shape_stays, trees_moved_over_the_edge_are_followed, a_failed_question_calls_no_tree_gone,
              a_tree_is_followed_after_its_identifier_field_was_renamed, two_of_three_trees_moved_far, an_identifier_is_asked_for_with_the_values_the_drawing_keeps,
              every_tree_shifted_is_told_from_trees_that_moved, erased_object_drawn_again_as_what_it_was, pipe_links_updated_from_the_source,
-             a_drawn_table_counts_a_tree_gone_at_the_source, a_row_that_lost_its_position_is_not_gone)
+             a_drawn_table_counts_a_tree_gone_at_the_source, a_row_that_lost_its_position_is_not_gone, an_older_drawing_with_an_address_as_id_keeps_its_objects)
 
 
 if __name__ == "__main__":

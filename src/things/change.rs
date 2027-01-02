@@ -9,7 +9,7 @@ use super::body;
 use super::journal::{self, Cause, Change, Journal, Listed, Patch, ThingChange};
 use super::kinds::{Kind, Kinds, Quantity, ValueType};
 use super::reconcile::{self, Finding, Thing};
-use super::record::{self, Layer, Record, Status, Target, Value};
+use super::record::{self, Layer, Origin, Record, Status, Target, Value};
 use super::views::{self, Looks};
 use super::follow::Followed;
 use super::{copies, place, shape};
@@ -17,6 +17,8 @@ use crate::bridge;
 use crate::lang::tr;
 use crate::nlcs::LayerSpec;
 use crate::sources::draft;
+use crate::sources::form::Form;
+use crate::sources::people;
 
 pub const SHAPE: &str = "shape";
 pub const STATUS: &str = "status";
@@ -568,7 +570,16 @@ struct Step {
     says: String,
 }
 
-fn steps_of(d: &Drawing, id: &Uuid, kind: Option<&Kind>, delivery: Option<Uuid>) -> (Vec<Step>, HashMap<(String, Layer), String>) {
+pub(crate) fn is_taken_out(p: &Patch) -> bool {
+    p.old == Some(Value::Unknown(super::record::Reason::Placeholder))
+}
+
+pub(crate) fn said_taken_out(forms: &[Form], origin: Option<&Origin>, property: &str) -> String {
+    let meaning = origin.and_then(|o| forms.iter().find(|form| form.key() == o.form)?.meaning(&o.layer));
+    people::said_taken_out(&meaning.map(|meaning| super::update::columns_behind(meaning, property)).unwrap_or_default())
+}
+
+fn steps_of(d: &Drawing, id: &Uuid, kind: Option<&Kind>, delivery: Option<Uuid>, taken_out: &dyn Fn(&str) -> String) -> (Vec<Step>, HashMap<(String, Layer), String>) {
     let mut steps = Vec::new();
     let mut by: HashMap<(String, Layer), String> = HashMap::new();
     for c in &d.journal.changes {
@@ -591,6 +602,7 @@ fn steps_of(d: &Drawing, id: &Uuid, kind: Option<&Kind>, delivery: Option<Uuid>)
                     let name = property_word(kind, &p.property);
                     match (p.property.as_str(), &p.old, &p.new) {
                         (COPY_OF | BROKEN_OFF, _, _) => format!("{name} {}", say(kind, &p.property, &p.new)),
+                        _ if is_taken_out(p) => format!("{name} {} → {} ({})", taken_out(&p.property), say(kind, &p.property, &p.new), layer_word(p.layer)),
                         (_, None, Some(_)) => format!("{name} {} ({})", say(kind, &p.property, &p.new), layer_word(p.layer)),
                         (_, Some(_), None) => format!("{name} {} {} ({})", say(kind, &p.property, &p.old), tr("losgelaten", "let go"), layer_word(p.layer)),
                         _ => format!("{name} {} → {} ({})", say(kind, &p.property, &p.old), say(kind, &p.property, &p.new), layer_word(p.layer)),
@@ -638,7 +650,9 @@ pub fn show_in(d: &Drawing, id: Uuid) -> Result<(Json, String), String> {
     let t = d.thing(&id)?;
     let kind = t.record.as_ref().and_then(|r| d.kind(r).ok());
     let delivery = t.record.as_ref().and_then(|r| r.origin.as_ref()).map(|o| o.delivery);
-    let (steps, by) = steps_of(d, &id, kind.as_ref(), super::update::placed_in(&d.journal, &id).or(delivery));
+    let forms = if d.journal.changes.iter().flat_map(|c| &c.things).any(|t| t.id == id && t.patch.iter().any(is_taken_out)) { copies::Drawn::read()?.forms } else { Vec::new() };
+    let origin = t.record.as_ref().and_then(|r| r.origin.as_ref());
+    let (steps, by) = steps_of(d, &id, kind.as_ref(), super::update::placed_in(&d.journal, &id).or(delivery), &|property| said_taken_out(&forms, origin, property));
     let supplier = steps.first().filter(|_| delivery.is_some()).map(|s| s.when.clone());
     let said = |property: &str, layer: Layer, value: String| {
         let when = by.get(&(property.to_string(), layer)).cloned().or_else(|| (layer == Layer::Supplied).then(|| supplier.clone()).flatten());
@@ -769,11 +783,16 @@ pub fn back(id: Uuid, to: u32) -> Result<(Json, String), String> {
     let change = d.journal.changes.iter().find(|c| c.seq == to).ok_or_else(|| format!("{} {to} · {}", tr("wijziging", "change"), tr("bestaat niet", "does not exist")))?;
     let earlier = change.things.iter().find(|c| c.id == id).ok_or_else(|| format!("{} {to} · {}", tr("wijziging", "change"), tr("raakte dit object niet", "did not touch this object")))?.patch.clone();
     let mut skipped = Vec::new();
-    let w = rewrite(&d, t, |r, _| {
+    let mut not_kept = Vec::new();
+    let w = rewrite(&d, t, |r, kind| {
         let mut patch = Vec::new();
         for p in earlier.iter().rev() {
             if p.property == SHAPE {
                 skipped.push(SHAPE);
+                continue;
+            }
+            if is_taken_out(p) {
+                not_kept.push(property_word(Some(kind), &p.property));
                 continue;
             }
             let old = if p.property == STATUS {
@@ -799,7 +818,10 @@ pub fn back(id: Uuid, to: u32) -> Result<(Json, String), String> {
     if !skipped.is_empty() {
         says.push_str(&format!(". {}", tr("De vorm gaat niet vanzelf terug: verplaats hem zelf.", "The shape does not return by itself: move it yourself.")));
     }
-    Ok(followed.tell(json!({"thing": id, "change": seq, "returned_from": to}), says))
+    if !not_kept.is_empty() {
+        says.push_str(&format!(". {}: {}", tr("Blijft zoals het is, omdat de eerdere waarde iets over een persoon zei en niet is bewaard", "Stays as it is, because the earlier value told of a person and was not kept"), not_kept.join(", ")));
+    }
+    Ok(followed.tell(json!({"thing": id, "change": seq, "returned_from": to, "not_kept": not_kept}), says))
 }
 
 #[derive(Serialize)]

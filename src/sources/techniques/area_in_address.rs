@@ -7,7 +7,7 @@ use crate::gis::{crs, http};
 use crate::lang::tr;
 use crate::sources::fetch::{may_be_cut_off, Answer, Area, End, Fault, Field, Offered, Part, Server, Session, Technique};
 use crate::sources::form::{AnswerParts, Form, Problem};
-use crate::sources::{meaning, recognise};
+use crate::sources::{meaning, people, recognise};
 
 pub struct Reader;
 
@@ -237,13 +237,13 @@ pub(crate) fn at<'j>(json: &'j Json, path: &str) -> Option<&'j Json> {
 
 fn holding(json: &Json) -> String {
     match json {
-        Json::Object(fields) => fields.keys().take(20).cloned().collect::<Vec<_>>().join(", "),
-        other => other.to_string().chars().take(200).collect(),
+        Json::Object(fields) => fields.keys().take(20).cloned().map(people::quoted).collect::<Vec<_>>().join(", "),
+        other => people::start_of(&other.to_string(), 200),
     }
 }
 
 pub(crate) fn complaint(json: &Json) -> Option<String> {
-    ["message", "error.message", "error", "detail.0.msg", "detail", "title", "errors"].iter().find_map(|path| at(json, path)).filter(|said| !said.is_null()).map(|said| meaning::text(said).unwrap_or_else(|| said.to_string()).chars().take(300).collect())
+    ["message", "error.message", "error", "detail.0.msg", "detail", "title", "errors"].iter().find_map(|path| at(json, path)).filter(|said| !said.is_null()).map(|said| people::start_of(&meaning::text(said).unwrap_or_else(|| said.to_string()), 300))
 }
 
 fn objects_path(parts: &AnswerParts) -> &str {
@@ -264,7 +264,7 @@ fn shaped(parts: &AnswerParts, mut object: Json) -> Result<Json, String> {
             None | Some(Json::Null) => Json::Null,
             Some(Json::String(words)) if words.trim().is_empty() => Json::Null,
             Some(Json::String(words)) => file::shape_in_words(words).or_else(|| serde_json::from_str(words).ok().filter(|shape: &Json| shape["type"].is_string()))
-                .ok_or_else(|| format!("answer.geometry «{field}» · {} «{}»", tr("geen WKT of GeoJSON:", "neither WKT nor GeoJSON:"), words.chars().take(60).collect::<String>()))?,
+                .ok_or_else(|| format!("answer.geometry «{field}» · {} «{}»", tr("geen WKT of GeoJSON:", "neither WKT nor GeoJSON:"), people::start_of(words, 60)))?,
             Some(shape) => shape.clone(),
         }
     } else if let Some((x, y)) = parts.x.as_ref().zip(parts.y.as_ref()) {
@@ -366,7 +366,7 @@ impl Pages<'_> {
 
     fn read(&self, url: &str) -> Result<Page, Fault> {
         let fetched = self.server.data(self.server.get(url)?)?;
-        let mut json: Json = serde_json::from_slice(&fetched.body).map_err(|e| Fault::Refused(format!("{} ({e}) · {}", tr("geen leesbare JSON", "no readable JSON"), http::decode_text(fetched.body.clone()).chars().take(200).collect::<String>())))?;
+        let mut json: Json = serde_json::from_slice(&fetched.body).map_err(|e| Fault::Refused(format!("{} ({e}) · {}", tr("geen leesbare JSON", "no readable JSON"), people::start_of(&http::decode_text(fetched.body.clone()), 200))))?;
         if self.server.form.crs.is_none() {
             let member = json["crs"]["properties"]["name"].as_str();
             if let Some(said) = member.or(fetched.content_crs.as_deref()) {

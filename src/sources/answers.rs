@@ -41,7 +41,7 @@ impl Shape {
             Shape::Html => {
                 let links = web::anchors(text, address);
                 if links.is_empty() {
-                    let said = super::forms::readable(text).chars().take(160).collect::<String>();
+                    let said = super::people::start_of(&super::forms::readable(text), 160);
                     return Err(format!("{} «{said}»", no_links()));
                 }
                 Ok(links.into_iter().map(|link| {

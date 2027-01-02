@@ -178,7 +178,7 @@ fn shown(caller: &Caller, fetched: &http::Fetched) -> String {
     let title = text.to_ascii_lowercase().find("<title>").and_then(|i| text.get(i + 7..)).and_then(|t| t.split('<').next()).map(str::trim).filter(|t| !t.is_empty());
     let kind = if fetched.content_type.is_empty() { "?".to_owned() } else { fetched.content_type.split(';').next().unwrap_or("").to_owned() };
     match title {
-        Some(title) => format!("{kind} «{}»", title.chars().take(80).collect::<String>()),
+        Some(title) => format!("{kind} «{}»", super::people::start_of(title, 80)),
         None => format!("{kind}, {} bytes", fetched.body.len()),
     }
 }
