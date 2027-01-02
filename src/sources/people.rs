@@ -440,14 +440,11 @@ fn with_a_code_for_each_address(value: &mut Json) {
     }
 }
 
-fn own_numbers() -> [String; 2] {
-    ["/id".to_owned(), format!("/properties/{OWN_ID}")]
-}
-
 pub(crate) fn number_without_address(feature: &mut Json) {
-    for number in own_numbers() {
-        if let Some(id) = feature.pointer_mut(&number) {
+    for number in ["/id".to_owned(), format!("/properties/{OWN_ID}")] {
+        if let Some(id) = feature.pointer_mut(&number).filter(|id| contains_address(id)) {
             with_a_code_for_each_address(id);
+            feature[LEFT_OUT_HERE]["own_number"] = json!(true);
         }
     }
 }
@@ -491,19 +488,12 @@ pub(crate) fn was_replaced(row: &Json, field: &str) -> bool {
     !row[LEFT_OUT_HERE]["columns"][field].is_null()
 }
 
-fn note_replaced(row: &mut Json, field: &str) {
-    row[LEFT_OUT_HERE]["columns"][field] = json!(false);
-}
-
 pub(crate) fn told_of_people(rows: &[Json]) -> bool {
     rows.iter().any(|row| !row[LEFT_OUT_HERE].is_null())
 }
 
 pub(crate) fn leave_out(form: &Form, layer: &str, rows: &mut [Json]) {
-    for row in rows.iter_mut().filter(|row| own_numbers().iter().filter_map(|number| row.pointer(number)).any(contains_address)) {
-        number_without_address(row);
-        note_replaced(row, OWN_ID);
-    }
+    rows.iter_mut().for_each(number_without_address);
     let Some(meaning) = form.meaning(layer) else { return };
     let numbers: BTreeSet<&String> = numbers(meaning).collect();
     for field in meaning.fields_read() {
@@ -511,7 +501,7 @@ pub(crate) fn leave_out(form: &Form, layer: &str, rows: &mut [Json]) {
             let Some(value) = row.get_mut("properties").and_then(|properties| properties.get_mut(&field)) else { continue };
             if numbers.contains(&field) && contains_address(value) {
                 with_a_code_for_each_address(value);
-                note_replaced(row, &field);
+                row[LEFT_OUT_HERE]["columns"][&field] = json!(false);
             } else if is_left_out(meaning, &field, value) {
                 let value = value.take();
                 note_left_out(row, &field, &value);
