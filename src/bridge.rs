@@ -699,16 +699,18 @@ pub(crate) fn from_drawing(p: [f64; 2]) -> [f64; 2] {
 }
 
 #[derive(Clone, PartialEq)]
-enum DrawingSite {
+pub(crate) enum DrawingSite {
     Stored(Site),
-    Geodata(Option<Site>),
+    Geodata(Site),
+    Missing,
+    Unchecked,
 }
 
 impl DrawingSite {
     fn site(&self) -> Option<&Site> {
         match self {
-            Self::Stored(site) => Some(site),
-            Self::Geodata(site) => site.as_ref(),
+            Self::Stored(site) | Self::Geodata(site) => Some(site),
+            Self::Missing | Self::Unchecked => None,
         }
     }
 
@@ -716,25 +718,31 @@ impl DrawingSite {
         if let Some(site) = stored {
             return Self::Stored(site);
         }
-        if let Some(Self::Geodata(site)) = shared().lock().unwrap().locations.get(&tab) {
-            return Self::Geodata(site.clone());
+        if let Some(known @ (Self::Geodata(_) | Self::Missing)) = shared().lock().unwrap().locations.get(&tab) {
+            return known.clone();
         }
-        Self::Geodata(geodata_site(unit))
+        geodata_site(unit).unwrap_or(Self::Unchecked)
     }
 }
 
-pub(crate) fn geodata_site(unit: f64) -> Option<Site> {
+pub(crate) fn location_unchecked() -> bool {
+    let Some(t) = target() else { return true };
+    matches!(shared().lock().unwrap().locations.get(&t.tab_id), None | Some(DrawingSite::Unchecked))
+}
+
+pub(crate) fn geodata_site(unit: f64) -> Option<DrawingSite> {
     use crate::gis::geodata::{self, GeoLocation};
     require_work_folder().ok()?;
     view_entities(|_| false).filter(|(_, _, size)| *size < SNAPSHOT_SAFE)?;
     let PluginResponse::Document(doc) = request(PluginRequest::DocumentSnapshot).ok()? else { return None };
-    match geodata::site_from(&GeoLocation::of_drawing(&doc)?, unit) {
+    let Some(location) = GeoLocation::of_drawing(&doc) else { return Some(DrawingSite::Missing) };
+    match geodata::site_from(&location, unit) {
         Ok(mut site) => {
             site.region = crate::localisation::Region::at(site.lon, site.lat);
             let mode = if site.absolute { crate::lang::tr("absoluut", "absolute") } else { crate::lang::tr("relatief", "relative") };
             let taken = crate::lang::tr("Projectlocatie overgenomen uit het GEODATA-object van de tekening:", "Project location taken from the drawing's GEODATA object:");
             push_info(&crate::with_caution(&site, format!("{taken} {} ({mode}).", site.crs)));
-            Some(site)
+            Some(DrawingSite::Geodata(site))
         }
         Err(e) => {
             push_info(&e);
@@ -1157,7 +1165,7 @@ pub(crate) fn save_region(region: crate::localisation::Region) -> Result<Site, S
 fn change_site(replacing: bool, next: impl FnOnce(Option<Site>) -> Result<Site, String>) -> Result<Site, String> {
     let unit = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.unit_factor;
     let label = crate::lang::tr("Projectlocatie", "Project location");
-    with_import_undo(label, || {
+    with_undo(label, Step::ChangeSite, || {
         let now = fresh_site(replacing)?;
         site_seen_by_this_command(now.as_ref());
         let site = keep_placed_objects_in_place(&next(now)?)?;
@@ -1216,17 +1224,30 @@ pub(crate) fn active_project() -> Result<(Target, Option<Site>), String> {
     Ok((target, site))
 }
 
-fn fresh_site(replacing: bool) -> Result<Option<Site>, String> {
+fn read_site_record(replacing: bool) -> Result<Option<Site>, String> {
     let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
     let mut records = xrecords_from_host(&path, &[SITE_RECORD])?;
-    let site = site_from_read(records.pop().ok_or("ReadXRecords: SITE")?, replacing)?;
-    Ok(site.or_else(|| {
-        let tab = target()?.tab_id;
-        match shared().lock().unwrap().locations.get(&tab)? {
-            DrawingSite::Geodata(site) => site.clone(),
-            DrawingSite::Stored(_) => None,
-        }
-    }))
+    site_from_read(records.pop().ok_or("ReadXRecords: SITE")?, replacing)
+}
+
+fn adopted_site(t: &Target) -> Option<Site> {
+    match shared().lock().unwrap().locations.get(&t.tab_id)? {
+        DrawingSite::Geodata(site) => Some(site.clone()),
+        _ => None,
+    }
+}
+
+fn fresh_site(replacing: bool) -> Result<Option<Site>, String> {
+    Ok(read_site_record(replacing)?.or_else(|| adopted_site(&target()?)))
+}
+
+fn keep_adopted_site(t: &Target) -> Result<(), String> {
+    let Some(site) = adopted_site(t) else { return Ok(()) };
+    match read_site_record(false)? {
+        Some(stored) if !stored.places_like(&site) => Err(crate::sources::window::changed_place().into()),
+        Some(_) => Ok(()),
+        None => store_site(&site, t.clone()),
+    }
 }
 
 fn site_seen_by_this_command(site: Option<&Site>) {
@@ -2229,7 +2250,8 @@ pub(crate) fn burst_checked(b: Burst, take_back_unless_whole: impl FnOnce() -> R
     let draws = posts.iter().any(|p| matches!(p, PluginRequest::AddEntities(_)));
     let post = |p: PluginRequest| t.sender.post(p).map_err(|e| e.0);
     with_writes_held(|| {
-        let _step = UndoGroup::open(&t, &label)?;
+        Step::Import.begin(&t, &label)?;
+        let _step = UndoGroup(&t);
         crate::things::unless_stopping()?;
         let left = if draws { into_model_space(&t)? } else { None };
         let written = posts.into_iter().try_for_each(post)
@@ -2882,21 +2904,25 @@ fn batch_bytes() -> usize {
 }
 
 pub(crate) fn with_import_undo<R>(label: &str, write: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
+    with_undo(label, Step::Import, write)
+}
+
+fn with_undo<R>(label: &str, step: Step, write: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
     if IMPORT_UNDO_OPEN.get() {
         return write();
     }
+    let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     if COMMAND_CONTEXT.with(|c| c.borrow().is_none()) {
-        let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
-        return with_command_context(t, site(), None, || with_import_undo(label, write));
+        return with_command_context(t, site(), None, || with_undo(label, step, write));
     }
-    if let Some(step) = COMMAND_STEP.with(|s| s.borrow().clone()) {
-        open_command_step(&step)?;
+    if let Some(command) = COMMAND_STEP.with(|s| s.borrow().clone()) {
+        open_command_step(&t, &command, step)?;
         let result = write();
         forget_credits_of_nothing(&result);
         return result;
     }
     with_writes_held(|| {
-        begin_layer_undo(label)?;
+        step.begin(&t, label)?;
         start_step_tally();
         IMPORT_UNDO_OPEN.set(true);
         let _close = CloseUndo;
@@ -3007,12 +3033,12 @@ pub fn as_one_step<R>(label: &str, f: impl FnOnce() -> R) -> R {
     f()
 }
 
-fn open_command_step(label: &str) -> Result<(), String> {
+fn open_command_step(t: &Target, label: &str, step: Step) -> Result<(), String> {
     if !WRITES_HELD.get() {
         STEP_LOCK.set(Some(WRITING.lock().unwrap_or_else(|e| e.into_inner())));
         WRITES_HELD.set(true);
     }
-    if let Err(e) = begin_layer_undo(label) {
+    if let Err(e) = step.begin(t, label) {
         release_step_lock();
         return Err(e);
     }
@@ -3544,27 +3570,29 @@ fn with_layer_writes<R>(
     })
 }
 
-fn begin_layer_undo(label: &str) -> Result<(), String> {
-    check_project_before_writing()?;
-    undo_group_opened(request(PluginRequest::BeginUndoGroup { label: label.into() })?)
+enum Step {
+    Import,
+    ChangeSite,
 }
 
-fn undo_group_opened(answer: PluginResponse) -> Result<(), String> {
-    match answer {
-        PluginResponse::Ok => Ok(()),
-        other => Err(format!("BeginUndoGroup: {other:?}")),
+impl Step {
+    fn begin(self, t: &Target, label: &str) -> Result<(), String> {
+        check_project_before_writing()?;
+        match request_on(t, PluginRequest::BeginUndoGroup { label: label.into() })? {
+            PluginResponse::Ok => {}
+            other => return Err(format!("BeginUndoGroup: {other:?}")),
+        }
+        if let Self::Import = self {
+            if let Err(error) = keep_adopted_site(t) {
+                let _ = request_on(t, PluginRequest::EndUndoGroup);
+                return Err(error);
+            }
+        }
+        Ok(())
     }
 }
 
 struct UndoGroup<'a>(&'a Target);
-
-impl<'a> UndoGroup<'a> {
-    fn open(t: &'a Target, label: &str) -> Result<Self, String> {
-        check_project_before_writing()?;
-        undo_group_opened(request_on(t, PluginRequest::BeginUndoGroup { label: label.into() })?)?;
-        Ok(Self(t))
-    }
-}
 
 impl Drop for UndoGroup<'_> {
     fn drop(&mut self) {

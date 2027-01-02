@@ -1053,8 +1053,7 @@ const RD_NEW: &str = "EPSG:28992";
 fn site_command(host: &mut dyn HostApi, cmd: &str) {
     let args: Vec<&str> = cmd.split_whitespace().skip(1).collect();
     let num = |i: usize| args.get(i).and_then(|a| a.replace(',', ".").parse::<f64>().ok());
-    let stored = bridge::site();
-    let mut site = stored.unwrap_or_else(||Site::for_region(localisation::current()));
+    let mut site = bridge::site().unwrap_or_else(|| Site::for_region(localisation::current()));
     let rd = args.first().is_some_and(|a| a.eq_ignore_ascii_case("RD"));
     let grid = args.first().is_some_and(|a| a.eq_ignore_ascii_case("XY"));
     let at = usize::from(rd || grid);
@@ -1081,10 +1080,13 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
         (site.crs, site.crs_chosen) = (RD_NEW.into(), true);
     }
     let keyword = |k: &str| args.iter().any(|a| a.eq_ignore_ascii_case(k));
+    let mut unchecked = false;
     if keyword("RELATIEF") {
         site.absolute = false;
     } else if keyword("ABSOLUUT") {
         site.absolute = true;
+    } else {
+        unchecked = bridge::location_unchecked();
     }
     let name: Vec<&str> = args
         .iter()
@@ -1116,7 +1118,7 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
             return bridge::error(&swapped);
         }
         site.set_size_in_metres(width.unwrap_or(old_width), height);
-        save_site_reply(site)
+        save_site_reply(site, unchecked)
     });
 }
 
@@ -1141,12 +1143,20 @@ fn with_caution(site: &Site, stored: String) -> String {
     [Some(stored), site.outside_caution(), site.position_caution(&gis::crs::Placement::current())].into_iter().flatten().collect::<Vec<_>>().join(" ")
 }
 
-fn save_site_reply(site: Site) {
+fn save_site_reply(site: Site, unchecked: bool) {
     match bridge::save_site(&site) {
         Ok(site) => {
             civiel::api::note_site(Some(&site));
             let [width, height] = site.rounded_size_in_metres();
-            bridge::info(&with_caution(&site, lang::tr_format!("Projectlocatie {}: X {:.2} Y {:.2} ({}), {} × {} m.", "Project location {}: X {:.2} Y {:.2} ({}), {} × {} m.", site.label, site.origin_e, site.origin_n, site.crs, width, height)));
+            let mut message = lang::tr_format!("Projectlocatie {}: X {:.2} Y {:.2} ({}), {} × {} m.", "Project location {}: X {:.2} Y {:.2} ({}), {} × {} m.", site.label, site.origin_e, site.origin_n, site.crs, width, height);
+            if unchecked {
+                let mode = if site.absolute { "ABSOLUUT" } else { "RELATIEF" };
+                message.push_str(&lang::tr_format!(
+                    " Open Infra kon niet controleren of de tekening al een eigen locatie had. GIS_SITE heeft {mode} gebruikt. Controleer dit voordat je importeert.",
+                    " Open Infra could not check whether the drawing already had a location of its own. GIS_SITE used {mode}. Check this before importing."
+                ));
+            }
+            bridge::info(&with_caution(&site, message));
             ui::repaint();
         }
         Err(e) => bridge::error(&format!("GIS_SITE: {e}")),
