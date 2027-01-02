@@ -762,7 +762,7 @@ pub(crate) fn brought_into_the_project(doc: &CadDocument, site: &Site, unit_fact
             handles.remove(&handle);
             match crate::civiel::landxml::alignment_placed_by(&doc.get_entity(handle).unwrap().clone(), f, &place) {
                 Ok(mut placed) => {
-                    crate::civiel::herkomst::now_in_the_project(&mut placed);
+                    crate::civiel::herkomst::now_in_the_project(&mut placed, site);
                     brought.doc.get_entity_mut(handle).map(|drawn| *drawn = placed);
                 }
                 Err(_) => { brought.not_rebuilt.insert(handle); }
@@ -775,7 +775,7 @@ pub(crate) fn brought_into_the_project(doc: &CadDocument, site: &Site, unit_fact
         for (mut carried, handle) in carried.entities.into_iter().zip(carried.exported_from) {
             let Some((handle, drawn)) = handle.and_then(|handle| Some((handle, brought.doc.get_entity_mut(handle)?))) else { continue };
             (carried.common_mut().handle, carried.common_mut().owner_handle) = (drawn.common().handle, drawn.common().owner_handle);
-            crate::civiel::herkomst::now_in_the_project(&mut carried);
+            crate::civiel::herkomst::now_in_the_project(&mut carried, site);
             *drawn = carried;
             brought.not_rebuilt.remove(&handle);
         }

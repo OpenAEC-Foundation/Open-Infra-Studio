@@ -47,9 +47,19 @@ pub(crate) fn came_in(e: &EntityType, system: &str) -> bool {
     value(e, SUPPLIED_IN).is_some_and(|stored| matches!(systems(stored).as_slice(), [one] if plain(one) == plain(system)))
 }
 
-pub(crate) fn now_in_the_project(e: &mut EntityType) {
+pub(crate) fn now_in_the_project(e: &mut EntityType, project: &Site) {
+    if !states_its_system(e) {
+        return;
+    }
     let Some(mut record) = e.common().extended_data.get_record(crate::bridge::XDATA_APP).cloned() else { return };
-    record.values.retain(|value| !matches!(value, XDataValue::String(pair) if [SUPPLIED_IN, PUT_AT].iter().any(|key| pair.strip_prefix(key).is_some_and(|rest| rest.starts_with('=')))));
+    let at = DrawingPoint::read(e).map(|point| point.xy).or_else(|| axis_on_any_layer(e).map(|axis| axis.at(0.0).0)).unwrap_or_else(|| bounds(e)[0]);
+    for (key, now) in supplied_in(&crs::without_height(&project.crs), at) {
+        for value in &mut record.values {
+            if matches!(value, XDataValue::String(pair) if pair.strip_prefix(key).is_some_and(|rest| rest.starts_with('='))) {
+                *value = XDataValue::String(format!("{key}={now}").into());
+            }
+        }
+    }
     e.common_mut().extended_data.upsert_record(record);
 }
 
