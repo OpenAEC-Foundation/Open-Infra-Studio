@@ -13,10 +13,19 @@ use crate::object_data::{value, DrawingPoint};
 
 const SUPPLIED_IN: &str = "oi.plan.v1.system";
 const PUT_AT: &str = "oi.plan.v1.at";
+const CONVERTED_FROM: &str = "oi.plan.v1.from";
 const MILLIMETRES: f64 = 0.002;
 
 pub(super) fn supplied_in(system: &str, at: XY) -> [(&'static str, String); 2] {
     [(SUPPLIED_IN, listed(&[system.to_owned()])), put_at(at)]
+}
+
+pub(super) fn converted_from(system: &str) -> (&'static str, String) {
+    (CONVERTED_FROM, system.to_owned())
+}
+
+pub(super) fn supplied_system(e: &EntityType) -> Option<&str> {
+    value(e, CONVERTED_FROM).or_else(|| value(e, SUPPLIED_IN).filter(|_| came_in_one_system(e)))
 }
 
 fn put_at(at: XY) -> (&'static str, String) {
@@ -267,6 +276,10 @@ pub(crate) struct Elsewhere {
     unclear: HashSet<Handle>,
     not_rebuilt: BTreeSet<Handle>,
     confirmed: Option<String>,
+}
+
+pub(super) fn lie_further_apart_than(a: &EntityType, b: &EntityType, distance: f64) -> bool {
+    apart(&bounds(a), &bounds(b)) > distance
 }
 
 fn apart(a: &[XY; 2], b: &[XY; 2]) -> f64 {

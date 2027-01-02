@@ -1962,11 +1962,7 @@ pub fn length_profile(opt: &super::CivielOptions, handle: Option<Handle>, at: Op
     let title = prepared.title.clone();
     crate::bridge::with_import_undo(&title, || {
         let mut said = prepared.write(&terrains)?;
-        match bring_design_into_section(opt, &al, axis_h)? {
-            Brought::Nothing => {}
-            Brought::Drawn => said.push_str(tr(" Het ontwerpprofiel is erin getekend.", " The design profile was drawn in it.")),
-            Brought::Unreadable(why) | Brought::ChangedByHand(why) => said.push_str(&tr_format!(" Zonder ontwerpprofiel: {why}.", " Without the design profile: {why}.")),
-        }
+        said.push_str(&bring_design_into_section(opt, &al, axis_h)?);
         Ok(said)
     })
 }
@@ -3097,33 +3093,58 @@ pub(super) fn supply_design(ctx: &Ctx, doc: &CadDocument, axis: Handle, (al, was
     Ok(if here.is_some() { SuppliedDesign::Revised(n) } else { SuppliedDesign::Drawn(n) })
 }
 
-enum Brought {
-    Nothing,
-    Drawn,
-    Unreadable(String),
-    ChangedByHand(String),
+enum DesignStands<'a> {
+    InItsSection,
+    Outside { line: &'a EntityType, pvis: Vec<Pvi>, place: Graph },
+    Unusable(String),
 }
 
-fn bring_design_into_section(opt: &super::CivielOptions, al: &Alignment, axis: Handle) -> Result<Brought, String> {
-    let doc = super::document(&["lengteprofiel", "ontwerpprofiel"], &[axis])?;
-    let Some(line) = design_line(&doc, axis, &al.name) else { return Ok(Brought::Nothing) };
+fn design_stands<'a>(doc: &'a CadDocument, axis: Handle, name: &str) -> Result<DesignStands<'a>, String> {
+    let Some(line) = design_line(doc, axis, name) else { return Ok(DesignStands::InItsSection) };
     let pvis = match design_of(line) {
         Ok(pvis) => pvis,
-        Err(why) => return Ok(Brought::Unreadable(why)),
+        Err(why) => return Ok(DesignStands::Unusable(why)),
     };
-    let Some(frame) = section_of(&doc, axis, &al.name) else { return Ok(Brought::Nothing) };
+    let Some(frame) = section_of(doc, axis, name) else { return Ok(DesignStands::InItsSection) };
     let place = Graph::of(frame)?;
-    if place.holds(line, &pvis) {
-        return Ok(Brought::Nothing);
+    Ok(if place.holds(line, &pvis) {
+        DesignStands::InItsSection
+    } else if changed_by_hand(line, &pvis, place.f) {
+        DesignStands::Unusable(kept_as_changed_by_hand(line, true))
+    } else {
+        DesignStands::Outside { line, pvis, place }
+    })
+}
+
+pub(super) enum SectionStands {
+    Whole,
+    BesideItsDesign,
+    Broken(String),
+}
+
+pub(super) fn section_stands(doc: &CadDocument, axis: Handle, name: &str) -> SectionStands {
+    if let Some(why) = section_of(doc, axis, name).and_then(|frame| section_moved(frame).err()) {
+        return SectionStands::Broken(why);
     }
-    if changed_by_hand(line, &pvis, place.f) {
-        return Ok(Brought::ChangedByHand(kept_as_changed_by_hand(line, true)));
+    match design_stands(doc, axis, name) {
+        Ok(DesignStands::InItsSection) => SectionStands::Whole,
+        Ok(DesignStands::Outside { .. }) => SectionStands::BesideItsDesign,
+        Ok(DesignStands::Unusable(why)) | Err(why) => SectionStands::Broken(why),
     }
+}
+
+pub(super) fn bring_design_into_section(opt: &super::CivielOptions, al: &Alignment, axis: Handle) -> Result<String, String> {
+    let doc = super::document(&["lengteprofiel", "ontwerpprofiel"], &[axis])?;
+    let (line, pvis, place) = match design_stands(&doc, axis, &al.name)? {
+        DesignStands::InItsSection => return Ok(String::new()),
+        DesignStands::Unusable(why) => return Ok(tr_format!(" Zonder ontwerpprofiel: {why}.", " Without the design profile: {why}.")),
+        DesignStands::Outside { line, pvis, place } => (line, pvis, place),
+    };
     let of = ProfiledAxis { name: al.name.clone(), handle: Some(super::api::handle_text(axis)) };
     let carried = super::grading::data_pairs(line);
     let records = carried.iter().filter(|(key, _)| !["ontwerpprofiel", "as", "as_handle"].contains(&key.as_str())).map(|(key, value)| (key.as_str(), value.clone())).collect();
     draw_design(&Ctx::new(opt)?, &doc, (&place, &al.stationing(place.f)), &of, &pvis, records, None)?;
-    Ok(Brought::Drawn)
+    Ok(tr(" Het ontwerpprofiel is erin getekend.", " The design profile was drawn in it.").into())
 }
 
 fn draw_design(ctx: &Ctx, doc: &CadDocument, (place, stations): (&Graph, &Stationing), of: &ProfiledAxis, pvis: &[Pvi], records: Vec<(&str, String)>, title: Option<&str>) -> Result<Vec<Handle>, String> {
