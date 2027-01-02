@@ -12,20 +12,24 @@ Everything goes through the existing paths: the TIN lands on `OG-TRIANGULATIE` l
 
 ## Ribbon
 
-Civiel → **Puntenwolk** (Point cloud):
+On the **Civil design** (Civiel) tab, choose **Terrain from point cloud** (Terrein uit puntenwolk). Open a LAS, LAZ, COPC, E57, PLY, PTS or XYZ file. With the Dutch modules enabled you can also choose **Terrain from AHN points** (Terrein uit AHN-punten). Set the project location in the Netherlands first under **GIS → Location**. **Newest available** is selected: AHN5, or AHN4 where the server does not give AHN5, and the reply says so. Choose AHN5 or AHN4 to read only that edition.
 
-| Button | Command | What it does |
-|---|---|---|
-| **TIN uit AHN-punten** (only with the Dutch modules on) | `CIV_POINT_CLOUD_TIN` | A TIN from the ground points of the newest AHN edition available for the project area, or of the selected closed polyline. |
-| **TIN uit puntenwolk** | `CIV_POINT_CLOUD_FILE <file>` | A file dialog; a TIN from the ground of the file. |
-| **3D-mesh** | `CIV_MESH` | A closed 3D mesh of the points inside the selected closed polyline. |
+1. Check the coordinate system and the line showing how the points will be placed. The program reads the code from the file or its neighbouring `.prj`. If neither gives a code, the numbers are taken in the project's system, or as drawing coordinates when there is no project location. A file in feet then keeps its true size: its coordinates and heights are converted to metres, but not its position. Set the project location first when it has to lie right on the map. Set a project location before entering a different EPSG code to convert the points.
+2. Under **Points**, each class shows its name, number and point count. Ground (2) and Water (9) are selected when available. When both are selected, the terrain follows the bank and uses a median water level for each connected water surface. Click Water once to leave only Ground. When there are no ground points in the area, the program proposes to estimate the ground from the lowest points. You can still choose classes from the file. A file without classes uses the ground filter.
+3. For part of the survey, choose **Pick in drawing** and click a closed polyline or circle, or choose **Pick rectangle** in the list and click opposite corners. You can also select an outline before opening the window. Check the selected boundary in the list. Choose **Whole file** or **Project area** to remove the boundary.
+4. Set the largest acceptable height difference in metres. The program checks one point per cell, using the estimated surface level for water. The starting values are 0.10 m and 0.5 m cells. Wait for the triangle count. If the terrain would exceed the limit, the window tests larger height differences. You can type the one shown and check the new triangle count. An area of more than 2,000,000 cells gets larger cells; the window shows the size used. If the banks or gaps alone need too many triangles, choose a smaller area, use larger cells or raise the limit under **More settings**. Both `200000` and `200,000` work. The same section shows the maximum gap and the ground filter's slope and window. The maximum gap follows the distance between points. For a survey on a 5 m grid it starts at 6 m. Type a different value to override it. **Reset values** restores the starting numbers.
+5. Choose **Create terrain**. The command line reports the result, including where missing measurements left gaps. The view moves to the terrain if it was outside the view. **Cancel** also works while points are being counted. It leaves the drawing unchanged.
+
+To draw contours, choose **Contours** (Hoogtelijnen) and select the terrain. For a line every metre and a major line every five metres, enter `1` and `5`. The major interval must be a whole multiple of the contour interval. Choose **Draw contours**.
+
+The **3D mesh** button (`CIV_MESH`) builds a closed mesh of the points inside a selected closed polyline.
 
 ## TIN from a point cloud
 
 ```
 CIV_TIN BRON=PUNTENWOLK [BESTAND=<las/laz/e57/ply/pts/xyz>] [EPSG:code] [EDITIE=AHN5|AHN4]
         [GEBIED=x,y;x,y | x,y;x,y;x,y;…] [KLASSEN=2;9 | AUTO] [CEL=0.5] [TOL=0.10]
-        [MAX=200000] [GAT=2] [HELLING=0.3] [VENSTER=18] [STATUS=B|N] [ID=…]
+        [MAX=200000] [GAT=<metres>] [HELLING=0.3] [VENSTER=18] [STATUS=B|N] [ID=…]
 ```
 
 `CIV_TIN BESTAND=<file>` implies `BRON=PUNTENWOLK`.
@@ -38,14 +42,14 @@ CIV_TIN BRON=PUNTENWOLK [BESTAND=<las/laz/e57/ply/pts/xyz>] [EPSG:code] [EDITIE=
 | `GEBIED` | selection, else the project area (AHN) or the whole file | Enter two opposite corners or a polygon in project coordinates. You can also select a closed polyline or circle before starting the command. The terrain is cut along that outline. |
 | `KLASSEN` | Ground and water, with automatic filtering if ground is missing | A numeric list uses only those ASPRS classes. `AUTO` runs the ground filter. |
 | `CEL` | 0.5 m | Thinning cell: one point per cell. |
-| `TOL` | 0.10 m | Vertical tolerance of the TIN: every kept ground point lies within it. |
-| `MAX` | 200,000 | Maximum number of triangles in the finished terrain. The command only thins the terrain further if the cut exceeds this limit. It tells you when that happens. |
-| `GAT` | 2 m | A triangle with a part farther than this from any ground point is left out, so buildings and other gaps stay holes (at least three cells). `GAT=0` keeps every triangle. |
+| `TOL` | 0.10 m | Maximum difference from the retained measurements and estimated water levels, unless the command reaches the triangle limit. |
+| `MAX` | 200,000 | Maximum number of triangles in the finished terrain. The window waits for a combination that fits. The typed command can draw a coarser terrain and reports the remaining difference. |
+| `GAT` | Automatic, at least 2 m | The program samples retained points and measures the horizontal distance to the nearest neighbour. It uses 1.2 times the median distance, rounded up to the next 0.1 m. A positive gap is at least three cells wide. A triangle that reaches too far from the measurements is left out. Set `GAT=2` for a fixed 2 m gap or `GAT=0` to keep every triangle. |
 | `HELLING`, `VENSTER` | 0.3, 18 m | Ground filter: slope still ground, largest window (see below). |
 
 ### Choosing points and a boundary
 
-To use only measured ground and water, enter the following command with the path to your scan.
+To use only the Ground and Water classes, enter the following command with the path to your scan.
 
 ```
 CIV_TIN BESTAND="survey.laz" KLASSEN=2;9 GEBIED=0,0;20,0;20,8;8,8;8,20;0,20
@@ -61,14 +65,15 @@ The six corners above make an L. The terrain follows the inward corner even when
 
 1. **Streaming.** AHN is read as COPC over HTTP range requests, tile by tile (1 km tiles), and only the octree nodes inside the area's box and its support margin are downloaded, at a level of detail of half the cell. A local COPC file is read the same way. Other files are read in one pass. No step holds the whole cloud: points go straight into the cell grid.
 2. **Classes.** Noise (ASPRS 7 and 18) is never used, and neither are points that the file marks as withheld. Points of the wanted classes compete for their cell.
-3. **Thinning per cell.** Each cell keeps the measured point nearest its centre. It also keeps the lowest point of any class when the ground filter may run. When the grid would hold more than 2 million cells, its cell doubles (four cells become one). The area also sets the start cell, so a city fits in memory: for 25 km² the cell becomes about 3.5 m.
+3. **Thinning per cell.** Each cell keeps the measured point nearest its centre. At a bank, ground takes precedence over water in the same cell. It also keeps the lowest point of any class when the ground filter may run. When the grid would hold more than 2 million cells, its cell doubles (four cells become one). The area also sets the start cell, so a city fits in memory: for 25 km² the cell becomes about 3.5 m.
 4. **Ground filter when needed.** SMRF runs on the lowest points when you give `KLASSEN=AUTO` or when you omit `KLASSEN` and class 2 is absent.
-5. **Thinning by error.** Greedy insertion after Garland & Heckbert (1995): start from the convex hull and an 8 × 8 sample, triangulate (Delaunay), and insert in every triangle the point that lies farthest from it vertically. This repeats until every point lies within `TOL`, or `MAX` is reached (the largest remaining error is then reported). Flat ground keeps few points; curbs, ditches and embankments keep many.
-6. **Cut and draw.** The command keeps the part of each triangle inside the chosen outline. The resulting TIN is drawn like any terrain: one or more MESH entities on `B-…-OG-TRIANGULATIE-G` (or `N-` with `STATUS=N`), the outline on `OG-GRENS`, object data and the object index. Contours (`CIV_CONTOURS`), elevation analysis (`CIV_ELEVATION_ANALYSIS`), earthwork (`CIV_VOLUME`) and profiles read it like any other TIN.
+5. **Water.** The terrain estimates each connected water level from at least three water returns. It uses the median and omits isolated water returns without enough neighbours. Two returns belong to the same water when they lie within reach of each other, no measured ground lies between them and the local level does not step more than 0.15 m. So two ditches keep their own levels, and so do both sides of a weir. The reach is 3 m. It grows for a sparse survey and shrinks for a dense one. If the drawn level is still more than 0.15 m off the measurements somewhere, the window and the reply name that place. For a long channel it interpolates between local medians along its longest axis, so a river can slope. It keeps points on both sides of the bank as triangle vertices. The reply gives the level or range of the largest water surface and the largest adjustment to a retained water point. These are estimates from the scan. Where the water has no returns, the gap rule applies. A gap can also mean a building or a gap in the survey.
+6. **Thinning by error.** Greedy insertion after Garland & Heckbert (1995) starts with the convex hull, bank points and an 8 × 8 sample. It triangulates them (Delaunay) and adds the point in each triangle with the largest vertical difference. This repeats until all covered points are within `TOL` or the command reaches `MAX`.
+7. **Cut and draw.** The command keeps the part of each triangle inside the chosen outline. The resulting TIN is drawn like any terrain: one or more MESH entities on `B-…-OG-TRIANGULATIE-G` (or `N-` with `STATUS=N`), the outline on `OG-GRENS`, object data and the object index. Contours (`CIV_CONTOURS`), elevation analysis (`CIV_ELEVATION_ANALYSIS`), earthwork (`CIV_VOLUME`) and profiles read it like any other TIN.
 
 The answer (`ID=`) holds `driehoeken`, `punten`, `laag`, `hoogte_min`, `hoogte_max`, `bron`, `crs`, `punten_gelezen`, `punten_grond`, `grondfilter`, `klassen`, `cel_m`, `tol_m`, `max_fout_m`, `begrensd`, and for AHN `tegels` and `opgehaald_mb`.
 
-With a boundary, `oppervlakte_m2` gives the covered plan area. With a numeric list, `punten_per_klasse` reports the number of returns read in each class before thinning. `punten_grond` or `punten_klassen` gives the number retained inside the area after thinning. `punten` counts the vertices of the final surface, including interpolated edge points.
+The reply gives the gap used in metres (`gat_m`). For a modelled water surface, `watercorrectie_m` gives the largest adjustment to a retained water point. The terrain error `max_fout_m` is measured after that adjustment. Without a chosen boundary, `open_m2` reports gaps of at least half a square metre in total within the convex hull. With a boundary, `oppervlakte_m2` gives the covered plan area. With a numeric list, `punten_per_klasse` reports the number of returns read in each class before thinning. `punten_grond` or `punten_klassen` gives the number retained inside the area after thinning. `punten` counts the vertices of the final surface, including interpolated edge points.
 
 ## Ground filter (SMRF)
 
@@ -211,7 +216,7 @@ None of these is a standard value; they are estimates, set for AHN-like data.
 | `CEL` | 0.5 m | The cell of the AHN4 DTM on PDOK |
 | `TOL` | 0.10 m | About twice AHN's stated stochastic error of 5 cm (ahn.nl, quality description; not re-checked) |
 | `MAX` | 200,000 triangles | Keeps the drawing responsive |
-| `GAT` | 2 m | Bridges alleys, leaves buildings out |
+| `GAT` | From point spacing, at least 2 m | Leaves larger gaps open |
 | `STROOK` | 1 m | About ten AHN ground points per station |
 | Mesh voxel | 2 × point spacing | Keeps the 0.6 m deck of the test bridge 2.5 voxels thick; 95 % of its points lie within 6 cm of the mesh |
 | Mesh `GAT` | 1 m | Closes gaps between scan lines, keeps doorways |
