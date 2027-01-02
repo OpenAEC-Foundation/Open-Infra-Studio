@@ -373,15 +373,19 @@ pub fn update(opt: &CivielOptions, given: &[String], only_check: bool, progress:
     }
     rest.push_str(&super::kerbs::left_in_the_drawing());
     let axis_of = |i: usize| handle(&products[i].as_handle).and_then(|h| doc.get_entity(h)).and_then(super::as_profiel::as_drawn);
-    let sections: Vec<usize> = (0..products.len()).filter(|i| products[*i].soort == "lengteprofiel" && (only_check || state[*i].is_none())).collect();
+    let sections: Vec<usize> = (0..products.len()).filter(|i| products[*i].soort == "lengteprofiel" && axis_of(*i).is_some()).collect();
     let mut beside_their_design = Vec::new();
+    let mut design_stays = Vec::new();
     if !sections.is_empty() {
         let drawn = super::document(&["lengteprofiel", "ontwerpprofiel"], &named)?;
         for i in sections {
             let Some((al, axis, _)) = axis_of(i) else { continue };
             match super::as_profiel::section_stands(&drawn, axis, &al.name) {
                 SectionStands::Whole => {}
-                SectionStands::Broken(why) => rest.push_str(&trf!(" Let op: {why}.", " Note: {why}.")),
+                SectionStands::Broken(why) => {
+                    design_stays.push(i);
+                    rest.push_str(&trf!(" Let op: {why}.", " Note: {why}."));
+                }
                 SectionStands::BesideItsDesign => {
                     if only_check {
                         rest.push_str(&trf!(
@@ -438,7 +442,7 @@ pub fn update(opt: &CivielOptions, given: &[String], only_check: bool, progress:
         let gone: Vec<&Product> = order.iter().filter(|i| state[**i].as_deref() == Some("")).map(|i| &products[*i]).collect();
         let gone_made: Vec<Handle> = gone.iter().flat_map(|p| p.gemaakt.iter().filter_map(|h| handle(h))).collect();
         let mut in_their_section = String::new();
-        for &i in &beside_their_design {
+        for &i in beside_their_design.iter().filter(|i| state[**i].is_none()) {
             let Some((al, axis, _)) = axis_of(i) else { continue };
             in_their_section.push_str(&trf!(" Lengteprofiel van {}:{}", " Long section of {}:{}", al.name, super::as_profiel::bring_design_into_section(&options[i], &al, axis)?));
         }
@@ -449,7 +453,7 @@ pub fn update(opt: &CivielOptions, given: &[String], only_check: bool, progress:
         let (written, left) = super::as_profiel::write_profiles(label, replacements.into_iter().map(|(_, p)| p).collect(), &gone_made, &terrains)?;
         let mut done = Vec::new();
         for (i, mut said) in which.iter().zip(written) {
-            if let Some((al, axis, _)) = axis_of(*i).filter(|_| products[*i].soort == "lengteprofiel") {
+            if let Some((al, axis, _)) = axis_of(*i).filter(|_| products[*i].soort == "lengteprofiel" && !design_stays.contains(i)) {
                 said.push_str(&super::as_profiel::bring_design_into_section(&options[*i], &al, axis)?);
             }
             done.push(format!("{} {}: {said}", products[*i].soort, products[*i].as_handle));

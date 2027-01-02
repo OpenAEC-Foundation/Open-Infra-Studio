@@ -3095,7 +3095,7 @@ pub(super) fn supply_design(ctx: &Ctx, doc: &CadDocument, axis: Handle, (al, was
 
 enum DesignStands<'a> {
     InItsSection,
-    Outside { line: &'a EntityType, pvis: Vec<Pvi>, place: Graph },
+    Outside { line: &'a EntityType, pvis: Vec<Pvi>, place: Graph, left_behind: bool },
     Unusable(String),
 }
 
@@ -3112,8 +3112,23 @@ fn design_stands<'a>(doc: &'a CadDocument, axis: Handle, name: &str) -> Result<D
     } else if changed_by_hand(line, &pvis, place.f) {
         DesignStands::Unusable(kept_as_changed_by_hand(line, true))
     } else {
-        DesignStands::Outside { line, pvis, place }
+        let left_behind = Graph::as_drawn(frame).is_ok_and(|was| was.holds(line, &pvis));
+        DesignStands::Outside { line, pvis, place, left_behind }
     })
+}
+
+fn moved_by_someone(line: &EntityType, name: &str) -> String {
+    let handle = super::api::handle_text(line.common().handle);
+    let axis = super::data_value(line, "as_handle").map(|h| format!(" AS={h}")).unwrap_or_default();
+    let take_over = if lies_in_its_long_section(line) {
+        tr_format!(" of CIV_DESIGN_PROFILE{axis} LIJN={handle} (neemt de punten over van de lijn zoals hij nu staat)", " or CIV_DESIGN_PROFILE{axis} LIJN={handle} (takes the points from the line as it stands now)")
+    } else {
+        String::new()
+    };
+    tr_format!(
+        "de ontwerplijn van {name} ({handle}) staat niet waar zijn opgeslagen punten in het lengteprofiel liggen, en is gebleven waar hij staat. Kies: CIV_LONG_PROFILE{axis} (tekent hem op zijn opgeslagen punten){take_over}",
+        "the design line of {name} ({handle}) does not stand where its stored points lie in the long section, and was left where it is. Choose: CIV_LONG_PROFILE{axis} (draws it at its stored points){take_over}"
+    )
 }
 
 pub(super) enum SectionStands {
@@ -3128,7 +3143,8 @@ pub(super) fn section_stands(doc: &CadDocument, axis: Handle, name: &str) -> Sec
     }
     match design_stands(doc, axis, name) {
         Ok(DesignStands::InItsSection) => SectionStands::Whole,
-        Ok(DesignStands::Outside { .. }) => SectionStands::BesideItsDesign,
+        Ok(DesignStands::Outside { left_behind: true, .. }) => SectionStands::BesideItsDesign,
+        Ok(DesignStands::Outside { line, .. }) => SectionStands::Broken(moved_by_someone(line, name)),
         Ok(DesignStands::Unusable(why)) | Err(why) => SectionStands::Broken(why),
     }
 }
@@ -3138,7 +3154,7 @@ pub(super) fn bring_design_into_section(opt: &super::CivielOptions, al: &Alignme
     let (line, pvis, place) = match design_stands(&doc, axis, &al.name)? {
         DesignStands::InItsSection => return Ok(String::new()),
         DesignStands::Unusable(why) => return Ok(tr_format!(" Zonder ontwerpprofiel: {why}.", " Without the design profile: {why}.")),
-        DesignStands::Outside { line, pvis, place } => (line, pvis, place),
+        DesignStands::Outside { line, pvis, place, .. } => (line, pvis, place),
     };
     let of = ProfiledAxis { name: al.name.clone(), handle: Some(super::api::handle_text(axis)) };
     let carried = super::grading::data_pairs(line);
