@@ -148,7 +148,7 @@ fn an_area_started_in_a_keeps_its_site_after_callbacks_resume_with_b_active() {
                     self.asked.lock().unwrap().push(self.tab_id);
                     A::EntityPage(Ok(ocs_plugin_api::host::EntityPage { entities: Vec::new(), count: 0, next_offset: None }))
                 }
-                Q::ReadXRecords { reads } => A::ReadXRecordsResult(Ok(reads.iter().map(|_| Err("absent".into())).collect())),
+                Q::ReadXRecords { reads } => A::ReadXRecordsResult(Ok(reads.iter().map(|r| Err(format!("XRecord {:?} does not exist", r.name))).collect())),
                 Q::OpenDocumentViewV4 { .. } | Q::DocumentSnapshot => A::Error("no drawing in the test host".into()),
                 Q::CloseDocumentViewV4 { .. } => A::Ok,
                 Q::PushInfo(_) => { self.done.send(()).unwrap(); A::Ok }

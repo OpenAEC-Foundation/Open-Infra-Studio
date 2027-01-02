@@ -658,7 +658,6 @@ impl InteractiveCommand for BoundInteractive {
 #[derive(Default)]
 struct Shared {
     target: Option<Target>,
-    site: Option<Site>,
     drawing_senders: HashMap<u64, Arc<DrawingSender>>,
     tab_views: HashMap<u64, Arc<Mutex<()>>>,
     nlcs_layers: Vec<(u64, crate::nlcs::LayerSpec)>,
@@ -672,6 +671,16 @@ struct Shared {
 }
 
 impl Shared {
+    fn is_open(&self, target: &Target) -> bool {
+        self.drawing_senders.get(&target.tab_id).is_some_and(|sender| {
+            std::ptr::addr_eq(Arc::as_ptr(sender), Arc::as_ptr(&target.sender))
+        })
+    }
+
+    fn current_site(&self) -> Option<Site> {
+        self.site_guards.get(&self.target.as_ref()?.tab_id)?.site.clone()
+    }
+
     fn scale_to_tell(&mut self, site: Option<&Site>, drawing: Option<PathBuf>) -> Option<String> {
         LISTENER.get()?;
         let notice = site?.scale_notice()?;
@@ -691,6 +700,7 @@ pub(crate) fn from_drawing(p: [f64; 2]) -> [f64; 2] {
 
 #[derive(Default)]
 struct SiteGuards {
+    site: Option<Site>,
     geodata_tried: bool,
     site_written: Arc<Mutex<bool>>,
     newest_change: Option<u64>,
@@ -723,6 +733,16 @@ fn stored_site(entries: Vec<XRecordEntry>) -> Option<Site> {
     })
 }
 
+fn site_from_read(read: Result<Vec<XRecordEntry>, String>) -> Result<Option<Site>, String> {
+    match read {
+        Ok(entries) => stored_site(entries).map(Some).ok_or_else(|| crate::lang::tr("Ongeldige projectlocatie", "Invalid project location").into()),
+        Err(e) if e == format!("XRecord {SITE_RECORD:?} does not exist")
+            || e == format!("dictionary {:?} does not exist", SITE_DICT[0])
+            || e == "the drawing has no named-object dictionary" => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 pub(crate) fn site_of_drawing(doc: &ocs_plugin_api::host::codec::CadDocument) -> Option<Site> {
     crate::things::journal::records_in(doc, SITE_DICT).into_iter().find(|(name, _)| name == SITE_RECORD).and_then(|(_, entries)| stored_site(entries))
 }
@@ -735,7 +755,7 @@ pub fn attach(host: &mut dyn HostApi) {
     asking::the_host_waits_for_this_thread(true);
     let Some(sender) = host.plugin_request_sender() else { return };
     let tab_id = host.tab_id();
-    let stored = host.read_xrecord(SITE_DICT, SITE_RECORD).ok().and_then(stored_site);
+    let stored = site_from_read(host.read_xrecord(SITE_DICT, SITE_RECORD));
     let doc_path = host.document_path(tab_id).map(in_its_folder);
     while let Some((_, notification)) = host.try_recv_notification() {
         match LISTENER.get() {
@@ -754,9 +774,11 @@ pub fn attach(host: &mut dyn HostApi) {
         let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| {
             Arc::new(DrawingSender::new(sender, tab_id))
         }).clone();
-        let notice = s.scale_to_tell(stored.as_ref(), doc_path.clone());
+        let notice = s.scale_to_tell(stored.as_ref().ok().and_then(Option::as_ref), doc_path.clone());
         s.target = Some(Target { sender, tab_id, unit_factor, doc_path, writes: Writes::Replace });
-        if stored.is_some() || !same_tab { s.site = stored; }
+        if let Ok(site) = stored {
+            s.site_guards.entry(tab_id).or_default().site = site;
+        }
         notice
     };
     if let Some(notice) = scale_notice {
@@ -816,7 +838,6 @@ fn front(host: &mut dyn HostApi) {
     let mut s = shared().lock().unwrap();
     let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| Arc::new(DrawingSender::new(sender, tab_id))).clone();
     s.target = Some(Target { sender, tab_id, unit_factor, doc_path, writes: Writes::Replace });
-    s.site = None;
     s.unsettled = Some(tab_id);
 }
 
@@ -841,21 +862,23 @@ fn read_in_front(t: Target) -> Option<Option<Site>> {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let (tab, sender) = (t.tab_id, t.sender.clone());
+    let before = shared().lock().unwrap().current_site();
     let (site, style, unit_factor) = with_command_context(t, None, None, || {
         let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
-        let mut records: HashMap<String, Vec<XRecordEntry>> = xrecords_read(&path, &[SITE_RECORD, crate::civiel::STYLE_RECORD]).ok()?.into_iter().collect();
-        let site = records.remove(SITE_RECORD).and_then(stored_site);
-        let style = records.remove(crate::civiel::STYLE_RECORD).map(record_text);
+        let mut records = xrecords_from_host(&path, &[SITE_RECORD, crate::civiel::STYLE_RECORD]).ok()?.into_iter();
+        let site = site_from_read(records.next()?);
+        let style = records.next()?.ok().map(record_text);
         Some((site, style, variable("INSUNITS").and_then(unit_factor_from_variable)))
     })?;
     let mut s = shared().lock().unwrap();
     let front = s.target.as_mut().filter(|t| Arc::ptr_eq(&t.sender, &sender))?;
     front.unit_factor = unit_factor.unwrap_or(front.unit_factor);
     crate::civiel::style_was_read(tab, style);
-    if site.is_some() {
-        s.site.clone_from(&site);
+    let current = &mut s.site_guards.entry(tab).or_default().site;
+    if *current == before {
+        if let Ok(site) = site { *current = site; }
     }
-    Some(site)
+    Some(current.clone())
 }
 
 pub(crate) fn style_record() -> Result<Option<String>, String> {
@@ -902,7 +925,6 @@ pub fn drawing_closed(tab_id: u64) {
     state.site_guards.remove(&tab_id);
     if state.target.as_ref().is_some_and(|target| target.tab_id == tab_id) {
         state.target = None;
-        state.site = None;
     }
     drop(state);
     crate::civiel::style_forgotten(tab_id);
@@ -916,13 +938,11 @@ pub(crate) fn workbench_document() -> (Option<Target>, Option<Site>) {
         return document;
     }
     let state = shared().lock().unwrap();
-    (state.target.clone(), state.site.clone())
+    (state.target.clone(), state.current_site())
 }
 
 pub(crate) fn workbench_target_is_open(target: &Target) -> bool {
-    shared().lock().unwrap().drawing_senders.get(&target.tab_id).is_some_and(|sender| {
-        std::ptr::addr_eq(Arc::as_ptr(sender), Arc::as_ptr(&target.sender))
-    })
+    shared().lock().unwrap().is_open(target)
 }
 
 #[cfg(test)]
@@ -1002,7 +1022,7 @@ pub fn target() -> Option<Target> {
 
 pub fn site() -> Option<Site> {
     if let Some(s) = COMMAND_CONTEXT.with(|c| c.borrow().as_ref().map(|v| v.site.clone())) { return s; }
-    shared().lock().unwrap().site.clone()
+    shared().lock().unwrap().current_site()
 }
 
 pub fn require_work_folder() -> Result<(), String> {
@@ -1166,20 +1186,19 @@ pub(crate) fn active_project() -> Result<(Target, Option<Site>), String> {
 
 fn fresh_site() -> Result<Option<Site>, String> {
     let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
-    Ok(xrecords_fetch(&path, &[SITE_RECORD])?.remove(SITE_RECORD).flatten().and_then(stored_site))
+    let mut records = xrecords_from_host(&path, &[SITE_RECORD])?;
+    site_from_read(records.pop().ok_or("ReadXRecords: SITE")?)
 }
 
 fn site_in_the_drawing() -> Result<Option<Site>, String> {
     let stored = fresh_site()?;
-    if let Some(site) = &stored {
-        site_seen_by_this_command(site);
-    }
-    Ok(stored.or_else(site))
+    site_seen_by_this_command(stored.as_ref());
+    Ok(stored)
 }
 
-fn site_seen_by_this_command(site: &Site) {
+fn site_seen_by_this_command(site: Option<&Site>) {
     COMMAND_CONTEXT.with(|c| {
-        if let Some(c) = c.borrow_mut().as_mut() { c.site = Some(site.clone()); }
+        if let Some(c) = c.borrow_mut().as_mut() { c.site = site.cloned(); }
     });
 }
 
@@ -1257,10 +1276,10 @@ fn store_site(site: &Site, t: Target) -> Result<(), String> {
             Err(e) => Err(e.to_string()),
         }?;
     }
-    site_seen_by_this_command(site);
+    site_seen_by_this_command(Some(site));
     let mut s = shared().lock().unwrap();
-    if s.target.as_ref().is_some_and(|current| current.tab_id == t.tab_id) {
-        s.site = Some(site.clone());
+    if s.is_open(&t) {
+        s.site_guards.entry(t.tab_id).or_default().site = Some(site.clone());
     }
     Ok(())
 }
@@ -2065,9 +2084,14 @@ pub(crate) fn xrecords_read(path: &[String], names: &[&str]) -> Result<Vec<(Stri
 }
 
 fn xrecords_fetch(path: &[String], names: &[&str]) -> Result<HashMap<String, Option<Vec<XRecordEntry>>>, String> {
+    let each = xrecords_from_host(path, names)?;
+    Ok(names.iter().zip(each).map(|(name, read)| (name.to_string(), read.ok())).collect())
+}
+
+fn xrecords_from_host(path: &[String], names: &[&str]) -> Result<Vec<Result<Vec<XRecordEntry>, String>>, String> {
     let reads = names.iter().map(|name| ocs_plugin_api::host::XRecordRead { dictionary_path: path.to_vec(), name: name.to_string() }).collect();
     match request(PluginRequest::ReadXRecords { reads })? {
-        PluginResponse::ReadXRecordsResult(Ok(each)) => Ok(names.iter().zip(each).map(|(name, read)| (name.to_string(), read.ok())).collect()),
+        PluginResponse::ReadXRecordsResult(Ok(each)) if each.len() == names.len() => Ok(each),
         PluginResponse::ReadXRecordsResult(Err(e)) => Err(e),
         other => Err(format!("ReadXRecords: {other:?}")),
     }
@@ -6787,12 +6811,14 @@ mod layer_table_tests {
 mod command_worker_tests {
     use super::*;
 
-    struct ActiveDocument(Option<Target>, Option<Site>);
+    struct ActiveDocument(Option<Target>, u64, Option<SiteGuards>);
 
     impl ActiveDocument {
         fn replace(target: Target, site: Site) -> Self {
             let mut state = shared().lock().unwrap();
-            Self(state.target.replace(target), state.site.replace(site))
+            let tab = target.tab_id;
+            let previous = state.site_guards.insert(tab, SiteGuards { site: Some(site), ..Default::default() });
+            Self(state.target.replace(target), tab, previous)
         }
     }
 
@@ -6800,7 +6826,8 @@ mod command_worker_tests {
         fn drop(&mut self) {
             let mut state = shared().lock().unwrap_or_else(|e| e.into_inner());
             state.target = self.0.take();
-            state.site = self.1.take();
+            state.site_guards.remove(&self.1);
+            if let Some(previous) = self.2.take() { state.site_guards.insert(self.1, previous); }
         }
     }
 
@@ -6883,7 +6910,7 @@ mod command_worker_tests {
                         }
                         Ok(PluginResponse::XRecordUpdateResult(Ok(Handle::from(1u64))))
                     }
-                    PluginRequest::ReadXRecords { reads } => Ok(PluginResponse::ReadXRecordsResult(Ok(reads.iter().map(|_| Err("absent".into())).collect()))),
+                    PluginRequest::ReadXRecords { reads } => Ok(PluginResponse::ReadXRecordsResult(Ok(reads.iter().map(|r| Err(format!("XRecord {:?} does not exist", r.name))).collect()))),
                     PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup => Ok(PluginResponse::Ok),
                     PluginRequest::SetGeoLocation { .. } => Ok(PluginResponse::GeoLocationSet(Ok(Handle::from(2u64)))),
                     PluginRequest::RemoveGeoLocation => Ok(PluginResponse::GeoLocationRemoved(Ok(false))),
@@ -6908,14 +6935,13 @@ mod command_worker_tests {
         {
             let mut s = shared().lock().unwrap();
             s.target = Some(drawing(120005));
-            s.site = None;
         }
         resume.send(()).unwrap();
         let worker_site = finished.recv_timeout(Duration::from_secs(30)).unwrap();
         assert_eq!(writes.lock().unwrap().len(), 1, "A is opgeslagen");
         let (active_tab, active_site) = {
             let s = shared().lock().unwrap();
-            (s.target.as_ref().unwrap().tab_id, s.site.clone())
+            (s.target.as_ref().unwrap().tab_id, s.current_site())
         };
         assert_eq!(active_tab, 120005);
         assert!(active_site.is_none(), "lege tekening B kreeg A's projectlocatie");
@@ -6937,7 +6963,7 @@ mod command_worker_tests {
                         }
                         Ok(PluginResponse::XRecordUpdateResult(Ok(Handle::from(1u64))))
                     }
-                    PluginRequest::ReadXRecords { reads } => Ok(PluginResponse::ReadXRecordsResult(Ok(reads.iter().map(|_| Err("absent".into())).collect()))),
+                    PluginRequest::ReadXRecords { reads } => Ok(PluginResponse::ReadXRecordsResult(Ok(reads.iter().map(|r| Err(format!("XRecord {:?} does not exist", r.name))).collect()))),
                     PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup => Ok(PluginResponse::Ok),
                     PluginRequest::SetGeoLocation { .. } => Ok(PluginResponse::GeoLocationSet(Ok(Handle::from(2u64)))),
                     PluginRequest::RemoveGeoLocation => Ok(PluginResponse::GeoLocationRemoved(Ok(false))),
@@ -7013,7 +7039,7 @@ mod command_worker_tests {
                     let insunits = if d.unit_scale == 0.001 { 4.0 } else { 6.0 };
                     PluginResponse::SystemVariable(Some(ocs_plugin_api::host::HostSettingValue::Number(insunits)))
                 }
-                PluginRequest::ReadXRecords { reads } => PluginResponse::ReadXRecordsResult(Ok(reads.iter().map(|_| Err("absent".into())).collect())),
+                PluginRequest::ReadXRecords { reads } => PluginResponse::ReadXRecordsResult(Ok(reads.iter().map(|r| Err(format!("XRecord {:?} does not exist", r.name))).collect())),
                 PluginRequest::QueryEntities { .. } => PluginResponse::EntityPage(Ok(ocs_plugin_api::host::EntityPage { entities: Vec::new(), count: 0, next_offset: None })),
                 PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::PushError(_) => PluginResponse::Ok,
                 other => panic!("onverwacht verzoek: {other:?}"),
