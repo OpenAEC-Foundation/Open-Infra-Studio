@@ -662,6 +662,9 @@ pub fn entities(x: &Export, site: &Site, unit_factor: f64, fallback_layer: &str,
                 }
                 b.style(&mut e, fallback_layer, kept_block.is_none());
                 georest::complete(b.rest(), &mut e);
+                if !exact && crate::civiel::herkomst::came_in(&e, shape_crs) {
+                    crate::civiel::herkomst::now_in_the_project(&mut e);
+                }
                 if let Some(moved) = moved {
                     e.as_entity_mut().apply_transform(&moved);
                 }

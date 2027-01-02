@@ -42,6 +42,11 @@ fn came_in_one_system(e: &EntityType) -> bool {
     value(e, SUPPLIED_IN).is_none_or(|stored| systems(stored).len() == 1)
 }
 
+pub(crate) fn came_in(e: &EntityType, system: &str) -> bool {
+    let plain = |code: &str| crs::without_height(code).to_uppercase();
+    value(e, SUPPLIED_IN).is_some_and(|stored| matches!(systems(stored).as_slice(), [one] if plain(one) == plain(system)))
+}
+
 pub(crate) fn now_in_the_project(e: &mut EntityType) {
     let Some(mut record) = e.common().extended_data.get_record(crate::bridge::XDATA_APP).cloned() else { return };
     record.values.retain(|value| !matches!(value, XDataValue::String(pair) if [SUPPLIED_IN, PUT_AT].iter().any(|key| pair.strip_prefix(key).is_some_and(|rest| rest.starts_with('=')))));
