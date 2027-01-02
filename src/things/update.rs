@@ -929,7 +929,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                 without_position.extend(delivery.identifiers_without_position().cloned());
                 nameless_without_position |= delivery.has_nameless_rows_without_position();
                 personal_descriptions = personal_descriptions.or_else(|| delivery.personal_descriptions());
-                for said in delivery.short.iter().map(fetch::Short::says).chain(delivery.without_position()).chain(delivery.scene_warning()).chain(delivery.heights_disagree()).chain(delivery.personal_descriptions()).chain(delivery.not_listed()).chain(delivery.filed_in_one_square()).map(|said| format!("{form_id}: {said}")) {
+                for said in delivery.short.iter().map(fetch::Short::says).chain(delivery.without_position()).chain(delivery.scene_warning()).chain(delivery.interiors()).chain(delivery.heights_disagree()).chain(delivery.personal_descriptions()).chain(delivery.not_listed()).chain(delivery.filed_in_one_square()).map(|said| format!("{form_id}: {said}")) {
                     if !notes.contains(&said) {
                         notes.push(said);
                     }

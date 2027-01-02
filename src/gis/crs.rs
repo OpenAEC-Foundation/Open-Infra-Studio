@@ -2654,6 +2654,22 @@ mod tests {
     }
 
     #[test]
+    fn prizren_and_pristina_agree_with_proj_using_epsg_6206_and_9486() {
+        let mgi = "EPSG:6316";
+        for (target, source, projected, reversed) in [
+            ("EPSG:32634", [7478534.5001, 4674057.0101], [478101.8078, 4673162.8501], [7478534.5025, 4674056.9946]),
+            ("EPSG:9141", [7513115.3669, 4724013.0052], [7512676.8210, 4724518.7283], [7513115.3650, 4724012.9949]),
+        ] {
+            for (from, to, p, expected) in [(mgi, target, source, projected), (target, mgi, projected, reversed)] {
+                let t = Transformer::new(from, to).unwrap();
+                let got = t.apply(p).unwrap();
+                assert!((got[0] - expected[0]).hypot(got[1] - expected[1]) < 0.002, "{from} → {to}: {got:?}, PROJ {expected:?}");
+                assert_eq!(t.accuracy(), Accuracy::Within(2.0));
+            }
+        }
+    }
+
+    #[test]
     #[ignore]
     fn wgs84_lands_in_rd_where_the_pdok_wfs_puts_it() {
         assert!(super::super::rdnap::grids().is_some(), "set NSGI_GRIDS");

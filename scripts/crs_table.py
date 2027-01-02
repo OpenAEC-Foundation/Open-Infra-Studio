@@ -21,6 +21,13 @@ DROPPED = ("+type=", "+no_defs", "+towgs84=", "+nadgrids=", "+geoidgrids=", "+ge
 ELLIPSOID_TOKENS = ("+ellps=", "+a=", "+b=", "+rf=", "+f=", "+R=", "+es=", "+e=")
 ARCSEC_PER_RAD = 180 * 3600 / math.pi
 FORMAT = "1"
+EXCLUDED_OPERATIONS = {
+    "EPSG:1255": "EPSG warns of a blunder. In northern Algeria it misses EPSG:1253 and 10296 by over 150 m.",
+    "EPSG:1812": "In the Gulf of Thailand it misses EPSG:1304 and 1537 by 185 m. Onshore it misses 1304 by 188 m.",
+    "EPSG:9142": "In Prizren it misses EPSG:6206 and 3962 followed by inverse 9144 by over 1.6 km.",
+    "EPSG:9143": "Uses the same parameters as EPSG:9142 and misses EPSG:9486 and 3962 by over 1.6 km in Pristina.",
+    "ESRI:108220": "Uses the shift to Israel 1993 as a shift to WGS 84. In Tel Aviv it misses EPSG:1074 and 8650 by over 80 m.",
+}
 PREFERRED = [
     (
         "EPSG:6326", "EPSG:6289", ("EPSG:1149", "EPSG:9282"),
@@ -259,6 +266,8 @@ class Table:
 
     def add_op(self, table, auth, code, name, pair, accuracy, kind, params):
         key = f"{auth}:{code}"
+        if key in EXCLUDED_OPERATIONS:
+            return
         self.ops[key] = pair
         accuracy = number(accuracy) if accuracy is not None else ""
         self.lines.append(["O", key, kind, clean(name), pair[0], pair[1], accuracy, self.area(table, auth, code), "", params])
