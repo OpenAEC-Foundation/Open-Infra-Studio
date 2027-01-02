@@ -720,7 +720,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         let placement = Placement::start();
         let transform = request.form.placing(layer, &placement, delivery.served(), &setting.site.crs)?;
         let read_from: Vec<&Json> = outcome.things.iter().map(|t| &delivery.features[t.row]).collect();
-        let rounded = Rounded::of(&read_from, &delivery.crs, &|i| source_of(&outcome.things[i], read_from[i]));
+        let rounded = Rounded::of(&read_from, &delivery.crs, &|i| meaning::shown_name_or_id(&request.form, layer, read_from[i]));
         transform.rounded_to(rounded.metres);
         let border = Border::new(&request.area, &setting.site, setting.unit_factor, &|from, to| placement.transformer(from, to))?;
         let stable = request.form.meaning(layer).is_some_and(|m| m.proven_stable());
@@ -740,7 +740,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             report["apart_by_number"] = json!(outcome.apart_by_number);
         }
         let id = Uuid::new_v4();
-        let mut refused: Vec<Json> = outcome.refused.iter().map(|r| json!({"row": r.row, "source": r.identifier, "reason": r.reason})).collect();
+        let mut refused: Vec<Json> = outcome.refused.iter().map(|r| json!({"row": r.row, "source": r.shown_name, "reason": r.reason})).collect();
         let mut causes = causes_of(outcome.refused.iter());
         let asks = delivery.waits_for_a_yes();
         let mut features = delivery.features;
@@ -787,8 +787,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
                     things.push(r);
                 }
                 Err(reason) => {
-                    causes.entry(reason.clone()).or_default().of(meaning::named_or_row(thing.identifier.as_deref(), thing.row));
-                    refused.push(json!({"row": thing.row, "source": source, "reason": reason}));
+                    let shown_name = meaning::shown_name(&request.form, layer, &feature);
+                    causes.entry(reason.clone()).or_default().of(meaning::named_or_row(shown_name.as_deref(), thing.row));
+                    refused.push(json!({"row": thing.row, "source": shown_name, "reason": reason}));
                 }
             }
         }

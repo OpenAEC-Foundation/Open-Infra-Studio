@@ -445,7 +445,7 @@ impl Tally {
 }
 
 pub(super) fn called(form: &Form, layer: &str, feature: &Json) -> String {
-    meaning::identifier_of(form, layer, feature).or_else(|| meaning::text(&feature["id"])).unwrap_or_else(|| "?".to_owned())
+    meaning::shown_name_or_id(form, layer, feature).unwrap_or_else(|| "?".to_owned())
 }
 
 #[derive(Debug, Default)]

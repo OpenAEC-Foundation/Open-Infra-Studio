@@ -926,9 +926,16 @@ pub fn identifier_of(form: &Form, layer: &str, feature: &Json) -> Option<String>
     identifier(meaning, &meaning.withheld(form), |field| feature["properties"][field].clone())
 }
 
-pub(super) fn shown_name(form: &Form, layer: &str, feature: &Json) -> Option<String> {
-    let is_private = |field: &String| columns::private(&Field { name: field.clone(), ..Field::default() }, std::slice::from_ref(feature));
-    identifier_of(form, layer, feature).filter(|_| !form.meaning(layer).is_some_and(|meaning| meaning.identifier.iter().any(is_private)))
+pub(crate) fn shown_name(form: &Form, layer: &str, feature: &Json) -> Option<String> {
+    identifier_of(form, layer, feature).filter(|_| !form.meaning(layer).is_some_and(|meaning| identifier_is_private(meaning, feature)))
+}
+
+pub(crate) fn shown_name_or_id(form: &Form, layer: &str, feature: &Json) -> Option<String> {
+    if identifier_of(form, layer, feature).is_some() { shown_name(form, layer, feature) } else { id(&feature["id"]) }
+}
+
+fn identifier_is_private(meaning: &Meaning, feature: &Json) -> bool {
+    meaning.identifier.iter().any(|field| columns::private(&Field { name: field.clone(), ..Field::default() }, std::slice::from_ref(feature)))
 }
 
 fn identifier(meaning: &Meaning, unproven: &BTreeSet<String>, mut get: impl FnMut(&str) -> Json) -> Option<String> {
@@ -1056,7 +1063,7 @@ fn thing(meaning: &Meaning, personal: bool, unproven: &BTreeSet<String>, kinds: 
     let measured = properties.iter().filter(|(_, v)| !matches!(v, Value::Unknown(_))).filter_map(|(name, _)| meaning.measured(kind, name).map(|a| (name.clone(), a))).collect();
     let quality = meaning.quality.as_ref().and_then(|q| q.from.as_ref()).and_then(|f| text(reader.get(f))).map(|q| q.chars().take(200).collect());
     if rings != Rings::default() {
-        without_area.push(WithoutArea { object: named_or_row(identifier.as_deref(), row), rings });
+        without_area.push(WithoutArea { object: named_or_row(identifier.as_deref().filter(|_| !identifier_is_private(meaning, feature)), row), rings });
     }
     let body = kind.has_a_body().then(|| body_in_3d(meaning, kind, &properties, &feature[city::BODY])).flatten();
     Ok(Thing { row, kind: kind.id(), identifier, version, quality, status, properties, relations, parts, measured, body })
