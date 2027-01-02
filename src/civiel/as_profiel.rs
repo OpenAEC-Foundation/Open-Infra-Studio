@@ -279,6 +279,10 @@ impl Seg {
 
 const SPIRAL_CHORD_SLACK: f64 = 1e-6;
 const SPIRAL_KEY: &str = "spiraal";
+
+pub(super) fn names_a_spiral(key: &str) -> bool {
+    key.strip_prefix(SPIRAL_KEY).is_some_and(|number| number.parse::<usize>().is_ok())
+}
 const SECOND_HALF: char = 'b';
 
 fn spiral_records(e: &EntityType) -> Vec<(usize, usize, f64, f64, f64)> {

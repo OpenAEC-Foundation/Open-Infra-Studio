@@ -5,7 +5,7 @@ use crate::gis::crs::XY;
 use crate::identity::Retiring;
 use super::Out;
 
-const KIND: &str = "run";
+pub(super) const KIND: &str = "run";
 
 pub fn key(tool: &str, subject: &str) -> String {
     format!("{tool}:{subject}")

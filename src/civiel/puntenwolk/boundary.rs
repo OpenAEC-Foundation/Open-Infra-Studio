@@ -5,11 +5,11 @@ use super::{bounds, tr, P3, XY};
 use crate::gis::vector::{inside, segment_distance, Rect};
 
 pub(super) struct Boundary {
-    ring: Vec<XY>,
+    pub(super) ring: Vec<XY>,
     bottom: f64,
     step: f64,
     rows: Vec<Vec<usize>>,
-    margin: f64,
+    pub(super) margin: f64,
     precision: f64,
     pub area: f64,
 }
@@ -38,11 +38,11 @@ fn cross(a: XY, b: XY, p: XY) -> f64 {
 }
 
 fn invalid() -> String {
-    tr("GEBIED: kies een gesloten omtrek met een oppervlakte", "GEBIED: choose a closed outline that encloses an area").into()
+    tr("kies een gesloten omtrek met een oppervlakte", "choose a closed outline that encloses an area").into()
 }
 
 impl Boundary {
-    pub fn new(mut ring: Vec<XY>, margin: f64, units: f64, coordinates: impl Fn(XY) -> XY) -> Result<Self, String> {
+    pub fn new(mut ring: Vec<XY>, units: f64, coordinates: impl Fn(XY) -> XY) -> Result<Self, String> {
         let close = |a: XY, b: XY| (a[0] - b[0]).hypot(a[1] - b[1]) < 0.001 * units;
         ring.dedup_by(|a, b| close(*a, *b));
         while ring.len() > 1 && close(ring[0], ring[ring.len() - 1]) {
@@ -55,7 +55,7 @@ impl Boundary {
         let [_, bottom, _, top] = bounds(&ring);
         let count = ring.len().min(512);
         let step = (top - bottom) / count as f64;
-        let mut outline = Self { ring, bottom, step, rows: vec![Vec::new(); count], margin, precision: 1e-8 * units, area };
+        let mut outline = Self { ring, bottom, step, rows: vec![Vec::new(); count], margin: 0.0, precision: 1e-8 * units, area };
         let n = outline.ring.len();
         for i in 0..n {
             let [a, b] = outline.edge(i);
@@ -72,7 +72,7 @@ impl Boundary {
                         [0, 1].map(|k| c[k] + s / (s - t) * (d[k] - c[k]))
                     };
                     let [x, y] = coordinates(at);
-                    return Err(trf!("GEBIED: de omtrek kruist of raakt zichzelf bij {:.3}, {:.3}", "GEBIED: the outline crosses or touches itself near {:.3}, {:.3}", x, y));
+                    return Err(trf!("de omtrek kruist of raakt zichzelf bij {:.3}, {:.3}", "the outline crosses or touches itself near {:.3}, {:.3}", x, y));
                 }
             }
             for row in outline.row(rect[1])..=outline.row(rect[3]) {

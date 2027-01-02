@@ -61,6 +61,7 @@ pub struct Report {
     pub things_skipped: BTreeMap<String, usize>,
     pub datums: Vec<String>,
     pub left_out: Vec<String>,
+    pub clipped_sewers: BTreeSet<String>,
     pub without_location: Option<String>,
     pub confirmed: Option<String>,
 }
@@ -125,6 +126,16 @@ impl Report {
         }
         for sentence in self.datums.iter().chain(&self.left_out).chain(&self.confirmed).chain(&self.without_location) {
             s.push_str(&format!(". {sentence}"));
+        }
+        if !self.clipped_sewers.is_empty() {
+            s.push_str(&format!(
+                ". {} {}",
+                self.clipped_sewers.len(),
+                tr(
+                    "afgeknipte rioolleiding(en) zonder 3D-lichaam: de BOB waar de leiding is afgeknipt is niet bekend. Vergroot het importgebied en lees de gegevens opnieuw in om de volledige leidingen te krijgen",
+                    "clipped sewer pipe(s) without a 3D body: the invert where the pipe was clipped is not known. Enlarge the import area and import again to get the complete pipes"
+                )
+            ));
         }
         if let Some(warning) = &self.height_warning {
             s.push_str(&format!(". {warning}"));
@@ -1356,7 +1367,9 @@ impl<'a, W: Write> Exporter<'a, W> {
                 groups[gi].reps.entry(k).or_default().push(item);
             }
             if sewer {
-                let body = self.sewer_body(e, &geo, &data)?;
+                let clipped = get(&data, crate::riolering::CUT);
+                report.clipped_sewers.extend(clipped.map(str::to_string));
+                let body = if clipped.is_some() { None } else { self.sewer_body(e, &geo, &data)? };
                 let gwsw = ln.as_ref().is_some_and(|l| l.group == "RI")
                     && get(&data, "riool").is_none()
                     && ["bob_beginpunt_leiding", "bob_eindpunt_leiding", "maaiveldhoogte"].iter().any(|k| get(&data, k).is_some());

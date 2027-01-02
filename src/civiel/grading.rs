@@ -69,7 +69,11 @@ impl Line3 {
     }
 }
 
-pub(super) fn chords(v: &[(XY, f64, f64)], closed: bool, tolerance: Option<f64>) -> Vec<P3> {
+pub(super) fn arc_step(radius: f64, tolerance: f64) -> f64 {
+    4.0 * (tolerance / (2.0 * radius)).sqrt().min(1.0).asin()
+}
+
+fn chords(v: &[(XY, f64, f64)], closed: bool, mut steps: impl FnMut(f64, f64) -> usize) -> Vec<P3> {
     let n = v.len();
     let segs = if closed { n } else { n.saturating_sub(1) };
     let mut out = Vec::new();
@@ -79,11 +83,8 @@ pub(super) fn chords(v: &[(XY, f64, f64)], closed: bool, tolerance: Option<f64>)
         if i < segs && bulge.abs() > 1e-9 {
             let (q, _, z2) = v[(i + 1) % n];
             let seg = Seg::from_bulge(p, q, bulge);
-            let step = match (&seg, tolerance) {
-                (Seg::Arc { r, .. }, Some(tol)) => 4.0 * (tol / (2.0 * r)).sqrt().min(1.0).asin(),
-                _ => 5f64.to_radians(),
-            };
-            let k = ((4.0 * bulge.atan()).abs() / step).ceil().max(1.0) as usize;
+            let Seg::Arc { r, sweep, .. } = seg else { continue };
+            let k = steps(r, sweep.abs());
             for j in 1..k {
                 let t = j as f64 / k as f64;
                 let (c, _) = seg.at(seg.length() * t);
@@ -94,25 +95,51 @@ pub(super) fn chords(v: &[(XY, f64, f64)], closed: bool, tolerance: Option<f64>)
     out
 }
 
-pub fn line_of(e: &EntityType) -> Option<Line3> {
-    let (mut pts, mut closed, has_z) = match e {
+fn drawn_vertices<T>(vertices: &[T], flags: impl Fn(&T) -> u8) -> impl Iterator<Item = &T> {
+    use ocs_plugin_api::host::codec::entities::VertexFlags;
+    let fitted = vertices.iter().any(|v| flags(v) & (VertexFlags::SPLINE_VERTEX.bits() | VertexFlags::EXTRA_VERTEX.bits()) != 0);
+    vertices.iter().filter(move |v| !fitted || flags(v) & VertexFlags::SPLINE_CONTROL.bits() == 0)
+}
+
+pub(super) fn polyline(e: &EntityType, steps: impl FnMut(f64, f64) -> usize) -> Option<(Vec<P3>, bool)> {
+    let (normal, pts, closed) = match e {
         EntityType::Polyline3D(p) => {
-            let v: Vec<P3> = p.vertices.iter().map(|v| [v.position.x, v.position.y, v.position.z]).collect();
-            let z = v.iter().any(|p| p[2] != 0.0);
-            (v, p.flags.closed, z)
+            let pts = drawn_vertices(&p.vertices, |v| v.flags as u8).map(|v| [v.position.x, v.position.y, v.position.z]).collect();
+            return Some((pts, p.flags.closed));
         }
         EntityType::LwPolyline(l) => {
-            let v: Vec<(XY, f64, f64)> = l.vertices.iter().map(|v| ([v.location.x, v.location.y], v.bulge, l.elevation)).collect();
-            (chords(&v, l.is_closed, None), l.is_closed, l.elevation != 0.0)
+            let vertices: Vec<_> = l.vertices.iter().map(|v| ([v.location.x, v.location.y], v.bulge, l.elevation)).collect();
+            (l.normal, chords(&vertices, l.is_closed, steps), l.is_closed)
         }
         EntityType::Polyline2D(p) => {
-            let v: Vec<(XY, f64, f64)> = p.vertices.iter().map(|v| ([v.location.x, v.location.y], v.bulge, v.location.z)).collect();
-            let z = v.iter().any(|p| p.2 != 0.0);
-            (chords(&v, p.flags.is_closed(), None), p.flags.is_closed(), z)
+            let closed = p.flags.is_closed();
+            let vertices: Vec<_> = drawn_vertices(&p.vertices, |v| v.flags.bits()).map(|v| {
+                let z = if p.elevation != 0.0 { p.elevation } else { v.location.z };
+                ([v.location.x, v.location.y], v.bulge, z)
+            }).collect();
+            (p.normal, chords(&vertices, closed, steps), closed)
         }
-        EntityType::Line(l) => (vec![[l.start.x, l.start.y, l.start.z], [l.end.x, l.end.y, l.end.z]], false, l.start.z != 0.0 || l.end.z != 0.0),
         _ => return None,
     };
+    Some((world_vertices(normal, pts), closed))
+}
+
+pub(super) fn world_vertices(normal: ocs_plugin_api::host::codec::Vector3, pts: Vec<P3>) -> Vec<P3> {
+    let mut pts = crate::geoexport::to_world(normal, pts);
+    for p in &mut pts {
+        if p[2].abs() < 1e-6 {
+            p[2] = 0.0;
+        }
+    }
+    pts
+}
+
+pub fn line_of(e: &EntityType) -> Option<Line3> {
+    let (mut pts, mut closed) = match e {
+        EntityType::Line(l) => (vec![[l.start.x, l.start.y, l.start.z], [l.end.x, l.end.y, l.end.z]], false),
+        _ => polyline(e, |_, sweep| (sweep / 5f64.to_radians()).ceil() as usize)?,
+    };
+    let has_z = pts.iter().any(|p| p[2] != 0.0);
     pts.dedup_by(|a, b| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-9);
     if pts.len() > 3 {
         let (a, b) = (pts[0], pts[pts.len() - 1]);
@@ -1164,10 +1191,23 @@ pub fn edit_feature(opt: &super::CivielOptions, handle: Option<Handle>, edit: Ed
         return Err(tr("geen kantlijn: kies een 3D-polylijn (CIV_FEATURE_LINE maakt er een)", "not a feature line: choose a 3D polyline (CIV_FEATURE_LINE makes one)").into());
     };
     let h = old.common.handle;
-    let mut pts = line.pts.clone();
-    let what = apply(&mut pts, line.closed, &edit_units(&ctx, &edit)?, f)?;
+    let edit = edit_units(&ctx, &edit)?;
+    if !matches!(edit, Edit::Raise(_)) && line.pts.len() != old.vertices.len() {
+        let heights = if line.has_z { "HOOGTE=EIGEN" } else { "START=0 HELLING=0" };
+        let handle = api::handle_text(h);
+        return Err(tf!(
+            "Deze 3D-polylijn bevat hulppunten of herhaalde punten. Daardoor kan de verkeerde hoogte veranderen. Bewerk de bijbehorende kantlijn. Is die er nog niet, maak hem dan eerst met deze opdracht.\n>CIV_FEATURE_LINE LIJN={handle} {heights}",
+            "This 3D polyline has control points or repeated points. An edit could change the wrong height. Edit the corresponding feature line. If there is none, create it first with this command.\n>CIV_FEATURE_LINE LIJN={handle} {heights}"
+        ));
+    }
+    let mut pts = line.pts;
+    let what = apply(&mut pts, line.closed, &edit, f)?;
     let mut p = old.clone();
-    if pts.len() == p.vertices.len() {
+    if let Edit::Raise(dz) = edit {
+        for v in &mut p.vertices {
+            v.position.z += dz;
+        }
+    } else if pts.len() == p.vertices.len() {
         for (v, q) in p.vertices.iter_mut().zip(&pts) {
             v.position.z = q[2];
         }

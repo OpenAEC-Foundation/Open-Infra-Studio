@@ -267,6 +267,14 @@ pub(super) fn stands_in_the_project_system(part: &super::herkomst::Supplied, sit
             .is_some_and(|plane| crs::same_plane(&plane, &crs::without_height(&site.crs), locations()))
 }
 
+pub(super) fn plane_to_convert_from(part: &super::herkomst::Supplied, site: &Site) -> Option<String> {
+    let locations = || part.at.iter().copied();
+    let plane = (!local_name(&part.system)).then(|| plane_named(std::slice::from_ref(&part.system), 1.0, locations, site).ok().flatten()).flatten()?;
+    let unit = crs::plane_unit_in_metres(&plane);
+    let to_site = crs::Transformer::new(&plane, &site.crs).ok()?;
+    (crs::covers_metres(&plane, locations()) && locations().all(|p| to_site.apply(p.map(|v| v / unit)).is_ok())).then_some(plane)
+}
+
 fn carried(seg: &Seg, place: &dyn Fn(XY) -> Result<XY, String>) -> Result<Seg, String> {
     let (start, end) = (seg.at(0.0).0, seg.at(seg.length()).0);
     let anchor = match seg {
@@ -286,6 +294,33 @@ fn carried(seg: &Seg, place: &dyn Fn(XY) -> Result<XY, String>) -> Result<Seg, S
         }
         Seg::Spiral { dir, len, k0, k1, .. } => Seg::Spiral { a: placed, dir: dir + turn, len: len * scale, k0: k0 / scale, k1: k1 / scale },
     })
+}
+
+pub(crate) fn alignment_placed_by(e: &EntityType, drawn_in: f64, f: f64, place: &dyn Fn(XY) -> Result<XY, String>) -> Result<EntityType, String> {
+    let (EntityType::LwPolyline(drawn), Some(was)) = (e, Alignment::from_entity(e)) else { return Err(crate::lang::tr("geen as", "no alignment").into()) };
+    let segs = was.segs.iter().map(|seg| carried(seg, place)).collect::<Result<Vec<_>, _>>()?;
+    let lengths: Vec<[f64; 2]> = was.segs.iter().zip(&segs).map(|(was, is)| [was.length() / drawn_in, is.length() / f]).collect();
+    let mut al = Alignment { segs, ..was };
+    for equation in &mut al.equations.list {
+        equation.s = along_the_new_line(&lengths, equation.s);
+    }
+    let (line, spirals) = al.clone().in_the_pieces_of(Some(e)).to_polyline_data(JOINED * f);
+    let changes = |key: &str| key == "lengte_m" || key == super::stationing::EQUATIONS || key == super::stationing::LINE || super::as_profiel::names_a_spiral(key);
+    let mut pairs: Vec<(&str, String)> = crate::object_data::fields(e).filter(|(key, _)| !changes(key)).map(|(key, value)| (key, value.to_owned())).collect();
+    pairs.push(("lengte_m", format!("{:.3}", al.length() / f)));
+    pairs.extend(spirals.iter().map(|(key, value)| (key.as_str(), value.clone())));
+    let mut placed = drawn.clone();
+    placed.vertices = line.vertices;
+    let equations = super::stationing::records_of(&al, &placed_without_data(&placed), &pairs)?;
+    pairs.extend(equations.iter().map(|(key, value)| (key.as_str(), value.clone())));
+    placed.common.extended_data.upsert_record(super::whole_record(&pairs)?);
+    Ok(EntityType::LwPolyline(placed))
+}
+
+fn placed_without_data(line: &ocs_plugin_api::host::codec::LwPolyline) -> ocs_plugin_api::host::codec::LwPolyline {
+    let mut line = line.clone();
+    line.common.extended_data = Default::default();
+    line
 }
 
 fn along_the_new_line(lengths: &[[f64; 2]], s: f64) -> f64 {
