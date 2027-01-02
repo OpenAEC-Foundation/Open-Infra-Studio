@@ -26,6 +26,10 @@ impl Spot {
     pub fn lists_collections(&self) -> bool {
         self.technique == "cog" && self.catalogue.is_none() && self.layer.is_none()
     }
+
+    pub fn is_a_table_of_files(&self) -> bool {
+        self.catalogue.as_ref().and_then(|list| list.find.first()).is_some_and(|step| step.shape == Some(Shape::Csv))
+    }
 }
 
 impl From<Catalogue> for Spot {
@@ -307,9 +311,11 @@ pub(super) fn may_still_be_a_service(error: &http::Error) -> bool {
     matches!(error.status, Some(400 | 405 | 406 | 422 | 500 | 501))
 }
 
-pub(super) fn lists_files(address: &str, table: &str) -> bool {
-    !table.lines().next().is_some_and(crate::gis::files::csv_with_coordinates)
-        && Shape::Csv.rows(table, address).is_ok_and(|rows| catalogue::index(address, Shape::Csv, &rows).is_some())
+pub(super) fn list_of_files(address: &str, table: &str) -> Option<Catalogue> {
+    if table.lines().next().is_some_and(crate::gis::files::csv_with_coordinates) {
+        return None;
+    }
+    catalogue::index(address, Shape::Csv, &Shape::Csv.rows(table, address).ok()?)
 }
 
 pub(super) fn carrying(caller: &Caller, address: &str, key: Option<&str>) -> Caller {

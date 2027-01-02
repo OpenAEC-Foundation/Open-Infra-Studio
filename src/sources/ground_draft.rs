@@ -183,12 +183,12 @@ fn may_hold_more(spot: &Spot) -> Option<form::Question> {
 fn described_by_the_file(spot: &Spot, form: &mut Form, area: Option<&Area>, cancelled: &dyn Fn() -> bool) -> Result<Offered, Failed> {
     let technique = techniques::find(spot.technique).map_err(failed)?;
     if form.find.is_empty() && !patterned(&form.url) {
-        return with_a_key_once_refused(spot, form, |form, key| technique.describe(&Server::new(form, &form.layers[0], key, cancelled).within(area.cloned()))).map_err(|fault| refused_at(spot, fault));
+        return with_a_key_once_refused(form, |form, key| technique.describe(&Server::new(form, &form.layers[0], key, cancelled).within(area.cloned()))).map_err(|fault| refused_at(spot, fault));
     }
     let anywhere = Area { crs: form.crs.clone().unwrap_or_else(|| "EPSG:4326".into()), bbox: [0.0; 4] };
     let needs_an_area = form.find.is_empty() || Finder::stated(form, "").depends_on_the_area();
     let area = area.or((!needs_an_area).then_some(&anywhere)).ok_or_else(|| failed(tr("Geen gebied: geef AREA=…, of zet de locatie van de tekening.", "No area: give AREA=…, or set the drawing's location.")))?;
-    let first = with_a_key_once_refused(spot, form, |form, key| first_file(form, key, area, cancelled)).map_err(|fault| refused_at(spot, fault))?;
+    let first = with_a_key_once_refused(form, |form, key| first_file(form, key, area, cancelled)).map_err(|fault| refused_at(spot, fault))?;
     let lies = middle_of(spot.catalogue.as_ref().and_then(|catalogue| catalogue.lies)).map(|there| format!(" {} {}.", tr("Er liggen bestanden in bijvoorbeeld", "There are files in, for example,"), as_given(&there))).unwrap_or_default();
     let first = first.ok_or_else(|| failed(format!("{} {}.{lies}", tr("De leverancier noemt geen bestand in", "The supplier names no file in"), as_given(area))))?;
     let key = store::key_at(&spot.url);
@@ -213,7 +213,7 @@ pub(super) fn draft(started: Started) -> Result<Json, Failed> {
     let Started { args, spot, mut form, dataset, here, given, cancelled } = started;
     let looked_in = given.clone().or_else(|| here.clone()).or_else(|| middle_of(spot.catalogue.as_ref().and_then(|catalogue| catalogue.lies)));
     let (mut described, mut sample) = if matches!(spot.technique, "wms" | "wmts" | "xyz" | "arcgis_map" | "arcgis_image") {
-        let (surveyed, offered, sample) = with_a_key_once_refused(spot, &mut form, |form, key| {
+        let (surveyed, offered, sample) = with_a_key_once_refused(&mut form, |form, key| {
             image_draft::survey(&Server::new(form, &form.layers[0], key, cancelled), args, given.as_ref(), here.as_ref())
         }).map_err(|fault| refused_at(spot, fault))?;
         form = surveyed;

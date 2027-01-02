@@ -1,6 +1,7 @@
 use super::{
     columns,
     fetch::{Area, Field},
+    forms::Table,
 };
 use crate::gis::{files, vector};
 use crate::lang::tr;
@@ -19,10 +20,17 @@ pub(super) struct Coordinates {
     pub other: String,
     pub recognised: bool,
     pub in_a_table: bool,
+    pub points_or_files: Option<Reading>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Reading {
+    Points,
+    Files,
 }
 
 impl Coordinates {
-    pub fn read(text: &str, area: &Area) -> Option<Self> {
+    pub fn read(Table { text, lists_files }: &Table, area: &Area) -> Option<Self> {
         let table = files::point_columns(text)?;
         let mut columns = vec![];
         let mut indices = vec![];
@@ -37,7 +45,10 @@ impl Coordinates {
             columns.push(Column { name: name.clone(), samples });
             indices.push(i);
         }
-        (columns.len() > 1).then(|| Self::placed(columns, &indices, table.geographic, table.projected, area))
+        (columns.len() > 1).then(|| {
+            let found = Self::placed(columns, &indices, table.geographic, table.projected, area);
+            Self { points_or_files: lists_files.then(|| if found.pair().is_some() { Reading::Points } else { Reading::Files }), ..found }
+        })
     }
 
     pub fn of_places(places: &[[f64; 2]], area: &Area) -> Self {
@@ -88,7 +99,7 @@ impl Coordinates {
         if system != 0 {
             systems.swap(0, system);
         }
-        Self { columns, x, y, systems, system: 0, other: String::new(), recognised: geographic.is_some() || projected.is_some(), in_a_table: true }
+        Self { columns, x, y, systems, system: 0, other: String::new(), recognised: geographic.is_some() || projected.is_some(), in_a_table: true, points_or_files: None }
     }
 
     pub fn crs(&self) -> String {
@@ -103,6 +114,10 @@ impl Coordinates {
         } else {
             value.to_uppercase()
         }
+    }
+
+    pub fn names_files(&self) -> bool {
+        self.points_or_files == Some(Reading::Files)
     }
 
     pub fn pair(&self) -> Option<(&Column, &Column)> {

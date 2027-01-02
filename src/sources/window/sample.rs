@@ -230,23 +230,23 @@ impl Session {
         Some(fetch::megabytes(bytes))
     }
 
-    pub fn read(args: &Args, resume: Option<String>, site: &Site, cancelled: &dyn Fn() -> bool) -> Result<Self, Failure> {
+    pub fn read(args: &Args, resume: Option<String>, names_files: bool, site: &Site, cancelled: &dyn Fn() -> bool) -> Result<Self, Failure> {
         let area = Area { crs: site.crs.clone(), bbox: site.bbox() };
         let mut preview = forms::Preview::default();
         let mut complete = false;
         let form = if let Some(id) = resume {
-            let (form, _) = store::draft_at(&id)?;
+            let (mut form, _) = store::draft_at(&id)?;
             if form.delivery == Delivery::Objects {
-                let (delivery, much) = forms::resume_sample(&form, area, cancelled)?;
+                let (delivery, much) = forms::resume_sample(&mut form, area, cancelled)?;
                 complete = delivery.complete;
                 preview = forms::Preview { left_out: delivery.rows_left_out().in_full(), total: delivery.count, rows: delivery.features, crs: delivery.crs, much };
             }
             form
         } else {
             store::no_key_in(args)?;
-            if args.str("CRS").is_none() {
+            if args.str("CRS").is_none() && !names_files {
                 let table = forms::table_for_draft(args.str("ADDRESS").unwrap_or_default(), true, cancelled)?;
-                if let Some(points) = table.as_deref().and_then(|text| Coordinates::read(text, &area)) {
+                if let Some(points) = table.and_then(|table| Coordinates::read(&table, &area)) {
                     return Err(Failure::Coordinates(points));
                 }
             }

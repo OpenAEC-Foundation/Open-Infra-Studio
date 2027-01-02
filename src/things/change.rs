@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::body;
 use super::journal::{self, Cause, Change, Journal, Listed, Patch, ThingChange};
-use super::kinds::{with_unit, Kind, Kinds, Quantity, ValueType};
+use super::kinds::{Kind, Kinds, Quantity, ValueType};
 use super::reconcile::{self, Finding, Thing};
 use super::record::{self, Layer, Origin, Record, Status, Target, Value};
 use super::views::{self, Looks};
@@ -16,6 +16,7 @@ use super::{copies, place, shape};
 use crate::bridge;
 use crate::lang::tr;
 use crate::nlcs::LayerSpec;
+use crate::sources::draft;
 use crate::sources::form::Form;
 use crate::sources::people;
 
@@ -207,8 +208,7 @@ fn say(kind: Option<&Kind>, property: &str, v: &Option<Value>) -> String {
     let Some(v) = v else { return tr("leeg", "empty").into() };
     let told = kind.and_then(|k| k.property(property));
     match v {
-        Value::Number(n) => told.map_or_else(|| views::number(*n, language()), |p| with_unit(&views::number_of(p, *n, language()), p.unit_for_people())),
-        Value::Elevation(e) => e.to_string(),
+        Value::Number(_) | Value::Elevation(_) => draft::says_exactly(v, told),
         Value::Text(t) if property == STATUS => status_named(t).map(status_word).map(str::to_string).unwrap_or_else(|_| t.replace('_', " ")),
         Value::Text(t) if property == SHAPE && t == "source" => tr("zoals de bron levert", "as the source delivers").into(),
         Value::Text(t) if property == SHAPE => tr("in de tekening veranderd", "changed in the drawing").into(),
