@@ -1053,8 +1053,7 @@ const RD_NEW: &str = "EPSG:28992";
 fn site_command(host: &mut dyn HostApi, cmd: &str) {
     let args: Vec<&str> = cmd.split_whitespace().skip(1).collect();
     let num = |i: usize| args.get(i).and_then(|a| a.replace(',', ".").parse::<f64>().ok());
-    let stored = bridge::site();
-    let mut site = stored.unwrap_or_else(||Site::for_region(localisation::current()));
+    let mut site = bridge::site().unwrap_or_else(|| Site::for_region(localisation::current()));
     let rd = args.first().is_some_and(|a| a.eq_ignore_ascii_case("RD"));
     let grid = args.first().is_some_and(|a| a.eq_ignore_ascii_case("XY"));
     let at = usize::from(rd || grid);
@@ -1081,10 +1080,13 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
         (site.crs, site.crs_chosen) = (RD_NEW.into(), true);
     }
     let keyword = |k: &str| args.iter().any(|a| a.eq_ignore_ascii_case(k));
+    let mut unchecked = false;
     if keyword("RELATIEF") {
         site.absolute = false;
     } else if keyword("ABSOLUUT") {
         site.absolute = true;
+    } else {
+        unchecked = bridge::location_unchecked();
     }
     let name: Vec<&str> = args
         .iter()
@@ -1116,7 +1118,7 @@ fn site_command(host: &mut dyn HostApi, cmd: &str) {
             return bridge::error(&swapped);
         }
         site.set_size_in_metres(width.unwrap_or(old_width), height);
-        save_site_reply(site)
+        save_site_reply(site, unchecked)
     });
 }
 
@@ -1137,16 +1139,24 @@ fn swapped_site(site: &Site, typed: &[String], [a, b]: [f64; 2], in_rd: bool, pr
         "the two numbers look swapped; nothing was changed. You probably mean GIS_SITE"), meant.join(" ")))
 }
 
-fn say_with_caution(site: &Site, stored: String) {
-    bridge::info(&[Some(stored), site.outside_caution(), site.position_caution(&gis::crs::Placement::current())].into_iter().flatten().collect::<Vec<_>>().join(" "));
+fn with_caution(site: &Site, stored: String) -> String {
+    [Some(stored), site.outside_caution(), site.position_caution(&gis::crs::Placement::current())].into_iter().flatten().collect::<Vec<_>>().join(" ")
 }
 
-fn save_site_reply(site: Site) {
+fn save_site_reply(site: Site, unchecked: bool) {
     match bridge::save_site(&site) {
         Ok(site) => {
             civiel::api::note_site(Some(&site));
             let [width, height] = site.rounded_size_in_metres();
-            say_with_caution(&site, lang::tr_format!("Projectlocatie {}: X {:.2} Y {:.2} ({}), {} × {} m.", "Project location {}: X {:.2} Y {:.2} ({}), {} × {} m.", site.label, site.origin_e, site.origin_n, site.crs, width, height));
+            let mut message = lang::tr_format!("Projectlocatie {}: X {:.2} Y {:.2} ({}), {} × {} m.", "Project location {}: X {:.2} Y {:.2} ({}), {} × {} m.", site.label, site.origin_e, site.origin_n, site.crs, width, height);
+            if unchecked {
+                let mode = if site.absolute { "ABSOLUUT" } else { "RELATIEF" };
+                message.push_str(&lang::tr_format!(
+                    " Open Infra kon niet controleren of de tekening al een eigen locatie had. GIS_SITE heeft {mode} gebruikt. Controleer dit voordat je importeert.",
+                    " Open Infra could not check whether the drawing already had a location of its own. GIS_SITE used {mode}. Check this before importing."
+                ));
+            }
+            bridge::info(&with_caution(&site, message));
             ui::repaint();
         }
         Err(e) => bridge::error(&format!("GIS_SITE: {e}")),
@@ -1192,30 +1202,6 @@ fn words(cmd: &str) -> Vec<&str> {
         .skip(1)
         .filter(|a| !(a.contains(',') && a.split(',').all(|n| n.trim().parse::<f64>().is_ok())))
         .collect()
-}
-
-fn adopt_geodata(host: &mut dyn HostApi) {
-    if bridge::site().is_some() {
-        return;
-    }
-    let tab = host.tab_id();
-    if !bridge::first_try_at_geodata(tab) {
-        return;
-    }
-    let Some(target) = bridge::target() else { return };
-    std::thread::spawn(move || bridge::with_command_context(target, None, None, || {
-        let Some(doc) = bridge::small_drawing() else { return };
-        let Some(g) = gis::geodata::GeoLocation::of_drawing(&doc) else { return };
-        let unit = bridge::target().map(|t| t.unit_factor).unwrap_or(1.0);
-        match gis::geodata::site_from(&g, unit).and_then(|mut site| {site.region=localisation::Region::at(site.lon,site.lat);bridge::adopt_site(&site).map(|stored| stored.then_some(site))}) {
-            Ok(Some(site)) => {
-                say_with_caution(&site, format!("{} {} ({}).", lang::tr("Projectlocatie overgenomen uit het GEODATA-object van de tekening:", "Project location taken from the drawing's GEODATA object:"), site.crs, if site.absolute { lang::tr("absoluut", "absolute") } else { lang::tr("relatief", "relative") }));
-                ui::repaint();
-            }
-            Ok(None) => {}
-            Err(e) => bridge::info(&e),
-        }
-    }));
 }
 
 fn file_import(host: &mut dyn HostApi, typed: &str, path: &str, crs: Option<String>, survey: Option<String>, columns: Option<[String; 2]>) {
@@ -1696,7 +1682,6 @@ impl OpenInfra {
             bridge::reply(false, &e);
             return true;
         }
-        if verb != "GIS_SITE" { adopt_geodata(host); }
         match verb.as_str() {
             "GIS_INFRA_LIBRARY" => { open(host, ui::Tab::Library); ui::send(ui::UiMsg::InfraLibrary); bridge::reply(true, lang::tr("Infra-bibliotheek geopend", "Infra library opened")); }
             "GIS_INFRA_CATALOG" | "GIS_INFRA_PLACE" | "GIS_INFRA_INSPECT" | "GIS_INFRA_UPDATE" => library::infra::commands::dispatch(host, cmd),
