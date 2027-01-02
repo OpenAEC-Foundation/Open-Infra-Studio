@@ -109,6 +109,7 @@ pub(super) struct Breakline {
 }
 
 pub(super) struct Input {
+    pub counted: super::Counts,
     pub points: Vec<P3>,
     pub lines: Vec<Breakline>,
     pub report: String,
@@ -121,6 +122,7 @@ pub(super) fn survey(
     references: &mut HeightReferences,
     roles: &str,
     path: Option<&Path>,
+    options: &super::HeightOptions,
 ) -> Result<Input, String> {
     let mut table = CodeTable::load(path)?;
     let rules = configure(&mut table, roles)?;
@@ -133,6 +135,9 @@ pub(super) fn survey(
     let mut counts = BTreeMap::new();
     let mut sources: BTreeMap<&str, (Vec<SurveyPoint>, HashSet<usize>)> = BTreeMap::new();
     let mut points = Vec::new();
+    let mut counted = super::Counts::default();
+    let mut observations = super::observations::Shots::default();
+    let mut controls = Vec::new();
     let mut missing = Vec::new();
     let mut unassigned = BTreeSet::new();
     let named: HashSet<_> = roles
@@ -171,10 +176,15 @@ pub(super) fn survey(
         };
         if selected {
             *counts.entry((key.to_ascii_uppercase(), r)).or_insert(0usize) += 1;
+            if p.height_drawing(f).is_some() {
+                let key = p.xy.map(|x| (x / f * 1000.0).round() as i64);
+                counted.entry(super::GroundClaim::of_heights(e)).or_default().insert(key);
+            }
             if r == "weg" {
                 continue;
             }
             if let Some(z) = p.height_drawing(f) {
+                observations.add(points.len(), &p, e.common().handle);
                 references.include(e);
                 points.push([p.xy[0], p.xy[1], z]);
             } else {
@@ -190,6 +200,8 @@ pub(super) fn survey(
             let (shots, gaps) = sources.entry(source).or_default();
             if !selected {
                 gaps.insert(shots.len());
+            } else if p.height_drawing(f).is_some() {
+                controls.push((source, shots.len(), points.len() - 1));
             }
             shots.push(SurveyPoint {
                 name: p
@@ -202,6 +214,10 @@ pub(super) fn survey(
                 code: code.into(),
             });
         }
+    }
+    let duplicates = observations.resolve(&mut points, f, options)?;
+    for (source, index, point) in controls {
+        sources.get_mut(source).unwrap().0[index].z = Some(points[point][2] / f);
     }
     let mut lines = Vec::new();
     let mut singles = 0;
@@ -270,7 +286,8 @@ pub(super) fn survey(
             tr("losse lijnpunten", "isolated line points")
         ));
     }
-    Ok(Input { points, lines, report })
+    report.push_str(&duplicates);
+    Ok(Input { points, lines, report, counted })
 }
 
 struct Survey {

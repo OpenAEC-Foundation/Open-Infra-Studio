@@ -1603,6 +1603,7 @@ fn run(host: &mut dyn HostApi, cmd: &str, args: &Args, id: Option<api::Reply>) -
         "CIV_TIN" => {
             let mut own = vec!["BRON", "LAAG", "ROLLEN", "CODETABEL", "VERVANGT", "BOVEN", "ONDER"];
             own.extend(civiel::puntenwolk::TinVraag::ARGS);
+            own.extend(terrein::HeightOptions::KEYS);
             own.extend(["LARGE", "GROOT", "RESOLUTION", "RESOLUTIE"]);
             let resolution = if open_infra::sources::heights::any_form() { open_infra::sources::image::resolution(args)? } else { None };
             let large = open_infra::sources::image::large(args);
@@ -1633,7 +1634,8 @@ fn run(host: &mut dyn HostApi, cmd: &str, args: &Args, id: Option<api::Reply>) -
             let mut o = cloud_options(&own, cloud)?;
             o.ahn_spacing = resolution.unwrap_or(o.ahn_spacing);
             let source = source.with_roles(args.str("ROLLEN"), args.str("CODETABEL"))?;
-            job(host, tr("TIN maken", "Create TIN"), id, move |p| terrein::create(&o, source, large, &choice, p));
+            let heights = terrein::HeightOptions::from_args(args, &source)?;
+            job(host, tr("TIN maken", "Create TIN"), id, move |p| terrein::create_with_heights(&o, source, large, &choice, &heights, p));
         }
         "CIV_CONTOURS" if !scripted => terrain::contours(host, base)?,
         "CIV_POINT_CLOUD_TIN" if !scripted => terrain::open(host, base, None)?,

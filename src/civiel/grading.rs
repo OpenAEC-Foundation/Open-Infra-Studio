@@ -69,7 +69,7 @@ impl Line3 {
     }
 }
 
-fn chords(v: &[(XY, f64, f64)], closed: bool) -> Vec<P3> {
+pub(super) fn chords(v: &[(XY, f64, f64)], closed: bool) -> Vec<P3> {
     let n = v.len();
     let segs = if closed { n } else { n.saturating_sub(1) };
     let mut out = Vec::new();

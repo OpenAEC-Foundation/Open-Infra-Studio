@@ -74,8 +74,8 @@ impl Invoer {
         if !path.exists() {
             return Err(trf!("bestand {} bestaat niet", "file {} does not exist", path.display()));
         }
-        if !pointcloud::is_point_file(&path) {
-            return Err(trf!("{}: geen puntenwolk (LAS, LAZ, E57, PLY, PTS, XYZ)", "{}: not a point cloud (LAS, LAZ, E57, PLY, PTS, XYZ)", path.display()));
+        if !pointcloud::is_point_file(&path) && !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("csv")) {
+            return Err(trf!("{}: geen puntenwolk (LAS, LAZ, E57, PLY, PTS, XYZ, CSV)", "{}: not a point cloud (LAS, LAZ, E57, PLY, PTS, XYZ, CSV)", path.display()));
         }
         Ok(Invoer::Bestand(path))
     }
@@ -585,6 +585,7 @@ pub struct Grond {
     pub pass: Pass,
     classes: ClassCounts,
     water: water::Water,
+    duplicates: String,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -607,6 +608,9 @@ fn ground_points(
     if terrain { grid.prefer(|(_, water): (Option<Edition>, bool)| !water); }
     let mut classes = ClassCounts::default();
     let mut read = 0u64;
+    let check = terrain && matches!(&bron.invoer, Invoer::Bestand(path) if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("xyz") || ext.eq_ignore_ascii_case("csv")));
+    let mut heights = HashMap::<_, _, crate::quick_hash::QuickHash>::default();
+    let mut differences = 0usize;
     let pass = bron.stream(rect, asked, cell / 2.0, max_tiles, progress, &mut |p, c, edition| {
         if cancelled() { return false; }
         let inside = boundary.is_none_or(|b| b.includes(p));
@@ -620,11 +624,25 @@ fn ground_points(
             return true;
         }
         read += u64::from(inside);
+        if check && inside {
+            let at = [p[0], p[1]].map(|v| (v / f * 1000.0).round() as i64);
+            let first = heights.entry(at).or_insert(p[2]);
+            differences += usize::from(terrein::observations::different(p[2] - *first, f));
+        }
         grid.add(p, (edition, c == Some(9)), klassen.wanted(c));
         true
     })?;
     if cancelled() { return Err(tr("Geannuleerd", "Cancelled").into()); }
     if let Some(said) = bron.nothing_given() { return Err(said); }
+    drop(heights);
+    let duplicates = if differences == 0 {
+        String::new()
+    } else {
+        trf!(
+            " Voor het uitdunnen: {differences} punten op dezelfde plek met meer dan 5 cm verschil ten opzichte van de eerste hoogte.",
+            " Before thinning: {differences} points at the same position differing from the first height by more than 5 cm."
+        )
+    };
     counted(&classes);
     let filtered = klassen.filter(classes.0.get(&Some(2)).copied().unwrap_or_default()) && !grid.is_empty();
     let mut water = Vec::new();
@@ -646,7 +664,7 @@ fn ground_points(
     let cell = grid.cell() / f;
     drop(grid);
     let water = water::Water::from_returns(&mut points, &water, cell, f);
-    Ok(Grond { points, read, filtered, cell, pass, classes, water })
+    Ok(Grond { points, read, filtered, cell, pass, classes, water, duplicates })
 }
 
 const COMMAND: &str = "CIV_TIN BESTAND=";
@@ -947,7 +965,7 @@ impl Samples {
             capped,
             written,
             faces_l.name
-        ) + &cut + &placement.report(replaced, &handles[..meshes.min(handles.len())])), COMMAND))
+        ) + &g.duplicates + &cut + &placement.report(replaced, &handles[..meshes.min(handles.len())])), COMMAND))
     }
 }
 

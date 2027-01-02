@@ -24,6 +24,7 @@ pub mod basisdata;
 mod discipline;
 mod beside;
 pub mod bestand;
+mod spline;
 mod survey;
 mod cores;
 pub mod plannen;
