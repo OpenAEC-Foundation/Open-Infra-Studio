@@ -268,7 +268,7 @@ pub(super) fn tells_of_a_person(value: &Json) -> bool {
     in_any_text(value, &|text| has_address(text) || has_phone_or_name(text))
 }
 
-fn is_a_contact(name: &str) -> bool {
+pub(super) fn is_a_contact(name: &str) -> bool {
     has_address(name) || has_phone(name)
 }
 

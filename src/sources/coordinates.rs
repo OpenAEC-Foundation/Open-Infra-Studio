@@ -2,6 +2,7 @@ use super::{
     columns,
     fetch::{Area, Field},
     forms::Table,
+    people,
 };
 use crate::gis::{files, vector};
 use crate::lang::tr;
@@ -35,7 +36,7 @@ impl Coordinates {
         let mut columns = vec![];
         let mut indices = vec![];
         for (i, name) in table.columns.iter().enumerate() {
-            if name.is_empty() || columns::private(&Field { name: name.clone(), ..Default::default() }, &[]) {
+            if name.is_empty() || people::is_a_contact(name) || columns::private(&Field { name: name.clone(), ..Default::default() }, &[]) {
                 continue;
             }
             let samples: Vec<_> = table.rows.iter().map(|r| r.get(i).copied().flatten()).collect();
