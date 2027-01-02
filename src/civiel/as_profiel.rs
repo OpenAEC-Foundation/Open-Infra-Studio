@@ -1678,7 +1678,7 @@ fn which_are_supplied(lines: &[EntityType], drawn_here: &[Handle], supplied: &[(
     for (i, (name, id)) in supplied.iter().enumerate() {
         let Some(id) = id.filter(|id| left(&revised, &|other| other.1 == Some(*id)) == [i]) else { continue };
         let renamed = <[&Standing; 1]>::try_from(with_its_id(&revised, id)).ok().map(|[only]| only)
-            .filter(|standing| id.chars().count() >= UNIQUE_BY_ITSELF || standing.name.is_some_and(|drawn| numbered_by_an_export(name, drawn)));
+            .filter(|standing| id.chars().count() >= UNIQUE_BY_ITSELF || standing.name.is_some_and(|drawn| numbered_by_an_export(name, drawn) && supplied.iter().any(|(beside, _)| *beside == drawn)));
         revised.extend(renamed.map(|standing| (i, standing)));
     }
     for (i, (name, _)) in supplied.iter().enumerate() {

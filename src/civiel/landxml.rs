@@ -1,7 +1,7 @@
 use std::f64::consts::PI;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use ocs_plugin_api::host::codec::EntityType;
+use ocs_plugin_api::host::codec::{CadDocument, EntityType};
 
 use super::as_profiel::{curves_overlap, supply_design, Alignment, Pvi, Seg, SuppliedDesign};
 use super::landmeten::SurveyPoint;
@@ -1010,6 +1010,16 @@ fn left_out_note(warnings: &[String]) -> String {
     if warnings.is_empty() { String::new() } else { trf!(" Let op: {}.", " Note: {}.", warnings.join("; ")) }
 }
 
+fn borders_of<'a>(doc: &'a CadDocument, terrain: &super::levering::Delivery) -> impl Iterator<Item = Handle> + 'a {
+    const SAME_PLACE: f64 = 0.001;
+    let record = doc.get_entity(terrain.first).map(super::uitwisseling::record_key);
+    let [left, bottom, right, top] = terrain.tin.extent();
+    let inside = move |x: f64, y: f64| (left - SAME_PLACE..=right + SAME_PLACE).contains(&x) && (bottom - SAME_PLACE..=top + SAME_PLACE).contains(&y);
+    doc.model_space_entities()
+        .filter(move |e| matches!(e, EntityType::Polyline3D(line) if line.vertices.iter().all(|v| inside(v.position.x, v.position.y))) && Some(super::uitwisseling::record_key(e)) == record)
+        .map(|e| e.common().handle)
+}
+
 fn state_system<S: Iterator<Item = (&'static str, String)>>(label: &str, standing: &[(Handle, XY)], supplied: &impl Fn(XY) -> S) -> Result<(), String> {
     let handles: Vec<Handle> = standing.iter().map(|(h, _)| *h).collect();
     let mut stated = Vec::new();
@@ -1082,7 +1092,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
             let status = if *is_design { crate::nlcs::Status::N } else { existing_status };
             let Some(found) = there.standing(status, &file, Some(name), tin) else { return true };
             let [left, bottom, ..] = tin.extent();
-            without_system.push((found.first, [left, bottom]));
+            without_system.extend(found.faces.iter().copied().chain(borders_of(&doc, found)).map(|part| (part, [left, bottom])));
             standing.push(crate::lang::tr_format!("oppervlak {name} (staat er al, ongewijzigd)", "surface {name} (already here, unchanged)"));
             false
         });
