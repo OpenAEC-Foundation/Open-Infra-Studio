@@ -661,7 +661,7 @@ struct Shared {
     drawing_senders: HashMap<u64, Arc<DrawingSender>>,
     tab_views: HashMap<u64, Arc<Mutex<()>>>,
     nlcs_layers: Vec<(u64, crate::nlcs::LayerSpec)>,
-    site_guards: HashMap<u64, SiteGuards>,
+    locations: HashMap<u64, DrawingSite>,
     layer_groups: Vec<WaitingGroup>,
     group_retries: HashSet<usize>,
     unsettled: Option<u64>,
@@ -678,7 +678,7 @@ impl Shared {
     }
 
     fn current_site(&self) -> Option<Site> {
-        self.site_guards.get(&self.target.as_ref()?.tab_id)?.site.clone()
+        self.locations.get(&self.target.as_ref()?.tab_id)?.site().cloned()
     }
 
     fn scale_to_tell(&mut self, site: Option<&Site>, drawing: Option<PathBuf>) -> Option<String> {
@@ -698,24 +698,49 @@ pub(crate) fn from_drawing(p: [f64; 2]) -> [f64; 2] {
     site().map_or_else(|| p.map(|v| v / f), |s| s.from_drawing(p, f))
 }
 
-#[derive(Default)]
-struct SiteGuards {
-    site: Option<Site>,
-    geodata_tried: bool,
-    site_written: Arc<Mutex<bool>>,
-    newest_change: Option<u64>,
+#[derive(Clone, PartialEq)]
+enum DrawingSite {
+    Stored(Site),
+    Geodata(Option<Site>),
 }
 
-fn site_written(tab: u64) -> Arc<Mutex<bool>> {
-    shared().lock().unwrap().site_guards.entry(tab).or_default().site_written.clone()
+impl DrawingSite {
+    fn site(&self) -> Option<&Site> {
+        match self {
+            Self::Stored(site) => Some(site),
+            Self::Geodata(site) => site.as_ref(),
+        }
+    }
+
+    fn resolve(tab: u64, stored: Option<Site>, unit: f64) -> Self {
+        if let Some(site) = stored {
+            return Self::Stored(site);
+        }
+        if let Some(Self::Geodata(site)) = shared().lock().unwrap().locations.get(&tab) {
+            return Self::Geodata(site.clone());
+        }
+        Self::Geodata(geodata_site(unit))
+    }
 }
 
-fn newest_change(tab: u64) -> Option<asking::Change> {
-    shared().lock().unwrap().site_guards.get(&tab)?.newest_change.map(|version| asking::Change { tab, version })
-}
-
-pub(crate) fn first_try_at_geodata(tab: u64) -> bool {
-    !std::mem::replace(&mut shared().lock().unwrap().site_guards.entry(tab).or_default().geodata_tried, true)
+pub(crate) fn geodata_site(unit: f64) -> Option<Site> {
+    use crate::gis::geodata::{self, GeoLocation};
+    require_work_folder().ok()?;
+    view_entities(|_| false).filter(|(_, _, size)| *size < SNAPSHOT_SAFE)?;
+    let PluginResponse::Document(doc) = request(PluginRequest::DocumentSnapshot).ok()? else { return None };
+    match geodata::site_from(&GeoLocation::of_drawing(&doc)?, unit) {
+        Ok(mut site) => {
+            site.region = crate::localisation::Region::at(site.lon, site.lat);
+            let mode = if site.absolute { crate::lang::tr("absoluut", "absolute") } else { crate::lang::tr("relatief", "relative") };
+            let taken = crate::lang::tr("Projectlocatie overgenomen uit het GEODATA-object van de tekening:", "Project location taken from the drawing's GEODATA object:");
+            push_info(&crate::with_caution(&site, format!("{taken} {} ({mode}).", site.crs)));
+            Some(site)
+        }
+        Err(e) => {
+            push_info(&e);
+            None
+        }
+    }
 }
 
 fn shared() -> &'static Mutex<Shared> {
@@ -733,8 +758,9 @@ fn stored_site(entries: Vec<XRecordEntry>) -> Option<Site> {
     })
 }
 
-fn site_from_read(read: Result<Vec<XRecordEntry>, String>) -> Result<Option<Site>, String> {
+fn site_from_read(read: Result<Vec<XRecordEntry>, String>, replacing: bool) -> Result<Option<Site>, String> {
     match read {
+        Ok(entries) if replacing => Ok(stored_site(entries)),
         Ok(entries) => stored_site(entries).map(Some).ok_or_else(|| crate::lang::tr("Ongeldige projectlocatie", "Invalid project location").into()),
         Err(e) if e == format!("XRecord {SITE_RECORD:?} does not exist")
             || e == format!("dictionary {:?} does not exist", SITE_DICT[0])
@@ -755,7 +781,7 @@ pub fn attach(host: &mut dyn HostApi) {
     asking::the_host_waits_for_this_thread(true);
     let Some(sender) = host.plugin_request_sender() else { return };
     let tab_id = host.tab_id();
-    let stored = site_from_read(host.read_xrecord(SITE_DICT, SITE_RECORD));
+    let stored = site_from_read(host.read_xrecord(SITE_DICT, SITE_RECORD), false);
     let doc_path = host.document_path(tab_id).map(in_its_folder);
     while let Some((_, notification)) = host.try_recv_notification() {
         match LISTENER.get() {
@@ -767,28 +793,34 @@ pub fn attach(host: &mut dyn HostApi) {
         }
     }
     let told = units_told(host, tab_id);
-    let scale_notice = {
+    {
         let mut s = shared().lock().unwrap();
         let same_tab = s.target.as_ref().is_some_and(|t| t.tab_id == tab_id);
         let unit_factor = told.or_else(|| s.target.as_ref().filter(|_| same_tab).map(|t| t.unit_factor)).unwrap_or(1.0);
         let sender = s.drawing_senders.entry(tab_id).or_insert_with(|| {
             Arc::new(DrawingSender::new(sender, tab_id))
         }).clone();
-        let notice = s.scale_to_tell(stored.as_ref().ok().and_then(Option::as_ref), doc_path.clone());
-        s.target = Some(Target { sender, tab_id, unit_factor, doc_path, writes: Writes::Replace });
-        if let Ok(site) = stored {
-            s.site_guards.entry(tab_id).or_default().site = site;
+        s.target = Some(Target { sender, tab_id, unit_factor, doc_path: doc_path.clone(), writes: Writes::Replace });
+    }
+    crate::civiel::style_was_read(tab_id, host.read_xrecord(SITE_DICT, crate::civiel::STYLE_RECORD).ok().map(record_text));
+    let unit = told.unwrap_or_else(|| {
+        if require_work_folder().is_err() { return 1.0; }
+        let f = units_from_drawing(host, tab_id);
+        if let Some(t) = shared().lock().unwrap().target.as_mut() {
+            t.unit_factor = f;
         }
+        f
+    });
+    let Ok(stored) = stored else { return };
+    let location = DrawingSite::resolve(tab_id, stored, unit);
+    let scale_notice = {
+        let mut s = shared().lock().unwrap();
+        let notice = s.scale_to_tell(location.site(), doc_path);
+        s.locations.insert(tab_id, location);
         notice
     };
     if let Some(notice) = scale_notice {
         host.push_info(&format!("[Open Infra] {notice}"));
-    }
-    crate::civiel::style_was_read(tab_id, host.read_xrecord(SITE_DICT, crate::civiel::STYLE_RECORD).ok().map(record_text));
-    if told.is_some() || require_work_folder().is_err() { return; }
-    let f = units_from_drawing(host, tab_id);
-    if let Some(t) = shared().lock().unwrap().target.as_mut() {
-        t.unit_factor = f;
     }
 }
 
@@ -862,23 +894,25 @@ fn read_in_front(t: Target) -> Option<Option<Site>> {
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let (tab, sender) = (t.tab_id, t.sender.clone());
-    let before = shared().lock().unwrap().current_site();
+    let before = shared().lock().unwrap().locations.get(&tab).cloned();
+    let unit = t.unit_factor;
     let (site, style, unit_factor) = with_command_context(t, None, None, || {
         let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
         let mut records = xrecords_from_host(&path, &[SITE_RECORD, crate::civiel::STYLE_RECORD]).ok()?.into_iter();
-        let site = site_from_read(records.next()?);
+        let site = site_from_read(records.next()?, false);
         let style = records.next()?.ok().map(record_text);
-        Some((site, style, variable("INSUNITS").and_then(unit_factor_from_variable)))
+        let factor = variable("INSUNITS").and_then(unit_factor_from_variable);
+        let site = site.map(|stored| DrawingSite::resolve(tab, stored, factor.unwrap_or(unit)));
+        Some((site, style, factor))
     })?;
     let mut s = shared().lock().unwrap();
     let front = s.target.as_mut().filter(|t| Arc::ptr_eq(&t.sender, &sender))?;
     front.unit_factor = unit_factor.unwrap_or(front.unit_factor);
     crate::civiel::style_was_read(tab, style);
-    let current = &mut s.site_guards.entry(tab).or_default().site;
-    if *current == before {
-        if let Ok(site) = site { *current = site; }
+    if s.locations.get(&tab) == before.as_ref() {
+        if let Ok(site) = site { s.locations.insert(tab, site); }
     }
-    Some(current.clone())
+    Some(s.current_site())
 }
 
 pub(crate) fn style_record() -> Result<Option<String>, String> {
@@ -905,9 +939,6 @@ pub fn handle_document_notification(notification: &HostNotification) {
     if let HostNotification::DocumentTabClosed { tab_id } | HostNotification::DocumentOpened { tab_id } = notification {
         drawing_closed(*tab_id);
     }
-    if let HostNotification::DocumentChangedDelta { tab_id, version, .. } = notification {
-        shared().lock().unwrap().site_guards.entry(*tab_id).or_default().newest_change = Some(*version);
-    }
 }
 
 pub fn drawing_closed(tab_id: u64) {
@@ -922,7 +953,7 @@ pub fn drawing_closed(tab_id: u64) {
     }
     state.tab_views.retain(|_, view| Arc::strong_count(view) > 1);
     state.layer_groups.retain(|group| group.tab != tab_id);
-    state.site_guards.remove(&tab_id);
+    state.locations.remove(&tab_id);
     if state.target.as_ref().is_some_and(|target| target.tab_id == tab_id) {
         state.target = None;
     }
@@ -1113,21 +1144,22 @@ pub fn place(site: &mut Site, at: Place) -> Result<(), String> {
 }
 
 pub fn save_site(site: &Site) -> Result<Site, String> {
-    change_site(|_| Ok(site.clone()))
+    change_site(true, |_| Ok(site.clone()))
 }
 
 pub(crate) fn save_region(region: crate::localisation::Region) -> Result<Site, String> {
-    change_site(|now| {
+    change_site(false, |now| {
         let now = now.ok_or(crate::lang::tr("stel eerst de projectlocatie in", "set the project location first"))?;
         Ok(Site { region, region_chosen: true, ..now })
     })
 }
 
-fn change_site(next: impl FnOnce(Option<Site>) -> Result<Site, String>) -> Result<Site, String> {
+fn change_site(replacing: bool, next: impl FnOnce(Option<Site>) -> Result<Site, String>) -> Result<Site, String> {
     let unit = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?.unit_factor;
     let label = crate::lang::tr("Projectlocatie", "Project location");
     with_import_undo(label, || {
-        let now = site_in_the_drawing()?;
+        let now = fresh_site(replacing)?;
+        site_seen_by_this_command(now.as_ref());
         let site = keep_placed_objects_in_place(&next(now)?)?;
         let way = match self::site().filter(|before| before.crs == site.crs) {
             Some(before) => Way::out_of(before.drawing_rect(unit), site.drawing_rect(unit), unit),
@@ -1177,23 +1209,24 @@ pub(crate) fn active_project() -> Result<(Target, Option<Site>), String> {
     let target = shared().lock().unwrap().target.clone().ok_or_else(absent)?;
     let active = || matches!(send_on(&target, PluginRequest::GetTabId), Ok(PluginResponse::TabId(id)) if id == target.tab_id);
     if !active() { return Err(absent()); }
-    let site = with_command_context(target.clone(), None, None, fresh_site)?;
+    let site = with_command_context(target.clone(), None, None, || fresh_site(false))?;
     if !active() || !shared().lock().unwrap().target.as_ref().is_some_and(|t| t.opened() == target.opened()) {
         return Err(absent());
     }
     Ok((target, site))
 }
 
-fn fresh_site() -> Result<Option<Site>, String> {
+fn fresh_site(replacing: bool) -> Result<Option<Site>, String> {
     let path: Vec<String> = SITE_DICT.iter().map(|s| s.to_string()).collect();
     let mut records = xrecords_from_host(&path, &[SITE_RECORD])?;
-    site_from_read(records.pop().ok_or("ReadXRecords: SITE")?)
-}
-
-fn site_in_the_drawing() -> Result<Option<Site>, String> {
-    let stored = fresh_site()?;
-    site_seen_by_this_command(stored.as_ref());
-    Ok(stored)
+    let site = site_from_read(records.pop().ok_or("ReadXRecords: SITE")?, replacing)?;
+    Ok(site.or_else(|| {
+        let tab = target()?.tab_id;
+        match shared().lock().unwrap().locations.get(&tab)? {
+            DrawingSite::Geodata(site) => site.clone(),
+            DrawingSite::Stored(_) => None,
+        }
+    }))
 }
 
 fn site_seen_by_this_command(site: Option<&Site>) {
@@ -1206,8 +1239,6 @@ fn write_site(site: &Site) -> Result<(), String> {
     let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
     let another_area = self::site().is_some_and(|before| before.drawing_rect(1.0) != site.drawing_rect(1.0));
     let tab = t.tab_id;
-    let written = site_written(tab);
-    let mut written = written.lock().unwrap();
     let sender = t.sender.clone();
     let stored = store_site(site, t.clone());
     let geodata = stored.is_ok().then(|| {
@@ -1237,7 +1268,6 @@ fn write_site(site: &Site) -> Result<(), String> {
         }
     });
     stored?;
-    *written = true;
     if let Some(Err(e)) = geodata {
         crate::civiel::api::note("geodata_geweigerd", e.clone());
         let _ = sender.request(PluginRequest::PushError(format!(
@@ -1279,22 +1309,9 @@ fn store_site(site: &Site, t: Target) -> Result<(), String> {
     site_seen_by_this_command(Some(site));
     let mut s = shared().lock().unwrap();
     if s.is_open(&t) {
-        s.site_guards.entry(t.tab_id).or_default().site = Some(site.clone());
+        s.locations.insert(t.tab_id, DrawingSite::Stored(site.clone()));
     }
     Ok(())
-}
-
-pub fn adopt_site(site: &Site) -> Result<bool, String> {
-    let t = target().ok_or(crate::lang::tr("geen tekening actief", "no active drawing"))?;
-    with_writes_held(|| {
-        let written = site_written(t.tab_id);
-        let mut written = written.lock().unwrap();
-        if *written { return Ok(false); }
-        let _step = UndoGroup::joining(&t, crate::lang::tr("Projectlocatie", "Project location"), newest_change(t.tab_id))?;
-        store_site(site, t.clone())?;
-        *written = true;
-        Ok(true)
-    })
 }
 
 fn trace_on() -> bool {
@@ -3543,16 +3560,8 @@ struct UndoGroup<'a>(&'a Target);
 
 impl<'a> UndoGroup<'a> {
     fn open(t: &'a Target, label: &str) -> Result<Self, String> {
-        Self::joining(t, label, None)
-    }
-
-    fn joining(t: &'a Target, label: &str, change: Option<asking::Change>) -> Result<Self, String> {
         check_project_before_writing()?;
-        let label = label.into();
-        undo_group_opened(request_on(t, match change {
-            Some(asking::Change { tab, version }) => PluginRequest::BeginUndoGroupJoining { label, tab_id: tab, version },
-            None => PluginRequest::BeginUndoGroup { label },
-        })?)?;
+        undo_group_opened(request_on(t, PluginRequest::BeginUndoGroup { label: label.into() })?)?;
         Ok(Self(t))
     }
 }
@@ -6811,13 +6820,13 @@ mod layer_table_tests {
 mod command_worker_tests {
     use super::*;
 
-    struct ActiveDocument(Option<Target>, u64, Option<SiteGuards>);
+    struct ActiveDocument(Option<Target>, u64, Option<DrawingSite>);
 
     impl ActiveDocument {
         fn replace(target: Target, site: Site) -> Self {
             let mut state = shared().lock().unwrap();
             let tab = target.tab_id;
-            let previous = state.site_guards.insert(tab, SiteGuards { site: Some(site), ..Default::default() });
+            let previous = state.locations.insert(tab, DrawingSite::Stored(site));
             Self(state.target.replace(target), tab, previous)
         }
     }
@@ -6826,8 +6835,8 @@ mod command_worker_tests {
         fn drop(&mut self) {
             let mut state = shared().lock().unwrap_or_else(|e| e.into_inner());
             state.target = self.0.take();
-            state.site_guards.remove(&self.1);
-            if let Some(previous) = self.2.take() { state.site_guards.insert(self.1, previous); }
+            state.locations.remove(&self.1);
+            if let Some(previous) = self.2.take() { state.locations.insert(self.1, previous); }
         }
     }
 
@@ -6947,71 +6956,6 @@ mod command_worker_tests {
         assert!(active_site.is_none(), "lege tekening B kreeg A's projectlocatie");
         assert_eq!(worker_site, "Alleen project A", "de worker ziet zijn opgeslagen locatie");
     }
-
-    #[test]
-    fn an_earlier_adoption_cannot_replace_a_completed_explicit_site() {
-        let _one = COMMAND_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        use std::sync::mpsc;
-        use std::time::Duration;
-        struct Writer(Arc<Mutex<Vec<Site>>>);
-        impl PluginRequestSender for Writer {
-            fn request(&self, req: PluginRequest) -> Result<PluginResponse, ocs_plugin_api::host::PluginRequestError> {
-                match req {
-                    PluginRequest::UpdateXRecord { entries, .. } => {
-                        for e in entries {
-                            if let XRecordValue::String(value) = e.value { self.0.lock().unwrap().push(serde_json::from_str(&value).unwrap()); }
-                        }
-                        Ok(PluginResponse::XRecordUpdateResult(Ok(Handle::from(1u64))))
-                    }
-                    PluginRequest::ReadXRecords { reads } => Ok(PluginResponse::ReadXRecordsResult(Ok(reads.iter().map(|r| Err(format!("XRecord {:?} does not exist", r.name))).collect()))),
-                    PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup => Ok(PluginResponse::Ok),
-                    PluginRequest::SetGeoLocation { .. } => Ok(PluginResponse::GeoLocationSet(Ok(Handle::from(2u64)))),
-                    PluginRequest::RemoveGeoLocation => Ok(PluginResponse::GeoLocationRemoved(Ok(false))),
-                    PluginRequest::GetSystemVariable { name } if name == "INSUNITS" => Ok(PluginResponse::SystemVariable(Some(ocs_plugin_api::host::HostSettingValue::Number(6.0)))),
-                    other => panic!("onverwacht verzoek: {other:?}"),
-                }
-            }
-        }
-        let writes = Arc::new(Mutex::new(Vec::new()));
-        let target = Target { sender: Arc::new(Writer(writes.clone())), tab_id: 120006, unit_factor: 1.0, doc_path: None, writes: Writes::Replace };
-        let adoption_target = target.clone();
-        let (started, entered) = mpsc::channel();
-        let (resume, paused) = mpsc::channel();
-        let worker = std::thread::spawn(move || with_command_context(adoption_target, None, None, || {
-            let mut old = Site::default();
-            old.label = "Oud GEODATA-project".into();
-            started.send(()).unwrap();
-            paused.recv_timeout(Duration::from_secs(30)).unwrap();
-            adopt_site(&old).unwrap()
-        }));
-        entered.recv_timeout(Duration::from_secs(30)).unwrap();
-        with_command_context(target.clone(), None, None, || {
-            let mut requested = Site::default();
-            requested.label = "Expliciet gekozen project".into();
-            save_site(&requested).unwrap();
-        });
-        resume.send(()).unwrap();
-        assert!(!worker.join().unwrap(), "late GEODATA-adoptie had de expliciete keuze moeten behouden");
-        {
-            let values = writes.lock().unwrap();
-            assert_eq!(values.len(), 1);
-            assert_eq!(values[0].label, "Expliciet gekozen project");
-        }
-        let mut fresh = target;
-        fresh.tab_id = 120007;
-        with_command_context(fresh, None, None, || {
-            let mut automatic = Site::default();
-            automatic.label = "Eerste automatische locatie".into();
-            assert!(adopt_site(&automatic).unwrap(), "een nieuwe tekening mag GEODATA overnemen");
-            assert!(!adopt_site(&automatic).unwrap(), "adoptie initialiseert een tekening maar eenmaal");
-            let mut explicit = Site::default();
-            explicit.label = "Nieuwe expliciete locatie".into();
-            save_site(&explicit).unwrap();
-            assert_eq!(site().unwrap().label, explicit.label);
-        });
-        assert_eq!(writes.lock().unwrap().len(), 3);
-    }
-
 
     struct Drawing { unit_scale: f64, geodata: Option<(ocs_plugin_api::host::GeoLocation, f64)>, site: Option<Site> }
     struct Recorder { seen: Arc<Mutex<Vec<PluginRequest>>>, drawing: Arc<Mutex<Drawing>> }

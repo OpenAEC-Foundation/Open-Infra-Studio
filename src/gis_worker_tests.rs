@@ -119,7 +119,7 @@ fn geodata_adoption_keeps_the_first_commands_reply_id() {
     let target = bridge::Target { sender: Arc::new(NoGeodata(done)), tab_id: 120003, unit_factor: 1.0, doc_path: None, writes: Default::default() };
     bridge::with_command_context(target, None, None, || {
         bridge::expect_reply(Some(crate::civiel::api::Reply::Script("eerste".into())));
-        adopt_geodata(&mut IdleHost::default());
+        assert!(bridge::geodata_site(1.0).is_none());
         finished.recv_timeout(Duration::from_secs(5)).unwrap();
     });
     let reply = bridge::take_reply_id();
