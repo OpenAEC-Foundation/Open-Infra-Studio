@@ -1509,8 +1509,8 @@ fn order_note(new: &[Handle], chosen: bool) -> Option<String> {
                 "boven": above, "reden": reason.key(),
             }));
             lines.push(t!(
-                "{} overlapt {} en ligt {} ({}). Anders: CIV_TERRAIN_ORDER TERREIN={} {}={}; is het een revisie, dan CIV_TERRAIN_ORDER TERREIN={} VERVANGT={}.",
-                "{} overlaps {} and lies {} ({}). Otherwise: CIV_TERRAIN_ORDER TERREIN={} {}={}; if it is a revision, CIV_TERRAIN_ORDER TERREIN={} VERVANGT={}.",
+                "{} overlapt {} en ligt {} ({}). Anders: CIV_TERRAIN_ORDER TERREIN={} {}={} (andere volgorde) of CIV_TERRAIN_ORDER TERREIN={} VERVANGT={} (het nieuwe is een revisie).",
+                "{} overlaps {} and lies {} ({}). Otherwise: CIV_TERRAIN_ORDER TERREIN={} {}={} (the other order) or CIV_TERRAIN_ORDER TERREIN={} VERVANGT={} (the new one is a revision).",
                 n.label(),
                 o.label(),
                 if above { tr("erboven", "above it") } else { tr("eronder", "under it") },

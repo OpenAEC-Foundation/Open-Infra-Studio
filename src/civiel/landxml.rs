@@ -492,14 +492,14 @@ impl<'a> RevisionWithoutASystem<'a> {
             .filter(|plane| !crs::same_plane(plane, &crs::without_height(project), ends.into_iter()));
         if let Some(supplied) = supplied {
             return Err(trf!(
-                "Niets veranderd. Het bestand noemt geen coördinatenstelsel, en as {name} in de tekening kwam uit een bestand in {supplied}, niet in het projectstelsel {project}. Is dit bestand ook in {supplied}: {command} {supplied}. Is het in het projectstelsel: {command} {project}",
-                "Nothing was changed. The file states no coordinate system, and alignment {name} in the drawing came from a file in {supplied}, not in the project's own {project}. If this file is in {supplied} too: {command} {supplied}. If it is in the project's system: {command} {project}"
+                "Niets veranderd. Het bestand noemt geen coördinatenstelsel, en as {name} in de tekening kwam uit een bestand in {supplied}, niet in het projectstelsel {project}. Kies: {command} {supplied} (dit bestand is ook in {supplied}) of {command} {project} (dit bestand is in het projectstelsel)",
+                "Nothing was changed. The file states no coordinate system, and alignment {name} in the drawing came from a file in {supplied}, not in the project's own {project}. Choose: {command} {supplied} (this file is in {supplied} too) or {command} {project} (this file is in the project's system)"
             ));
         }
         if super::herkomst::lie_further_apart_than(standing, revised, was.length().max(is.length())) {
             return Err(trf!(
-                "Niets veranderd. Het bestand noemt geen coördinatenstelsel. Gelezen in het projectstelsel {project} ligt as {name} ver van de plaats waar hij in de tekening staat. Is het bestand in een ander stelsel, geef dat dan mee: {command} EPSG:code. Klopt de nieuwe plaats: {command} {project}",
-                "Nothing was changed. The file states no coordinate system. Read in the project's own {project}, alignment {name} lies far from where it stands in the drawing. If the file is in another system, give it: {command} EPSG:code. If the new place is right: {command} {project}"
+                "Niets veranderd. Het bestand noemt geen coördinatenstelsel. Gelezen in het projectstelsel {project} ligt as {name} ver van de plaats waar hij in de tekening staat. Kies: {command} EPSG:code (het stelsel van het bestand) of {command} {project} (de nieuwe plaats klopt)",
+                "Nothing was changed. The file states no coordinate system. Read in the project's own {project}, alignment {name} lies far from where it stands in the drawing. Choose: {command} EPSG:code (the system of the file) or {command} {project} (the new place is right)"
             ));
         }
         Ok(())
