@@ -190,15 +190,23 @@ fn straight(line: &[XY], tol: f64) -> bool {
     line.first().zip(line.last()).is_none_or(|(a, b)| line.iter().all(|p| off(*p, *a, *b) <= tol))
 }
 
-fn taken_over_straight(drawn: &[&EntityType], tol: f64) -> bool {
+fn taken_over_straight(drawn: &[&EntityType], source: &[XY], unit: f64) -> bool {
     drawn.iter().any(|e| match e {
         EntityType::LwPolyline(p) => {
+            let line: Vec<XY> = p.vertices.iter().map(|v| [v.location.x, v.location.y]).collect();
             crate::object_data::value(e, "rol").as_deref() == Some("leiding")
                 && p.vertices.iter().all(|v| v.bulge == 0.0)
-                && straight(&p.vertices.iter().map(|v| [v.location.x, v.location.y]).collect::<Vec<_>>(), tol)
+                && straight(&line, 1e-3 * unit)
+                && !moved_away(&line, source, unit)
         }
         _ => false,
     })
+}
+
+fn moved_away(line: &[XY], source: &[XY], unit: f64) -> bool {
+    let (Some((a, b)), Some((p, q))) = (line.first().zip(line.last()), source.first().zip(source.last())) else { return false };
+    let apart = |a: &XY, b: &XY| (a[0] - b[0]).hypot(a[1] - b[1]) > unit;
+    (apart(a, p) && apart(b, q)) && (apart(a, q) && apart(b, p))
 }
 
 fn reaches_further(drawn: &[&EntityType], now: &vector::Drawn, tol: f64) -> bool {
@@ -321,7 +329,7 @@ pub(crate) fn place(site: &Site, data: &[(String, Vec<Feature>)], options: impl 
             yours += usize::from(old_circle && !untouched && !double && drawn.iter().all(|e| crate::object_data::value(e, "riool").is_none()));
             let total = |ls: &vector::Drawn| ls.iter().map(|(l, _)| length(l)).sum::<f64>();
             let cut = opt.clip && !lines.is_empty() && total(&vector::feature_to_drawing(site, feat, &*to_site, f, false).0) > total(&lines) + 1e-3 * f;
-            let lost_its_bends = !cut && !double && lines.len() == 1 && !straight(&lines[0].0, 1e-3 * f) && taken_over_straight(&drawn, 1e-3 * f);
+            let lost_its_bends = !cut && !double && lines.len() == 1 && !straight(&lines[0].0, 1e-3 * f) && taken_over_straight(&drawn, &lines[0].0, f);
             straightened += usize::from(lost_its_bends);
             let line_again = lost_its_bends && !drawn.iter().any(|e| crate::object_data::value(e, "riool").is_none());
             if !drawn.is_empty() && !outgrows && !becomes_symbol && !line_again {

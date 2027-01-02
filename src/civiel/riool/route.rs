@@ -4,6 +4,7 @@ use crate::gis::crs::XY;
 use crate::gis::site::Metric;
 
 const NO_BEND_M: f64 = 1e-3;
+const SAME_DISTANCE_M: f64 = 2e-3;
 
 #[derive(Clone, Debug)]
 pub struct Route(Vec<Metric>);
@@ -23,6 +24,39 @@ pub struct Crossing {
 pub struct Nearest {
     pub along: f64,
     pub away: f64,
+}
+
+#[derive(Clone, Copy)]
+pub struct Movement {
+    from: Metric,
+    to: Metric,
+    pub turned: f64,
+}
+
+impl Movement {
+    pub fn as_one_whole([a, b]: [Metric; 2], [a_now, b_now]: [Metric; 2]) -> Option<Movement> {
+        let (was, now) = (Span { starts_at: 0.0, from: a, to: b }, Span { starts_at: 0.0, from: a_now, to: b_now });
+        if (was.length() - now.length()).abs() > SAME_DISTANCE_M {
+            return None;
+        }
+        let only_shifted = b.moved(a_now[0] - a[0], a_now[1] - a[1]).distance(b_now) <= SAME_DISTANCE_M;
+        let turned = if only_shifted { 0.0 } else { now.direction() - was.direction() };
+        Some(Movement { from: a, to: a_now, turned })
+    }
+
+    pub fn at_rest(&self) -> bool {
+        self.turned == 0.0 && self.from.distance(self.to) <= NO_BEND_M
+    }
+
+    pub fn back(self) -> Movement {
+        Movement { from: self.to, to: self.from, turned: -self.turned }
+    }
+
+    pub fn carry(&self, p: Metric) -> Metric {
+        let (sin, cos) = self.turned.sin_cos();
+        let (x, y) = (p[0] - self.from[0], p[1] - self.from[1]);
+        self.to.moved(x * cos - y * sin, x * sin + y * cos)
+    }
 }
 
 impl Span {
