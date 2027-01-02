@@ -243,6 +243,17 @@ fn found(rows: &[Json], field: &str) -> Found {
     found
 }
 
+fn one_for_all_left_out(codes: Vec<Code>) -> Vec<Code> {
+    let mut listed: Vec<Code> = Vec::new();
+    for code in codes {
+        match listed.iter_mut().find(|same| code.value == people::LEFT_OUT && same.value == code.value && same.becomes == code.becomes) {
+            Some(same) => same.objects = same.objects.zip(code.objects).map(|(a, b)| a + b),
+            None => listed.push(code),
+        }
+    }
+    listed
+}
+
 fn most_common(found: &Found, most: usize) -> Vec<&String> {
     let mut listed: Vec<(&String, usize)> = found.iter().map(|(word, (_, n))| (word, *n)).collect();
     listed.sort_by(|a, b| b.1.cmp(&a.1));
@@ -480,15 +491,12 @@ impl Look<'_> {
         }), Ok))
     }
 
-    fn tally(&self, field: &str, past_the_filter: bool, most: u64) -> Option<Result<fetch::Tally, Fault>> {
-        let mut tallied = self.tally_with_people(&[field], past_the_filter.then_some(field), most)?;
-        let meaning = self.form.meaning(self.layer);
-        for raw in tallied.iter_mut().flat_map(|tally| &mut tally.rows).filter_map(|(row, _)| row.get_mut(field)) {
-            if people::is_left_out_of(meaning, &[field.to_owned()], raw) {
-                *raw = json!(people::LEFT_OUT);
-            }
-        }
-        Some(tallied)
+    fn tells_of_a_person(&self, field: &str, raw: &Json) -> bool {
+        people::is_left_out_of(self.form.meaning(self.layer), &[field.to_owned()], raw)
+    }
+
+    fn tally_with_people_for(&self, question: &Question) -> Option<Result<fetch::Tally, Fault>> {
+        self.tally_with_people(&[&question.field], question.past_the_filter.then_some(question.field.as_str()), MOST_VALUES)
     }
 
     fn tally_with_people(&self, fields: &[&str], past_the_filter_on: Option<&str>, most: u64) -> Option<Result<fetch::Tally, Fault>> {
@@ -513,18 +521,16 @@ impl Look<'_> {
                 }
                 question.becomes.iter().find(|(word, _)| question.knows(&json!(word), raw) || meaning::text(raw).is_some_and(|said| meaning::same_text(&said, word))).map(|(_, to)| to.clone())
             };
-            let tallied = self.tally(&question.field, question.past_the_filter, MOST_VALUES).and_then(Result::ok);
-            let codes: Vec<Code> = match &tallied {
-                Some(tally) => tally.rows.iter().map(|(row, objects)| {
-                    let raw = row.get(&question.field).unwrap_or(&Json::Null);
-                    let value = meaning::text(raw).unwrap_or_default();
-                    Code { label: label(&value), becomes: becomes(raw), objects: *objects, value }
-                }).collect(),
-                None => known.iter().filter_map(|raw| {
-                    let value = meaning::text(raw)?;
-                    Some(Code { label: label(&value), becomes: becomes(raw), objects: None, value })
-                }).collect(),
+            let code = |raw: &Json, objects: Option<u64>| {
+                let value = if self.tells_of_a_person(&question.field, raw) { people::LEFT_OUT.to_owned() } else { meaning::text(raw).unwrap_or_default() };
+                Code { label: label(&value), becomes: becomes(raw), objects, value }
             };
+            let tallied = self.tally_with_people_for(&question).and_then(Result::ok);
+            let codes: Vec<Code> = match &tallied {
+                Some(tally) => tally.rows.iter().map(|(row, objects)| code(row.get(&question.field).unwrap_or(&Json::Null), *objects)).collect(),
+                None => known.iter().filter(|raw| meaning::text(raw).is_some()).map(|raw| code(raw, None)).collect(),
+            };
+            let codes = one_for_all_left_out(codes);
             Some(Codes { claim: question.claim, field: question.field, counted: tallied.is_some(), codes })
         }).collect()
     }
@@ -558,14 +564,14 @@ impl Look<'_> {
             let Some(field) = source.from.as_deref() else { return Vec::new() };
             let claim = format!("properties.{name} ({field})");
             let is_number = kind.property(name).is_some_and(|p| p.value_type() == ValueType::Number);
-            let tallied = self.tally(field, false, MOST_COMMON);
+            let tallied = self.tally_with_people(&[field], None, MOST_COMMON);
             let looked = match &tallied {
                 Some(Ok(_)) => Judged::Good,
                 Some(Err(fault)) if !fault.is_refusal() => Judged::NotLookedAt(self.why(fault)),
                 _ => Judged::OnlyAroundTheSample,
             };
             let raws: Vec<(Json, Option<u64>)> = match tallied {
-                Some(Ok(tally)) => tally.rows.into_iter().filter_map(|(row, n)| Some((row.get(field)?.clone(), n))).collect(),
+                Some(Ok(tally)) => tally.rows.into_iter().filter_map(|(row, n)| Some((row.get(field)?.clone(), n))).filter(|(raw, _)| !self.tells_of_a_person(field, raw)).collect(),
                 _ => {
                     let near = self.around.get().and_then(|a| a.as_ref().ok()).into_iter().flatten().filter(|row| fetch::kept(self.form, self.layer, row));
                     let rows: Vec<Json> = self.sample.iter().chain(near).cloned().collect();
@@ -801,11 +807,10 @@ impl Look<'_> {
 
     fn whole_layer(&self, question: &Question) -> Result<Option<Whole>, Fault> {
         let mut whole = self.whole_layer_with_people(question)?;
-        let meaning = self.form.meaning(self.layer);
         for found in whole.iter_mut().map(|whole| &mut whole.found) {
             let mut left_out = 0;
             found.retain(|_, (raw, rows)| {
-                let stays = !people::is_left_out_of(meaning, std::slice::from_ref(&question.field), raw);
+                let stays = !self.tells_of_a_person(&question.field, raw);
                 left_out += if stays { 0 } else { *rows };
                 stays
             });
@@ -820,7 +825,7 @@ impl Look<'_> {
         let filter = |op: Op, value: &Json| Filter { field: question.field.clone(), op, value: Some(value.clone()) };
         match &question.wanted {
             Wanted::Words(known) => {
-                match self.tally(&question.field, question.past_the_filter, MOST_VALUES) {
+                match self.tally_with_people_for(question) {
                     Some(Ok(tally)) => {
                         let mut all = Found::new();
                         for (row, n) in &tally.rows {

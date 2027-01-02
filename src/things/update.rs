@@ -1070,7 +1070,7 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
             if !sought.is_empty() && meaning_of.identity != Identity::UniqueInDelivery {
                 progress(format!("{form_id} · {layer} · {}", tr("zoeken wat niet meer in het gebied ligt…", "looking for what is no longer in the area…")));
                 let clock = Instant::now();
-                let delivered = looked.now.kept.iter().chain(&looked.now.left).find(|f| meaning::identifier_of(&form, layer, f).is_some());
+                let delivered = looked.now.kept.iter().chain(&looked.now.left).find(|f| meaning::identifier_of(&form, layer, f).is_some_and(|id| !people::stands_for_an_address(&id)));
                 let request = fetch::Request { form: &opened, layer, together: &together[form_id], area: areas[0].clone(), key: a.str("KEY"), most: None, large: true, cancelled, progress };
                 let traced = fetch::trace(&request, &areas, &sought, delivered);
                 *timings.entry("trace_ms").or_default() += clock.elapsed().as_millis() as u64;
