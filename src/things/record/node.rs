@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use ocs_plugin_api::host::codec::EntityType;
 use ocs_plugin_api::host::{ExtendedDataRecord, XDataValue};
@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::datum::Datum;
 use crate::lang::tr;
 use crate::things::kinds::Kind;
+use crate::things::place::hash_of;
 
 use super::{packed, Cell, Elevation, Kept, Layer, Origin, Read, Reason, Record, Status, Target, Value};
 
@@ -368,6 +369,10 @@ fn kept(out: &mut Map<String, Json>, name: &str) -> Vec<Json> {
     }
 }
 
+fn mark_of(text: &str) -> String {
+    format!("{:016x}", hash_of(text))
+}
+
 fn space(kind: &str) -> String {
     format!("openaec::infra::{}::", kind.split('@').next().unwrap_or(kind))
 }
@@ -384,16 +389,26 @@ impl Record {
         Ok(carried)
     }
 
-    pub fn leave_out_columns_that_do_not_fit(&mut self, thing: Uuid, kind: &Kind) -> Result<(), String> {
+    pub fn leave_out_columns_that_do_not_fit(&mut self, chosen: &[String], thing: Uuid, kind: &Kind) -> Result<(), String> {
+        self.leave_out_columns_above(BUDGET - ROOM_FOR_EDITS, chosen, thing, kind)
+    }
+
+    pub fn leave_out_columns_added_to(&mut self, before: &Record, chosen: &[String], thing: Uuid, kind: &Kind) -> Result<(), String> {
+        let had: HashMap<&String, &Json> = before.source_columns().collect();
+        let brings_more = self.source_columns().any(|(name, value)| had.get(name) != Some(&value));
+        self.leave_out_columns_above(if brings_more { BUDGET - ROOM_FOR_EDITS } else { BUDGET }, chosen, thing, kind)
+    }
+
+    fn leave_out_columns_above(&mut self, most: usize, chosen: &[String], thing: Uuid, kind: &Kind) -> Result<(), String> {
         while self.source_columns().next().is_some() {
-            let Some(excess) = size(&self.carried(thing, kind)?)?.checked_sub(BUDGET - ROOM_FOR_EDITS).filter(|excess| *excess > 0) else { return Ok(()) };
-            let mut largest: Vec<(String, usize)> = self.source_columns().map(|(name, value)| (name.clone(), value.to_string().len())).collect();
-            largest.sort_by_key(|(_, bytes)| std::cmp::Reverse(*bytes));
+            let Some(excess) = size(&self.carried(thing, kind)?)?.checked_sub(most).filter(|excess| *excess > 0) else { return Ok(()) };
+            let mut largest: Vec<(String, String)> = self.source_columns().map(|(name, value)| (name.clone(), value.to_string())).collect();
+            largest.sort_by_key(|(name, text)| (chosen.contains(name), std::cmp::Reverse(text.len())));
             let mut freed = 0;
-            for (name, bytes) in largest {
+            for (name, text) in largest {
                 if freed >= excess { break; }
-                freed += bytes;
-                self.leave_out_column(name, bytes);
+                freed += text.len();
+                self.leave_out_column(name, &text);
             }
         }
         if size(&self.carried(thing, kind)?)? > BUDGET {
@@ -402,12 +417,12 @@ impl Record {
         Ok(())
     }
 
-    fn leave_out_column(&mut self, name: String, bytes: usize) {
+    fn leave_out_column(&mut self, name: String, text: &str) {
         let Some(origin) = &mut self.origin else { return };
         for kept in ["columns", "column_dates"] {
             if let Some(columns) = origin.more.get_mut(kept).and_then(Json::as_object_mut) { columns.remove(&name); }
         }
-        origin.more.entry(COLUMNS_LEFT_OUT).or_insert_with(|| json!({}))[name] = json!(bytes);
+        origin.more.entry(COLUMNS_LEFT_OUT).or_insert_with(|| json!({}))[name] = json!(mark_of(text));
     }
 
     pub fn replace_source_column(&mut self, name: &str, value: Option<&Json>) {
@@ -422,8 +437,16 @@ impl Record {
         if let Some(date) = super::source_date(name, value) { origin.more.entry("column_dates").or_insert_with(|| json!({}))[name] = json!(date); }
     }
 
-    pub fn columns_left_out(&self) -> impl Iterator<Item = (&String, usize)> {
-        self.origin.iter().filter_map(|o| o.more.get(COLUMNS_LEFT_OUT)?.as_object()).flatten().map(|(name, bytes)| (name, bytes.as_u64().unwrap_or(0) as usize))
+    pub fn columns_left_out(&self) -> impl Iterator<Item = &String> {
+        self.marks_of_columns_left_out().map(|(name, _)| name)
+    }
+
+    pub fn left_out(&self, column: &str, value: &Json) -> bool {
+        self.marks_of_columns_left_out().any(|(name, mark)| name == column && *mark == mark_of(&value.to_string()))
+    }
+
+    fn marks_of_columns_left_out(&self) -> impl Iterator<Item = (&String, &Json)> {
+        self.origin.iter().filter_map(|o| o.more.get(COLUMNS_LEFT_OUT)?.as_object()).flatten()
     }
 
     fn attributes(&self, kind: &Kind) -> Result<Map<String, Json>, String> {

@@ -11,7 +11,7 @@ use crate::sources::meaning::{blank, says_unknown};
 use crate::bridge;
 use crate::lang::tr;
 use crate::sources::draft;
-use crate::things::kinds::{with_unit, Kind, Property, ValueType};
+use crate::things::kinds::{Kind, Property, ValueType};
 use crate::things::record::{Layer, Record, Status, Value};
 use crate::things::{change, copies, follow, moment, originals, record, store, views};
 
@@ -150,9 +150,7 @@ fn display(v: &Value, property: Option<&Property>) -> String {
         Value::Text(text) if property.is_some_and(|p| p.value_type() == ValueType::Date) => {
             supplier_date(text).unwrap_or_else(|| draft::says(v, property))
         }
-        Value::Number(_) => with_unit(&plain(v, property), property.map_or("", Property::unit_for_people)),
-        Value::Elevation(e) => format!("{} m {}", plain(v, property), e.datum().map_or_else(|| tr("zonder peil", "without reference").to_owned(), |d| d.name())),
-        _ => draft::says(v, property),
+        _ => draft::says_exactly(v, property),
     }
 }
 

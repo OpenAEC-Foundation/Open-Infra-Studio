@@ -119,7 +119,7 @@ fn geodata_adoption_keeps_the_first_commands_reply_id() {
     let target = bridge::Target { sender: Arc::new(NoGeodata(done)), tab_id: 120003, unit_factor: 1.0, doc_path: None, writes: Default::default() };
     bridge::with_command_context(target, None, None, || {
         bridge::expect_reply(Some(crate::civiel::api::Reply::Script("eerste".into())));
-        adopt_geodata(&mut IdleHost::default());
+        assert!(bridge::geodata_site(1.0).is_none());
         finished.recv_timeout(Duration::from_secs(5)).unwrap();
     });
     let reply = bridge::take_reply_id();
@@ -148,7 +148,7 @@ fn an_area_started_in_a_keeps_its_site_after_callbacks_resume_with_b_active() {
                     self.asked.lock().unwrap().push(self.tab_id);
                     A::EntityPage(Ok(ocs_plugin_api::host::EntityPage { entities: Vec::new(), count: 0, next_offset: None }))
                 }
-                Q::ReadXRecords { reads } => A::ReadXRecordsResult(Ok(reads.iter().map(|_| Err("absent".into())).collect())),
+                Q::ReadXRecords { reads } => A::ReadXRecordsResult(Ok(reads.iter().map(|r| Err(format!("XRecord {:?} does not exist", r.name))).collect())),
                 Q::OpenDocumentViewV4 { .. } | Q::DocumentSnapshot => A::Error("no drawing in the test host".into()),
                 Q::CloseDocumentViewV4 { .. } => A::Ok,
                 Q::PushInfo(_) => { self.done.send(()).unwrap(); A::Ok }

@@ -633,12 +633,15 @@ pub fn label_point(ring: &[XY]) -> Option<XY> {
     xs.chunks(2).filter(|w| w.len() == 2).max_by(|a, b| (a[1] - a[0]).total_cmp(&(b[1] - b[0]))).map(|w| [(w[0] + w[1]) / 2.0, c[1]])
 }
 
+pub(crate) fn crosses_ray([x, y]: XY, [[x0, y0], [x1, y1]]: [XY; 2]) -> bool {
+    (y1 > y) != (y0 > y) && x < (x0 - x1) * (y - y1) / (y0 - y1) + x1
+}
+
 pub fn point_in_ring(p: XY, ring: &[XY]) -> bool {
     let mut inside = false;
     let mut j = ring.len() - 1;
     for i in 0..ring.len() {
-        let (a, b) = (ring[i], ring[j]);
-        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0] {
+        if crosses_ray(p, [ring[j], ring[i]]) {
             inside = !inside;
         }
         j = i;
