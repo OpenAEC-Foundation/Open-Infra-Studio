@@ -20,9 +20,32 @@ struct Doc<'a> {
     transform: Option<Transform>,
     #[serde(default)]
     metadata: Option<Value>,
+    #[serde(rename = "referenceSystem", default)]
+    reference: Value,
+    #[serde(default)]
+    epsg: Value,
+    #[serde(skip)]
+    unread_reference: bool,
     #[serde(rename = "CityObjects", borrow)]
     objects: HashMap<String, &'a RawValue>,
     vertices: Vec<[f64; 3]>,
+}
+
+fn document(text: &str) -> serde_json::Result<Doc<'_>> {
+    #[derive(Deserialize)]
+    struct WithoutReference<'a> {
+        #[serde(rename = "type")]
+        kind: Option<String>,
+        transform: Option<Transform>,
+        metadata: Option<Value>,
+        #[serde(rename = "CityObjects", borrow)]
+        objects: HashMap<String, &'a RawValue>,
+        vertices: Vec<[f64; 3]>,
+    }
+    serde_json::from_str(text).or_else(|error| {
+        let WithoutReference { kind, transform, metadata, objects, vertices } = serde_json::from_str(text).map_err(|_| error)?;
+        Ok(Doc { kind, transform, metadata, objects, vertices, reference: Value::Null, epsg: Value::Null, unread_reference: true })
+    })
 }
 
 pub(crate) fn crs_of(text: &str) -> Result<super::files::Reference, super::files::Unresolved> {
@@ -36,11 +59,15 @@ pub(crate) fn crs_of(text: &str) -> Result<super::files::Reference, super::files
     }
     let mut reader = serde_json::Deserializer::from_str(text);
     let header = Header::deserialize(&mut reader).map_err(|_| super::files::Unresolved::named(None, None))?;
-    if let Some(reference) = header.metadata.get("referenceSystem") {
+    system(&header.metadata, header.reference.as_deref(), &header.epsg)
+}
+
+fn system(metadata: &Value, reference: Option<&str>, epsg: &Value) -> Result<super::files::Reference, super::files::Unresolved> {
+    if let Some(reference) = metadata.get("referenceSystem") {
         super::files::city_reference(reference.as_str().unwrap_or_default())
-    } else if let Some(reference) = header.reference {
-        super::files::city_reference(&reference)
-    } else if let Some(epsg) = header.metadata.get("epsg").or_else(|| (!header.epsg.is_null()).then_some(&header.epsg)) {
+    } else if let Some(reference) = reference {
+        super::files::city_reference(reference)
+    } else if let Some(epsg) = metadata.get("epsg").or_else(|| (!epsg.is_null()).then_some(epsg)) {
         let number = epsg.as_str().map(str::to_owned).unwrap_or_else(|| epsg.to_string());
         super::files::city_reference(&format!("EPSG:{number}"))
     } else {
@@ -173,40 +200,127 @@ fn apply(t: &Option<Transform>, v: &mut [[f64; 3]]) {
     }
 }
 
-fn whole(id: &str, objects: &HashMap<&str, Value>, verts: &[[f64; 3]]) -> Result<Whole, String> {
-    let root = &objects[id];
-    let children = root["children"].as_array().into_iter().flatten().filter_map(Value::as_str).filter_map(|child| objects.get(child));
-    let family: Vec<&Value> = std::iter::once(root).chain(children).collect();
-    let mut out = Whole { id: id.to_owned(), theme: root["type"].as_str().map(theme_of), attributes: root["attributes"].as_object().cloned().unwrap_or_default(), ..Whole::default() };
-    let top = |o: &Value| shapes(o).map(lod_rank).fold(0.0, f64::max);
-    let parts = family[1..].iter().map(|o| top(o)).fold(0.0, f64::max);
-    let whole = top(root);
-    for (index, object) in family.into_iter().enumerate() {
-        let use_body = if index == 0 { whole >= parts } else { parts >= whole };
-        let best = top(object);
-        for g in shapes(object) {
-            let lod = lod_rank(g);
-            if lod < 1.0 {
-                out.footprint.extend(surfaces_of(id, g, verts)?.into_iter().map(|(_, rings)| rings));
-            } else if use_body && lod == best {
-                out.surfaces.extend(surfaces_of(id, g, verts)?);
-                let told = g["semantics"]["surfaces"].as_array().into_iter().flatten().filter_map(Value::as_object);
-                out.told_of_surfaces.extend(told.map(|told| (part_of(told.get("type").and_then(Value::as_str).unwrap_or_default()), told.clone())));
-            }
-        }
-    }
-    Ok(out)
+struct Member<'a> {
+    id: &'a str,
+    body: bool,
 }
 
-fn read_wholes(doc: &Doc, out: &mut Wholes) {
-    let objects: HashMap<&str, Value> = doc.objects.iter().filter_map(|(id, raw)| Some((id.as_str(), serde_json::from_str(raw.get()).ok()?))).collect();
-    let mut roots: Vec<&str> = objects.iter().filter(|(_, o)| o["parents"].as_array().is_none_or(Vec::is_empty)).map(|(id, _)| *id).collect();
-    roots.sort_unstable();
-    for id in roots {
-        match whole(id, &objects, &doc.vertices) {
-            Ok(found) => out.objects.push(found),
-            Err(_) => out.unread += 1,
+fn families<'a>(doc: &'a Doc<'_>, out: &mut Wholes) -> Vec<Vec<Member<'a>>> {
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct Links {
+        #[serde(rename = "type")]
+        kind: String,
+        parents: Option<Vec<String>>,
+        children: Option<Vec<String>>,
+    }
+    let mut ids: Vec<_> = doc.objects.keys().map(String::as_str).collect();
+    ids.sort_unstable();
+    let links = crate::parallel::map(&ids, |id| serde_json::from_str::<Links>(doc.objects[*id].get()).unwrap_or_default());
+    let mut children = vec![Vec::new(); ids.len()];
+    let mut has_parent = vec![false; ids.len()];
+    let index: HashMap<_, _> = ids.iter().copied().enumerate().map(|(i, id)| (id, i)).collect();
+    let mut connect = |parent: usize, child: usize| {
+        if links[parent].kind != "CityObjectGroup" && links[child].kind != "CityObjectGroup" {
+            children[parent].push(child);
+            has_parent[child] = true;
         }
+    };
+    for (i, links) in links.iter().enumerate() {
+        for &child in links.children.iter().flatten().filter_map(|id| index.get(id.as_str())) {
+            connect(i, child);
+        }
+    }
+    for (i, links) in links.iter().enumerate() {
+        for &parent in links.parents.iter().flatten().filter_map(|id| index.get(id.as_str())) {
+            connect(parent, i);
+        }
+    }
+    let roots = (0..ids.len()).filter(|&i| !has_parent[i]);
+    let mut seen = vec![false; ids.len()];
+    let mut families = Vec::new();
+    for root in roots.chain(0..ids.len()) {
+        if seen[root] { continue; }
+        let building = matches!(links[root].kind.as_str(), "Building" | "BuildingPart");
+        let mut pending = vec![root];
+        let mut members = Vec::new();
+        while let Some(i) = pending.pop() {
+            if std::mem::replace(&mut seen[i], true) { continue; }
+            if matches!(links[i].kind.as_str(), "BuildingRoom" | "BuildingFurniture") {
+                out.interior(&links[i].kind, ids[i]);
+            } else {
+                let body = !building || matches!(links[i].kind.as_str(), "Building" | "BuildingPart" | "");
+                members.push(Member { id: ids[i], body });
+            }
+            pending.extend(children[i].iter().rev().copied());
+        }
+        if !members.is_empty() { families.push(members); }
+    }
+    families
+}
+
+fn read_wholes(doc: &Doc, out: &mut Wholes, unread: &mut Vec<String>) {
+    let groups = families(doc, out);
+    let results = crate::parallel::map(&groups, |group| {
+        let mut failed = Vec::new();
+        let mut members = Vec::with_capacity(group.len());
+        for member in group {
+            match serde_json::from_str::<Value>(doc.objects[member.id].get()) {
+                Ok(value) if value.is_object() => members.push((member, value)),
+                _ if member.body => return (None, vec![group[0].id.to_owned()]),
+                _ => failed.push(member.id.to_owned()),
+            }
+        }
+        let (first, root) = &mut members[0];
+        if root["type"] == "CityObjectGroup" && shapes(root).next().is_none() { return (None, failed); }
+        let theme = match root["type"].as_str() {
+            Some("BuildingInstallation" | "BuildingConstructiveElement")
+                if root["parents"].as_array().is_some_and(|parents| !parents.is_empty()) => Some(super::citygml::Theme::Building),
+            kind => kind.map(theme_of),
+        };
+        let mut found = Whole { id: first.id.into(), theme, ..Whole::default() };
+        if let Some(Value::Object(attributes)) = root.get_mut("attributes").map(Value::take) {
+            found.attributes = attributes;
+        }
+        let best = |o: &Value| shapes(o).map(lod_rank).fold(0.0, f64::max);
+        let root = best(&members[0].1);
+        let highest_part = members[1..].iter().filter(|(m, _)| m.body).map(|(_, o)| best(o)).fold(0.0, f64::max);
+        for (i, (member, object)) in members.iter().enumerate() {
+            let use_surfaces = if i == 0 { root >= highest_part } else { !member.body || highest_part >= root };
+            let level = best(object);
+            let selected = shapes(object).filter(|g| lod_rank(g) < 1.0 || use_surfaces && lod_rank(g) == level);
+            let shapes = selected.map(|g| surfaces_of(member.id, g, &doc.vertices).map(|faces| (g, faces))).collect::<Result<Vec<_>, _>>();
+            let Ok(shapes) = shapes else {
+                if member.body { return (None, vec![found.id]); }
+                failed.push(member.id.into());
+                continue;
+            };
+            for (g, surfaces) in shapes {
+                if lod_rank(g) < 1.0 {
+                    found.footprint.extend(surfaces.into_iter().map(|(_, rings)| rings));
+                } else {
+                    found.surfaces.extend(surfaces);
+                    let told = g["semantics"]["surfaces"].as_array().into_iter().flatten().filter_map(Value::as_object);
+                    found.told_of_surfaces.extend(told.map(|told| (part_of(told.get("type").and_then(Value::as_str).unwrap_or_default()), told.clone())));
+                }
+            }
+        }
+        (Some(found), failed)
+    });
+    for (found, failed) in results {
+        out.objects.extend(found);
+        out.unread += failed.len();
+        unread.extend(failed);
+    }
+}
+
+fn read_feature(text: &str, transform: &Option<Transform>, out: &mut Wholes, unread: &mut Vec<String>) {
+    match document(text) {
+        Ok(mut doc) => {
+            apply(transform, &mut doc.vertices);
+            read_wholes(&doc, out, unread);
+        }
+        Err(_) => out.unread += 1,
     }
 }
 
@@ -215,31 +329,38 @@ pub fn wholes_of_a_page(page: &Value, header: &Value) -> Result<Wholes, String> 
     let placed = [&page["metadata"], page, &header["metadata"], header].into_iter().map(|at| &at["transform"]).find(|t| t.is_object());
     let transform: Option<Transform> = placed.map(|t| serde_json::from_value(t.clone())).transpose().map_err(|e| format!("CityJSON: {e}"))?;
     for feature in page["features"].as_array().into_iter().flatten() {
-        let text = feature.to_string();
-        match serde_json::from_str::<Doc>(&text) {
-            Ok(mut doc) => {
-                apply(&transform, &mut doc.vertices);
-                read_wholes(&doc, &mut out);
-            }
-            Err(_) => out.unread += 1,
-        }
+        read_feature(&feature.to_string(), &transform, &mut out, &mut Vec::new());
     }
     Ok(out)
 }
 
 pub fn wholes(text: &str) -> Result<Wholes, String> {
+    file(text, &mut Vec::new()).map(|(model, _)| model)
+}
+
+type Reference = Result<super::files::Reference, super::files::Unresolved>;
+
+pub(crate) fn file(text: &str, unread: &mut Vec<String>) -> Result<(Wholes, Reference), String> {
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
-    let header: Value = lines.next().and_then(|first| serde_json::from_str(first).ok()).unwrap_or_default();
-    if header["type"] == "CityJSON" && lines.clone().next().is_some() {
-        let features: Vec<Value> = lines.map(|line| serde_json::from_str(line).unwrap_or_default()).collect();
-        return wholes_of_a_page(&serde_json::json!({"features": features}), &header);
+    let first = lines.next();
+    let header: Option<Value> = first.filter(|_| lines.clone().next().is_some()).and_then(|line| serde_json::from_str(line).ok());
+    if let Some(header) = header.filter(|h| h["type"] == "CityJSON") {
+        let placed = [&header["metadata"], &header].into_iter().map(|at| &at["transform"]).find(|t| t.is_object());
+        let transform = placed.map(|t| serde_json::from_value(t.clone())).transpose().map_err(|e| format!("CityJSON: {e}"))?;
+        let mut model = Wholes::default();
+        for line in lines { read_feature(line, &transform, &mut model, unread); }
+        return Ok((model, crs_of(text)));
     }
-    let mut doc: Doc = serde_json::from_str(text).map_err(|e| format!("CityJSON: {e}"))?;
+    let mut doc = document(text).map_err(|e| format!("CityJSON: {e}"))?;
     let transform = doc.transform.take();
     apply(&transform, &mut doc.vertices);
     let mut out = Wholes::default();
-    read_wholes(&doc, &mut out);
-    Ok(out)
+    read_wholes(&doc, &mut out, unread);
+    let reference = match &doc.reference {
+        Value::String(_) | Value::Null if !doc.unread_reference => system(doc.metadata.as_ref().unwrap_or(&Value::Null), doc.reference.as_str(), &doc.epsg),
+        _ => Err(super::files::Unresolved::named(None, None)),
+    };
+    Ok((out, reference))
 }
 
 fn read_objects(doc: &Doc, model: &mut CityModel, line: Option<usize>, keep: &dyn Fn(&CityObject) -> bool, progress: &dyn Fn(String)) {
@@ -272,16 +393,15 @@ pub(super) fn parse_in(text: &str, reference: super::files::Reference, keep: &dy
     let mut model = CityModel { crs: reference.code, height_system: reference.height, ..Default::default() };
     let mut lines = text.lines().enumerate().filter(|(_, l)| !l.trim().is_empty());
     let (header_line, first) = lines.next().ok_or(crate::lang::tr("CityJSON: leeg bestand", "CityJSON: empty file"))?;
-    let seq = serde_json::from_str::<Value>(first).is_ok_and(|v| v["type"] == "CityJSON") && lines.clone().next().is_some();
-    if seq {
-        let header: Value = serde_json::from_str(first).map_err(|e| format!("CityJSON: {e}"))?;
+    let header = lines.clone().next().and_then(|_| serde_json::from_str::<Value>(first).ok());
+    if let Some(header) = header.filter(|h| h["type"] == "CityJSON") {
         let t: Option<Transform> = serde_json::from_value(header["transform"].clone()).map_err(|e| crate::lang::tr_format!("CityJSON: regel {}: transformatie: {e}", "CityJSON: line {}: transform: {e}", header_line + 1))?;
         for (n, (line_index, line)) in lines.enumerate() {
             let line_number = line_index + 1;
             if n % 5000 == 0 && n > 0 {
                 progress(crate::lang::tr_format!("CityJSON: {n} objecten gelezen…", "CityJSON: {n} objects read…"));
             }
-            let mut f: Doc = match serde_json::from_str(line) {
+            let mut f = match document(line) {
                 Ok(doc) => doc,
                 Err(error) => { model.warnings.push(crate::lang::tr_format!("CityJSON: regel {line_number} overgeslagen: {error}", "CityJSON: line {line_number} skipped: {error}")); continue; }
             };
@@ -295,7 +415,7 @@ pub(super) fn parse_in(text: &str, reference: super::files::Reference, keep: &dy
     } else {
         progress(crate::lang::tr("CityJSON ontleden…", "Reading the CityJSON…").into());
         let t0 = std::time::Instant::now();
-        let mut doc: Doc = serde_json::from_str(text).map_err(|e| format!("CityJSON: {e}"))?;
+        let mut doc = document(text).map_err(|e| format!("CityJSON: {e}"))?;
         if std::env::var_os("CITY_TIMING").is_some() {
             eprintln!("doc {:.2} s", t0.elapsed().as_secs_f64());
         }
@@ -324,6 +444,37 @@ mod tests {
 
     const BUILDING: &str = include_str!("../../tests/fixtures/cityjson/building.city.json");
     const SEQUENCE: &str = include_str!("../../tests/fixtures/cityjson/building.city.jsonl");
+
+    #[test]
+    fn a_building_shows_the_installation_on_its_part() {
+        use crate::sources::city;
+        use crate::things::{body, kinds::Kinds, record::{Reason, Status, Value as Property}, views::{Looks, plan::Placed}};
+        use uuid::Uuid;
+
+        let text = r#"{"type":"CityJSON","CityObjects":{
+            "district":{"type":"CityObjectGroup","children":["house","annex"]},
+            "annex":{"type":"Building","geometry":[{"type":"MultiSurface","lod":"2","boundaries":[[[8,9,10]]]}]},
+            "house":{"type":"Building","children":["wing"]},
+            "wing":{"type":"BuildingPart","parents":["house"],"children":["stack"],
+                "geometry":[{"type":"MultiSurface","lod":"2","boundaries":[[[0,1,2,3]]]}]},
+            "stack":{"type":"BuildingInstallation","parents":["wing"],
+                "geometry":[{"type":"MultiSurface","lod":"2","boundaries":[[[4,5,6,7]]]}]}
+        },"vertices":[[0,0,7],[10,0,7],[10,8,7],[0,8,7],[2,2,10],[4,2,10],[4,4,10],[2,4,10],[20,0,4],[25,0,4],[20,5,4]]}"#;
+        let features = city::features(wholes(text).unwrap(), city::Axes { crs: Some("EPSG:28992"), north_first: false });
+        assert_eq!(features.len(), 2);
+        assert_eq!(features[0]["id"], "annex");
+        assert_eq!(features[1]["id"], "house");
+        let body = body::Body::read(&features[1][city::BODY], 1.0, None).unwrap();
+        let outline = Placed::Areas(vec![vec![vec![[0., 0.], [10., 0.], [10., 8.], [0., 8.]]]]);
+        let kinds = Kinds::shipped().unwrap();
+        let looks = Looks::new(crate::localisation::Region::Netherlands, 500., 1.);
+        let drawn = body.views(kinds.get("building@3").unwrap(), &looks, Uuid::new_v4(), Uuid::new_v4(), Status::Existing, &outline, &|_| Property::Unknown(Reason::Absent));
+        let triangles = drawn.iter().flat_map(|d| body::triangles(&d.entity)).collect::<Vec<_>>();
+        assert_eq!(triangles.len(), 4);
+        for height in [7., 10.] {
+            assert_eq!(triangles.iter().filter(|face| face.iter().all(|p| p[2] == height)).count(), 2);
+        }
+    }
 
     #[test]
     fn fixture_and_file_route_preserve_crs_transform_and_filter() {

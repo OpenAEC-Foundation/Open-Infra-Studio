@@ -118,6 +118,10 @@ fn outline(whole: &Whole, metres: &InMetres) -> Json {
     found.map_or(Json::Null, |polygons| json!({"type": "MultiPolygon", "coordinates": polygons.iter().map(|rings| rings.iter().map(|r| closed(r)).collect::<Json>()).collect::<Json>()}))
 }
 
+pub(super) fn footprint(whole: &Whole, axes: Axes) -> Json {
+    outline(whole, &InMetres::of(whole, axes))
+}
+
 fn volume(whole: &Whole, metres: &InMetres) -> Option<f64> {
     let key = |p: [f64; 3]| metres.point(p).map(|v| (v * 1000.0).round() as i64);
     let origin = metres.point(*whole.surfaces.first()?.1.first()?.first()?);

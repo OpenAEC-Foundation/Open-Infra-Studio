@@ -208,6 +208,7 @@ pub enum Note {
     FiledInOneSquare { looked_metres: f64, absent: Vec<String>, too_many: bool, older: Vec<String> },
     CodePageAssumed { says: String },
     PersonalDescriptions { objects: usize },
+    Interiors { objects: usize, called: Vec<String> },
     EarlierCompanion { says: String },
     SheetOrder { says: String },
     Scene { says: String },
@@ -340,6 +341,20 @@ impl Delivery {
             }
         }
         left
+    }
+
+    pub fn interiors(&self) -> Option<String> {
+        let (mut objects, mut names) = (0, Vec::new());
+        for note in &self.notes {
+            if let Note::Interiors { objects: count, called } = note {
+                objects += count;
+                names.extend(called.iter().take(meaning::NAMED_AT_MOST - names.len()).cloned());
+            }
+        }
+        (objects > 0).then(|| {
+            let named = meaning::some_of(&names, objects);
+            crate::lang::tr_format!("De gebouwvorm laat kamers en meubels weg ({objects} in totaal, waaronder {named}).", "Building geometry excludes rooms and furniture ({objects} in total, including {named}).")
+        })
     }
 
     pub fn two_shapes(&self) -> Option<String> {
