@@ -1321,6 +1321,11 @@ pub struct AxisDrawing {
 }
 
 pub fn draw_axis(ctx: &Ctx, al: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec, drawn: bool, data: &[(String, String)], out: &mut Out) -> Result<AxisDrawing, String> {
+    draw_axis_with_ticks(ctx, al, axis, axis_t, drawn, data, Stationing::rounds, out)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_axis_with_ticks(ctx: &Ctx, al: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec, drawn: bool, data: &[(String, String)], ticks: fn(&Stationing, f64) -> Vec<(f64, f64)>, out: &mut Out) -> Result<AxisDrawing, String> {
     let opt = &ctx.opt;
     let (f, k) = (ctx.f, ctx.k);
     let len = al.length();
@@ -1343,17 +1348,7 @@ pub fn draw_axis(ctx: &Ctx, al: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec
     let tick = opt.tick.max(1.0) * f;
     let label_every = opt.label_every.max(opt.tick) * f;
     let stations = al.stationing(f);
-    let equation = stations.first_equation().map_or(f64::INFINITY, |s| s * f - 1e-6 * f);
-    let mut ticks: Vec<(f64, f64)> = Vec::new();
-    let mut s = 0.0;
-    while s <= len + 1e-9 && s < equation {
-        ticks.push((s, al.start + s / f));
-        s += tick;
-    }
-    if equation.is_finite() {
-        ticks.extend(stations.rounds(tick).into_iter().filter(|(s, _)| *s >= equation));
-    }
-    for (s, st) in ticks {
+    for (s, st) in ticks(&stations, tick) {
         let (p, dir) = al.at(s);
         let n = normal(dir);
         let big = ((st * f / label_every).round() * label_every - st * f).abs() < 1e-6 * f.max(1.0);
@@ -1780,8 +1775,20 @@ fn lines_on(doc: &CadDocument, object: &str, wanted: impl Fn(&EntityType) -> boo
 }
 
 fn drawn_beside(ctx: &Ctx, h: Handle, old: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec) -> Result<(Vec<Handle>, usize), String> {
-    let mut expected = Out::default();
-    draw_axis(ctx, old, axis, axis_t, false, &[], &mut expected)?;
+    let standing = |ticks| {
+        let mut expected = Out::default();
+        draw_axis_with_ticks(ctx, old, axis, axis_t, false, &[], ticks, &mut expected)?;
+        Ok::<_, String>(standing_as(ctx, h, old, &expected))
+    };
+    let at_rounds = standing(Stationing::rounds)?;
+    if at_rounds.1 == 0 {
+        return Ok(at_rounds);
+    }
+    let stepped_from_the_start = standing(Stationing::steps_from_the_start)?;
+    Ok(if stepped_from_the_start.1 < at_rounds.1 { stepped_from_the_start } else { at_rounds })
+}
+
+fn standing_as(ctx: &Ctx, h: Handle, old: &Alignment, expected: &Out) -> (Vec<Handle>, usize) {
     let b = old.bbox();
     let m = 20.0 * ctx.k;
     let area = [b[0] - m, b[1] - m, b[2] + m, b[3] + m];
@@ -1821,7 +1828,7 @@ fn drawn_beside(ctx: &Ctx, h: Handle, old: &Alignment, axis: &LayerSpec, axis_t:
             }
         }
     }
-    Ok((found, missing))
+    (found, missing)
 }
 
 fn guideline_of(line: &EntityType) -> Option<(String, String)> {
@@ -2697,14 +2704,14 @@ fn as_supplied(e: &EntityType) -> bool {
     crate::object_data::value(e, AS_SUPPLIED).is_some_and(|print| print == design_print(crate::object_data::fields(e)))
 }
 
-fn long_section(e: &EntityType) -> Option<[f64; 4]> {
+pub(super) fn long_section(e: &EntityType) -> Option<[f64; 4]> {
     match e {
         EntityType::LwPolyline(l) if super::data_value(e, "lengteprofiel").is_some() => Some(bounds(l.vertices.iter().map(|v| [v.location.x, v.location.y]))),
         _ => None,
     }
 }
 
-fn lies_in(points: &[XY], [left, bottom, right, top]: [f64; 4]) -> bool {
+pub(super) fn lies_in(points: &[XY], [left, bottom, right, top]: [f64; 4]) -> bool {
     const EDGE: f64 = 1e-6;
     points.iter().all(|p| p[0] >= left - EDGE && p[0] <= right + EDGE && p[1] >= bottom - EDGE && p[1] <= top + EDGE)
 }
