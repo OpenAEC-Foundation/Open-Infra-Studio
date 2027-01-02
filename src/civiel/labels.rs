@@ -614,6 +614,21 @@ fn grade(a: &Pvi, b: &Pvi) -> f64 {
     (b.z - a.z) / (b.s - a.s).max(1e-9)
 }
 
+#[derive(Clone, Copy)]
+struct ProfileScale {
+    origin: XY,
+    level: f64,
+    per_metre: f64,
+}
+
+impl ProfileScale {
+    fn redrawn_as(&self, now: &ProfileScale) -> XY {
+        let same_exaggeration = (self.per_metre - now.per_metre).abs() < 1e-9 * self.per_metre.abs();
+        let other_level = if same_exaggeration { (self.level - now.level) * now.per_metre } else { 0.0 };
+        [now.origin[0] - self.origin[0], now.origin[1] - self.origin[1] + other_level]
+    }
+}
+
 #[derive(Clone)]
 struct ProfileMap {
     pvis: Vec<Pvi>,
@@ -633,8 +648,8 @@ impl ProfileMap {
         [self.x_nul + s * self.f + self.shift[0], self.y_basis + (z - self.basis) * self.v * self.f + self.shift[1]]
     }
 
-    fn origin(&self) -> XY {
-        [self.x_nul + self.shift[0], self.y_basis + self.shift[1]]
+    fn scale(&self) -> ProfileScale {
+        ProfileScale { origin: [self.x_nul + self.shift[0], self.y_basis + self.shift[1]], level: self.basis, per_metre: self.v * self.f }
     }
 
     fn from(&self, at: XY) -> (f64, f64) {
@@ -809,13 +824,14 @@ fn points_labelled(map: &ProfileMap, labels: &[EntityType]) -> Vec<Pvi> {
 const PART: &str = "oi.label.v1.part";
 const STATIONS: &str = "oi.label.v1.stations";
 const PUT_AT: &str = "oi.label.v1.at";
-const FRAME_AT: &str = "oi.label.v1.frame";
+const SCALE: &str = "oi.label.v1.scale";
 const POINT: &str = "point";
 
 fn placed(base: &[(&str, String)], map: &ProfileMap, part: &str, stations: &[f64], at: XY) -> ExtendedDataRecord {
     let numbers = |values: &[f64]| values.iter().map(f64::to_string).collect::<Vec<_>>().join(" ");
+    let ProfileScale { origin: [x, y], level, per_metre } = map.scale();
     let mut pairs = base.to_vec();
-    pairs.extend([(PART, part.to_owned()), (STATIONS, numbers(stations)), (PUT_AT, numbers(&at)), (FRAME_AT, numbers(&map.origin()))]);
+    pairs.extend([(PART, part.to_owned()), (STATIONS, numbers(stations)), (PUT_AT, numbers(&at)), (SCALE, numbers(&[x, y, level, per_metre]))]);
     record(&pairs)
 }
 
@@ -824,15 +840,16 @@ struct Placed<'a> {
     part: String,
     stations: Vec<f64>,
     put: XY,
-    frame: XY,
+    scale: ProfileScale,
     label: &'a EntityType,
 }
 
 impl<'a> Placed<'a> {
     fn read(label: &'a EntityType) -> Option<Self> {
         let numbers = |key: &str| -> Option<Vec<f64>> { value(label, key)?.split(' ').map(|v| v.parse().ok()).collect() };
-        let place = |key: &str| numbers(key).and_then(|at| <[f64; 2]>::try_from(at).ok());
-        Some(Placed { part: value(label, PART)?.to_owned(), stations: numbers(STATIONS)?, put: place(PUT_AT)?, frame: place(FRAME_AT)?, label })
+        let put = <[f64; 2]>::try_from(numbers(PUT_AT)?).ok()?;
+        let [x, y, level, per_metre] = <[f64; 4]>::try_from(numbers(SCALE)?).ok()?;
+        Some(Placed { part: value(label, PART)?.to_owned(), stations: numbers(STATIONS)?, put, scale: ProfileScale { origin: [x, y], level, per_metre }, label })
     }
 
     fn stands_at(&self) -> Option<XY> {
@@ -892,8 +909,8 @@ fn earlier<'a>(p: &Painter, map: &ProfileMap, kind: Kind, labels: &'a [EntityTyp
         .filter_map(|label| {
             let text = said(label);
             let put = belongs.iter().find(|put| said(put) == text).filter(|_| only(&left, &text) && only(&belongs, &text))?;
-            let Placed { part, stations, put, frame, .. } = Placed::read(put)?;
-            Some(Placed { part, stations, put, frame, label })
+            let Placed { part, stations, put, scale, .. } = Placed::read(put)?;
+            Some(Placed { part, stations, put, scale, label })
         })
         .collect();
     Ok(Earlier { not_told: left.len() - placed.len(), placed, points, stations: was.pvis.iter().map(|q| q.s).collect() })
@@ -925,8 +942,7 @@ fn keep_texts_moved_by_hand(p: &Painter, map: &ProfileMap, earlier: &Earlier, gr
     let mut kept = 0;
     for placed in &earlier.placed {
         let (Some(away), Some(stations)) = (placed.away(), placed.stations.iter().map(now).collect::<Option<Vec<f64>>>()) else { continue };
-        let origin = map.origin();
-        let redrawn_elsewhere = [origin[0] - placed.frame[0], origin[1] - placed.frame[1]];
+        let redrawn_elsewhere = placed.scale.redrawn_as(&map.scale());
         let along = earlier
             .points
             .iter()
