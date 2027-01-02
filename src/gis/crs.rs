@@ -80,7 +80,7 @@ struct Datum {
 }
 
 enum Method {
-    Helmert { t: [f64; 3], r: [f64; 3], s: f64, pivot: Option<[f64; 3]> },
+    Helmert { t: [f64; 3], rotation: [[f64; 3]; 3], s: f64, pivot: Option<[f64; 3]> },
     Grid { file: &'static str, inverse: bool },
     Rdnap,
     Identity,
@@ -248,9 +248,9 @@ impl Table {
                 ["O", key, kind, name, source, target, accuracy, areas, flag, params] => {
                     let values: Vec<f64> = params.split(' ').filter(|p| !p.is_empty()).map(number).collect();
                     let method = match *kind {
-                        "h" if values.len() >= 7 => Method::Helmert {
+                        "h" | "m" if values.len() >= 7 => Method::Helmert {
                             t: [values[0], values[1], values[2]],
-                            r: [values[3], values[4], values[5]].map(|arcsec| (arcsec / 3600.0).to_radians()),
+                            rotation: rotation([values[3], values[4], values[5]].map(|arcsec| (arcsec / 3600.0).to_radians()), *kind == "m"),
                             s: values[6] * 1e-6,
                             pivot: (values.len() >= 10).then(|| [values[7], values[8], values[9]]),
                         },
@@ -1247,7 +1247,7 @@ impl Path {
     fn steps(&self, t: &Table) -> usize {
         self.legs.iter().filter(|l| match t.ops[l.op].method {
             Method::Identity => false,
-            Method::Helmert { t, r, s, .. } => t != [0.0; 3] || r != [0.0; 3] || s != 0.0,
+            Method::Helmert { t, rotation: m, s, .. } => t != [0.0; 3] || m != rotation([0.0; 3], false) || s != 0.0,
             _ => true,
         }).count()
     }
@@ -1279,8 +1279,19 @@ fn geodetic(p: [f64; 3], a: f64, rf: f64) -> XY {
     [p[1].atan2(p[0]).to_degrees(), lat.to_degrees()]
 }
 
-fn helmert(p: [f64; 3], t: [f64; 3], r: [f64; 3], s: f64, pivot: [f64; 3], forward: bool) -> [f64; 3] {
-    let m = [[1.0, -r[2], r[1]], [r[2], 1.0, -r[0]], [-r[1], r[0], 1.0]];
+fn rotation([x, y, z]: [f64; 3], full: bool) -> [[f64; 3]; 3] {
+    if !full {
+        return [[1.0, -z, y], [z, 1.0, -x], [-y, x, 1.0]];
+    }
+    let [(sx, cx), (sy, cy), (sz, cz)] = [x, y, z].map(f64::sin_cos);
+    [
+        [cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx],
+        [sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx],
+        [-sy, cy * sx, cy * cx],
+    ]
+}
+
+fn helmert(p: [f64; 3], t: [f64; 3], m: [[f64; 3]; 3], s: f64, pivot: [f64; 3], forward: bool) -> [f64; 3] {
     let k = 1.0 + s;
     if forward {
         let q = [p[0] - pivot[0], p[1] - pivot[1], p[2] - pivot[2]];
@@ -1295,10 +1306,10 @@ fn run(t: &Table, leg: Leg, ll: XY) -> Result<XY, String> {
     let op = &t.ops[leg.op];
     let (from, to) = if leg.forward { (op.source, op.target) } else { (op.target, op.source) };
     match &op.method {
-        Method::Helmert { t: shift, r, s, pivot } => {
+        Method::Helmert { t: shift, rotation, s, pivot } => {
             let (Some(a), Some(b)) = (t.datums.get(from), t.datums.get(to)) else { return Err(format!("{}: datum", op.code)) };
             let p = geocentric(ll[0], ll[1], a.a, a.rf);
-            Ok(geodetic(helmert(p, *shift, *r, *s, pivot.unwrap_or_default(), leg.forward), b.a, b.rf))
+            Ok(geodetic(helmert(p, *shift, *rotation, *s, pivot.unwrap_or_default(), leg.forward), b.a, b.rf))
         }
         Method::Grid { file, inverse } => {
             let grid = loaded_grid(file).ok_or_else(|| format!("{file}: {}", tr("correctiegrid niet geladen", "correction grid not loaded")))?;
@@ -1593,7 +1604,7 @@ impl Towgs84 {
     fn apply(&self, ll: XY, to_wgs84: bool) -> XY {
         let wgs84 = table().datums.get(WGS84_DATUM).map_or((6_378_137.0, 298.257_223_563), |d| (d.a, d.rf));
         let ((a, rf), (b, brf)) = if to_wgs84 { ((self.a, self.rf), wgs84) } else { (wgs84, (self.a, self.rf)) };
-        geodetic(helmert(geocentric(ll[0], ll[1], a, rf), self.t, self.r, self.s, [0.0; 3], to_wgs84), b, brf)
+        geodetic(helmert(geocentric(ll[0], ll[1], a, rf), self.t, rotation(self.r, false), self.s, [0.0; 3], to_wgs84), b, brf)
     }
 }
 
@@ -1826,6 +1837,9 @@ impl Placement {
     pub fn position(&self, from: &str, site_crs: &str) -> Position {
         let (from, to) = [from, site_crs].map(|code| normalize(&without_height(code))).into();
         let told = self.told(&from, site_crs);
+        if let Some(warning) = told.as_ref().filter(|t| t.before_drawing) {
+            crate::bridge::push_info(&warning.text);
+        }
         Position(Some(if from == to {
             told.filter(|told| told.worth_a_warning).map_or_else(|| crate::lang::tr_format!(
                 "Geleverd in {to}, het stelsel van de tekening; niet omgerekend.",
@@ -1902,6 +1916,21 @@ impl Placement {
         } else {
             format!("{} {from} → {to}: {}", tr("Omgerekend", "Converted"), worst.describe())
         };
+        let before_drawing = used.iter().any(|(route, _)| route.unshifted);
+        if before_drawing {
+            let known = tallies.iter().any(|t| t.routes.len() > 1);
+            text = format!("{from} → {to}. {} {}", if known {
+                tr("Er is hier geen bruikbare datumtransformatie.", "No usable datum conversion is available here.")
+            } else {
+                tr("Voor deze datums is geen omzetting bekend.", "No conversion is known between these datums.")
+            }, tr("Zonder die verschuiving kan de ligging honderden meters afwijken", "Without that shift the position may be hundreds of metres off"));
+        }
+        for code in used.iter().filter_map(|(route, _)| route.fallback).collect::<BTreeSet<_>>() {
+            text += &crate::lang::tr_format!(
+                "; het correctiegrid ontbreekt, daarom is de eerdere omzetting {code} gebruikt",
+                "; the correction grid is missing, so the earlier operation {code} was used"
+            );
+        }
         if let Some(published) = tallies.iter().find_map(|t| t.published.clone()) {
             text += &format!("; {published}");
         }
@@ -1928,7 +1957,7 @@ impl Placement {
             };
         }
         let ensemble = tallies.iter().find_map(|t| t.ensemble.clone());
-        if let Some(note) = &ensemble {
+        if let Some(note) = ensemble.as_ref().filter(|_| !before_drawing) {
             text += &format!("; {note}");
         }
         let named = |mut grids: Vec<&str>| {
@@ -1961,12 +1990,13 @@ impl Placement {
             }
         }
         let published = tallies.iter().any(|t| t.published.is_some());
-        Some(Told { text: format!("{text}."), worth_a_warning: worst != Accuracy::Exact || ensemble.is_some() || later.is_some() || published })
+        Some(Told { text: format!("{text}."), before_drawing, worth_a_warning: worst != Accuracy::Exact || ensemble.is_some() || later.is_some() || published })
     }
 }
 
 struct Told {
     text: String,
+    before_drawing: bool,
     worth_a_warning: bool,
 }
 
@@ -2024,6 +2054,8 @@ pub fn position(from: &str, site_crs: &str) -> Position {
 struct Route {
     accuracy: Accuracy,
     grids: Vec<&'static str>,
+    unshifted: bool,
+    fallback: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -2046,9 +2078,16 @@ impl Tally {
     fn of(t: &Transformer) -> Self {
         let custom = t.custom();
         let mut routes: Vec<Route> = t.paths.iter()
-            .map(|p| Route { accuracy: if custom { Accuracy::Unknown } else { p.accuracy }, grids: p.grids.clone() })
+            .map(|p| Route {
+                accuracy: if custom { Accuracy::Unknown } else { p.accuracy },
+                grids: p.grids.clone(),
+                unshifted: false,
+                fallback: p.legs.iter().map(|leg| &table().ops[leg.op])
+                    .find(|op| op.has_a_successor && matches!(op.method, Method::Helmert { .. })).map(|op| op.code),
+            })
             .collect();
-        routes.push(Route { accuracy: Accuracy::Unknown, grids: vec![] });
+        let unshifted = !custom && t.paths.iter().all(|p| !p.grids.is_empty());
+        routes.push(Route { accuracy: Accuracy::Unknown, grids: vec![], unshifted, fallback: None });
         let counters = || routes.iter().map(|_| AtomicUsize::new(0)).collect::<Vec<_>>();
         Tally {
             from: t.from.clone(),

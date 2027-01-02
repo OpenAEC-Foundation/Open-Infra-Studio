@@ -1194,6 +1194,14 @@ impl Refreshed {
         }
     }
 
+    fn shift_notice(&self) -> Option<String> {
+        let apart = crate::things::update::metres(self.beside?);
+        Some(crate::lang::tr_format!(
+            "De vergeleken oude en nieuwe vormen liggen ongeveer {apart} uit elkaar. Controleer de omzetting voordat u een oude import weghaalt met GIS_IMPORT_REMOVE.",
+            "The old and new shapes compared are about {apart} apart. Check the coordinate conversion before removing an earlier import with GIS_IMPORT_REMOVE."
+        ))
+    }
+
     pub(crate) fn tell(&self, message: String) -> String {
         let told = self.tell_what_stood_here(message);
         if self.in_drawing() == 0 { told } else { self.position.follow(told) }
@@ -1261,12 +1269,9 @@ impl Refreshed {
                 "For {unrecorded} of the uncertain ones there is no record of the import that drew them: they come from v2026.49.0 or older, or you copied or cut them. Whether they were moved, or drawn differently then, cannot be seen. Do not rely on their place: compare them with what is drawn now and erase what can go. GIS_IMPORT_REMOVE {removal} takes out everything of this delivery without a recorded import at once, also what you changed on it; what is drawn now stays."
             ));
         }
-        if let Some(apart) = self.beside.map(|metres| crate::things::update::metres(metres)) {
+        if let Some(notice) = self.shift_notice() {
             told.push(' ');
-            told.push_str(&tr_format!(
-                "Ze staan allemaal {apart} naast dezelfde objecten van nu; waarschijnlijk zijn ze eerder met een andere omzetting geplaatst. Haal de oude import weg met GIS_IMPORT_REMOVE.",
-                "They all stand {apart} beside the same objects of now; they were probably placed earlier by another conversion. Take the old import out with GIS_IMPORT_REMOVE."
-            ));
+            told.push_str(&notice);
         }
         if !self.pictures_moved_to.is_empty() {
             let layers = self.pictures_moved_to.iter().map(String::as_str).collect::<Vec<_>>().join(", ");
@@ -1315,7 +1320,7 @@ fn shifted_from(old: &Earlier, entity: &EntityType, piece: &Piece, per_metre: f6
 fn beside_the_new(earlier: &[Earlier], fates: &[Old], entities: &[EntityType], arriving: &[Piece]) -> Option<f64> {
     const SAMPLES: usize = 9;
     const FEWEST: usize = 2;
-    const SHIFTS_OF_A_CONVERSION: std::ops::Range<f64> = 0.01..30.0;
+    const MIN_SHIFT_METRES: f64 = 0.01;
     const ALIKE: f64 = 0.05;
     let per_metre = target().map_or(1.0, |t| t.unit_factor);
     let uncertain: Vec<&Earlier> = earlier.iter().zip(fates).filter(|(_, fate)| **fate == Old::Uncertain).map(|(old, _)| old).collect();
@@ -1324,7 +1329,7 @@ fn beside_the_new(earlier: &[Earlier], fates: &[Old], entities: &[EntityType], a
     let [first, ..] = shifts.as_slice() else { return None };
     let metres = first[0].hypot(first[1]);
     let together = shifts.iter().all(|s| (s[0] - first[0]).hypot(s[1] - first[1]) <= ALIKE);
-    (shifts.len() >= FEWEST && together && SHIFTS_OF_A_CONVERSION.contains(&metres)).then_some(metres)
+    (shifts.len() >= FEWEST && together && metres >= MIN_SHIFT_METRES).then_some(metres)
 }
 
 impl<'a> Judged<'a> {
@@ -1500,6 +1505,9 @@ impl ImportLayers {
         let source = self.group.as_deref().unwrap_or_default().trim().to_owned();
         let judged = Judged::of(&source, &entities, delivery)?;
         let (mut refreshed, updates) = judged.counted();
+        if let Some(notice) = refreshed.shift_notice() {
+            push_info(&notice);
+        }
         let updates: Vec<EntityType> = updates.into_iter().filter_map(|(old, new)| brought_up_to_date(old, &entities[new])).collect();
         let originals: Vec<(Handle, String)> = judged.standing().filter(|(_, fate)| fate.leaves())
             .map(|(old, _)| (old.common().handle, old.common().layer.clone())).collect();
