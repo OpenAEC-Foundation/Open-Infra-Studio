@@ -14,9 +14,23 @@ pub(super) struct Said {
     joined: String,
 }
 
+const IN_MORE_LANGUAGES: &[(&str, &[&str])] = &[
+    ("area", &["povrsina", "powierzchnia", "vymera", "terulet", "suprafata", "yuzolcumu", "dientich", "luas", "areal", "pintaala", "площадь"]),
+    ("width", &["sirina", "szerokosc", "sirka", "szelesseg", "latime", "genislik", "chieurong", "lebar", "bredd", "bredde", "leveys", "ширина"]),
+    ("height", &["visina", "wysokosc", "vyska", "magassag", "inaltime", "yukseklik", "chieucao", "tinggi", "hojd", "hojde", "hoyde", "korkeus", "высота"]),
+    ("depth", &["dubina", "glebokosc", "hloubka", "hlbka", "melyseg", "adancime", "derinlik", "dosau", "kedalaman", "djup", "dybde", "syvyys", "глубина"]),
+    ("diameter", &["promjer", "srednica", "prumer", "priemer", "atmero", "diametru", "duongkinh", "halkaisija", "диаметр"]),
+    ("name", &["naziv", "nazwa", "nazev", "nazov", "denumire", "tenduong", "nama", "namn", "navn", "nimi", "название", "наименование"]),
+];
+
+pub(super) fn in_every_language(group: &[String]) -> impl Iterator<Item = String> + '_ {
+    let more = IN_MORE_LANGUAGES.iter().filter(|(word, _)| group.iter().any(|s| s == word)).flat_map(|(_, words)| words.iter().map(|word| word.to_string()));
+    group.iter().cloned().chain(more)
+}
+
 impl Said {
     pub(super) fn of(field: &Field, shared: &[String]) -> Said {
-        let parts: Vec<String> = tokens(&format!("{} {}", field.name, field.alias.clone().unwrap_or_default())).into_iter().filter(|t| !shared.contains(t)).collect();
+        let parts: Vec<String> = tokens(&format!("{} {}", field.heading(), field.alias.clone().unwrap_or_default())).into_iter().filter(|t| !shared.contains(t)).collect();
         let joined = parts.join("");
         Said { parts, joined }
     }
@@ -31,11 +45,11 @@ impl Said {
     }
 
     pub(super) fn meets(&self, group: &[String]) -> Vec<(String, u32)> {
-        let found: Vec<(String, u32)> = group.iter().filter_map(|s| {
-            if self.parts.iter().any(|p| p == s) {
-                Some((s.clone(), 2))
+        let found: Vec<(String, u32)> = in_every_language(group).filter_map(|s| {
+            if self.parts.contains(&s) {
+                Some((s, 2))
             } else if s.chars().count() >= 4 && self.joined.contains(s.as_str()) {
-                Some((s.clone(), 1))
+                Some((s, 1))
             } else {
                 None
             }

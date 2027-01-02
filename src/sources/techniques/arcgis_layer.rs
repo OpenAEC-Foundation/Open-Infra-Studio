@@ -5,13 +5,11 @@ use serde_json::{json, Value as Json};
 
 use crate::gis::{arcgis, crs, globe, http};
 use crate::lang::tr;
-use crate::sources::fetch::{Answer, Area, End, Fault, Field, Offered, OwnerSays, Part, Server, Session, Tally, Technique, askable, condition, may_be_cut_off};
+use crate::sources::fetch::{Answer, Area, End, Fault, Field, Offered, OwnerSays, Part, Server, Session, Tally, Technique, WORD_OF_THE_CODE, askable, condition, may_be_cut_off};
 use crate::sources::form::{self, Filter};
 use crate::sources::meaning::text;
 
 pub struct Reader;
-
-const NAMED: &str = "@name";
 
 type Coded = BTreeMap<String, String>;
 
@@ -55,7 +53,7 @@ impl Domains {
             }
         }
         for (field, name) in named {
-            properties.insert(format!("{field}{NAMED}"), Json::String(name));
+            properties.insert(format!("{field}{WORD_OF_THE_CODE}"), Json::String(name));
         }
     }
 
@@ -92,7 +90,7 @@ impl Domains {
             names.entry(field.clone()).or_default().extend(self.subtypes.values().map(|(name, _)| name.clone()));
         }
         names.into_iter().map(|(field, values)| Field {
-            name: format!("{field}{NAMED}"),
+            name: format!("{field}{WORD_OF_THE_CODE}"),
             description: Some(format!("{} {field}", tr("de naam bij de code in", "the name for the code in"))),
             values: values.into_iter().collect(),
             ..Field::default()
@@ -481,8 +479,8 @@ impl Session for Layer<'_> {
 
     fn tally(&self, fields: &[&str], filters: &[&Filter], most: u64) -> Option<Result<Tally, Fault>> {
         const COUNTED: &str = "ois_n";
-        let plain: Vec<&str> = fields.iter().map(|f| f.strip_suffix(NAMED).unwrap_or(f)).collect();
-        if !self.counts_by_value || !self.ordered || filters.iter().any(|f| f.field.ends_with(NAMED)) || fields.iter().zip(&plain).any(|(f, p)| f != p && !self.domains.told_by_code(p)) {
+        let plain: Vec<&str> = fields.iter().map(|f| f.strip_suffix(WORD_OF_THE_CODE).unwrap_or(f)).collect();
+        if !self.counts_by_value || !self.ordered || filters.iter().any(|f| f.field.ends_with(WORD_OF_THE_CODE)) || fields.iter().zip(&plain).any(|(f, p)| f != p && !self.domains.told_by_code(p)) {
             return None;
         }
         let statistics = json!([{"statisticType": "count", "onStatisticField": self.oid, "outStatisticFieldName": COUNTED}]);

@@ -573,7 +573,7 @@ fn olds(here: &Here, now: &Form, members: &[usize], layer: &str, site: &Site, fa
         let crs = header.map(|h| h.crs.as_str()).filter(|c| !c.is_empty()).unwrap_or(fallback_crs);
         let transform = form.placing(layer, &Placement::default(), crs.into(), &site.crs)?;
         let features: Vec<Json> = list.iter().map(|(_, f)| serde_json::from_str(f).unwrap_or(Json::Null)).collect();
-        let outcome = meaning::objects(form, layer, &form.kinds, &features)?;
+        let outcome = meaning::of_each_row(form, layer, &form.kinds, &features)?;
         for thing in outcome.things {
             let i = list[thing.row].0;
             let r = here.things[i].record.as_ref().ok_or("record")?;

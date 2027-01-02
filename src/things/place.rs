@@ -736,6 +736,9 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
         if outcome.copies > 0 {
             report["copies"] = json!(outcome.copies);
         }
+        if outcome.apart_by_number > 0 {
+            report["apart_by_number"] = json!(outcome.apart_by_number);
+        }
         let id = Uuid::new_v4();
         let mut refused: Vec<Json> = outcome.refused.iter().map(|r| json!({"row": r.row, "source": r.identifier, "reason": r.reason})).collect();
         let mut causes = causes_of(outcome.refused.iter());
@@ -1511,6 +1514,7 @@ pub fn says(report: &Json) -> String {
     let untold: u64 = layers.iter().filter(|l| l["nothing_here"].is_null()).filter_map(|l| l["left_out"].as_u64()).sum();
     parts.extend((untold > 0).then(|| format!("{untold} {}", tr("weggelaten door het filter van het formulier", "left out by the form's filter"))));
     parts.extend(counted("copies", tr("keer stuurde de leverancier een object dat er al was, gelijk in alles; één keer geplaatst", "times the supplier sent an object that was already there, equal in everything; placed once")));
+    parts.extend(counted("apart_by_number", tr("objecten zijn op het eigen nummer van de leverancier na gelijk aan een ander; allemaal geplaatst", "objects are equal to another one except for the supplier's own number; all placed")));
     parts.extend(meaning::NoStart::ALL.into_iter().filter(|why| total(why.field()) > 0).map(|why| why.says(total(why.field()) as usize)));
     parts.extend(counted("repeated_identifiers", tr("objecten delen hun kenmerk met een ander; allemaal geplaatst, een update volgt ze niet op dat kenmerk", "objects share their identifier with another; all placed, an update does not follow them by it")));
     parts.extend(counted("without_identifier", tr("zonder kenmerk van de leverancier: een latere update kan ze niet volgen", "without an identifier from the supplier: a later update cannot follow them")));
