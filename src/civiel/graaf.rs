@@ -375,14 +375,13 @@ pub fn update(opt: &CivielOptions, given: &[String], only_check: bool, progress:
     let axis_of = |i: usize| handle(&products[i].as_handle).and_then(|h| doc.get_entity(h)).and_then(super::as_profiel::as_drawn);
     let sections: Vec<usize> = (0..products.len()).filter(|i| products[*i].soort == "lengteprofiel" && (only_check || state[*i].is_none())).collect();
     let mut beside_their_design = Vec::new();
-    let mut notes = Vec::new();
     if !sections.is_empty() {
         let drawn = super::document(&["lengteprofiel", "ontwerpprofiel"], &named)?;
         for i in sections {
             let Some((al, axis, _)) = axis_of(i) else { continue };
             match super::as_profiel::section_stands(&drawn, axis, &al.name) {
                 SectionStands::Whole => {}
-                SectionStands::Broken(why) => notes.push(trf!(" Let op: {why}", " Note: {why}")),
+                SectionStands::Broken(why) => rest.push_str(&trf!(" Let op: {why}.", " Note: {why}.")),
                 SectionStands::BesideItsDesign => {
                     if only_check {
                         rest.push_str(&trf!(
@@ -396,7 +395,6 @@ pub fn update(opt: &CivielOptions, given: &[String], only_check: bool, progress:
             }
         }
     }
-    rest.push_str(&notes.join(" |"));
     api::note("ontwerp_buiten_lengteprofiel", beside_their_design.iter().map(|i| products[*i].as_handle.clone()).collect::<Vec<_>>());
     let nothing_to_draw = n_stale == 0 && beside_their_design.is_empty();
     if nothing_to_draw && rest.is_empty() {

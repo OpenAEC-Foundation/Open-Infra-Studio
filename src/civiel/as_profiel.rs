@@ -2665,8 +2665,8 @@ fn kept_as_changed_by_hand(line: &EntityType, has_long_section: bool) -> String 
         (false, false) => tr_format!("CIV_LONG_PROFILE{axis} en daarna CIV_DESIGN_PROFILE{axis} PVI=…", "CIV_LONG_PROFILE{axis} and then CIV_DESIGN_PROFILE{axis} PVI=…"),
     };
     tr_format!(
-        "de lijn van het ontwerpprofiel ({handle}) is met de hand veranderd en is gebleven zoals hij is. Berekeningen gebruiken nog de hoogten van voor die verandering; neem de verandering over met {take_over}",
-        "the line of the design profile ({handle}) was changed by hand and was left as it is. Calculations still use the heights from before that change; take the change over with {take_over}"
+        "de lijn van het ontwerpprofiel ({handle}) is met de hand veranderd en is gebleven zoals hij is. Berekeningen gebruiken nog de hoogten van voor die verandering; met {take_over} neem je de verandering over",
+        "the line of the design profile ({handle}) was changed by hand and was left as it is. Calculations still use the heights from before that change; {take_over} takes the change over"
     )
 }
 
@@ -2737,8 +2737,8 @@ fn section_moved(frame: &EntityType) -> Result<XY, String> {
         let [x, y] = crate::bridge::from_drawing(place);
         let axis = super::data_value(frame, "as_handle").map(|h| format!(" AS={h}")).unwrap_or_default();
         tr_format!(
-            "het kader van het lengteprofiel van {} is verplaatst, maar de lijnen erin niet. Teken het lengteprofiel eerst opnieuw op de goede plaats: CIV_LONG_PROFILE{axis} PLAATS={x:.3},{y:.3}",
-            "the frame of the long section of {} was moved, but the lines in it were not. First draw the long section again at the right place: CIV_LONG_PROFILE{axis} PLAATS={x:.3},{y:.3}",
+            "het kader van het lengteprofiel van {} is verplaatst, maar de lijnen erin niet. Teken het lengteprofiel eerst opnieuw: CIV_LONG_PROFILE{axis} PLAATS={x:.3},{y:.3} (de plaats van het kader)",
+            "the frame of the long section of {} was moved, but the lines in it were not. First draw the long section again: CIV_LONG_PROFILE{axis} PLAATS={x:.3},{y:.3} (the place of the frame)",
             super::data_value(frame, "as").unwrap_or_default()
         )
     })
@@ -2783,8 +2783,8 @@ pub(super) fn design_of(e: &EntityType) -> Result<Vec<Pvi>, String> {
         let axis = super::data_value(e, "as_handle").map(|h| format!(" AS={h}")).unwrap_or_default();
         let from_the_line = if lies_in_its_long_section(e) {
             tr_format!(
-                ", of neem de lijn over zoals hij in zijn lengteprofiel getekend is (dat geeft hoogten die van de lijn zijn afgelezen, niet de ingevoerde punten): CIV_DESIGN_PROFILE{axis} LIJN={line} BOOG=0",
-                ", or take over the line as it is drawn in its long section (that gives heights read off the line, not the points that were typed): CIV_DESIGN_PROFILE{axis} LIJN={line} BOOG=0"
+                ", of neem de lijn over zoals hij in zijn lengteprofiel getekend is: CIV_DESIGN_PROFILE{axis} LIJN={line} BOOG=0 (dat geeft hoogten die van de lijn zijn afgelezen, niet de ingevoerde punten)",
+                ", or take over the line as it is drawn in its long section: CIV_DESIGN_PROFILE{axis} LIJN={line} BOOG=0 (that gives heights read off the line, not the points that were typed)"
             )
         } else {
             String::new()
