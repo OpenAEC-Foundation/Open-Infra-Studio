@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -31,7 +31,7 @@ const TEXTS_WITH_THE_LAYERS: [&str; 2] = ["base", "set_name"];
 const EMPTY_IS_ZERO: [&str; 3] = ["load", "longer_left", "longer_right"];
 const TEXTS_OF_ONE_LINE: [&str; 9] = ["left", "right", "inside", "points", "load", "from", "to", "longer_left", "longer_right"];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct LineInDrawing {
     tab: Option<u64>,
     line: Handle,
@@ -109,6 +109,7 @@ pub(super) struct Form {
     inputs_of: Option<LineInDrawing>,
     pub inputs: Inputs,
     lines_in_order_of_use: Vec<(LineInDrawing, Inputs)>,
+    pointed_at: HashMap<LineInDrawing, String>,
     cleared: BTreeMap<&'static str, String>,
     pub line: Option<Handle>,
     pub selected: usize,
@@ -134,6 +135,7 @@ impl Default for Form {
             inputs_of: None,
             inputs: Inputs::default(),
             lines_in_order_of_use: Vec::new(),
+            pointed_at: HashMap::new(),
             cleared: BTreeMap::new(),
             line: None,
             selected: 0,
@@ -287,6 +289,9 @@ impl Form {
 
     pub fn choose(&mut self, chosen: LineInDrawing, across: bool, middle: String, pointed_at: Option<String>) {
         self.line = Some(chosen.line);
+        if let Some(station) = &pointed_at {
+            self.pointed_at.insert(chosen, station.clone());
+        }
         let mut station = pointed_at;
         if self.inputs_of != Some(chosen) {
             self.leave_line();
@@ -294,7 +299,7 @@ impl Form {
             let previous = self.lines_in_order_of_use.iter().rev().find(|(line, _)| line.tab == chosen.tab).map(|(_, inputs)| inputs);
             self.cleared.clear();
             self.inputs = match (earlier, previous) {
-                (Some(at), _) => self.lines_in_order_of_use.remove(at).1,
+                (Some(at), _) => Inputs { layers_taken_over: false, ..self.lines_in_order_of_use.remove(at).1 },
                 (None, Some(previous)) => {
                     self.cleared = previous.texts_of(&TEXTS_OF_ONE_LINE);
                     Inputs { across, ..Inputs::with_layers_of(previous) }
@@ -302,7 +307,7 @@ impl Form {
                 (None, None) => Inputs { across, ..Inputs::default() },
             };
             if earlier.is_none() {
-                station = station.or(Some(middle));
+                station = station.or_else(|| self.pointed_at.get(&chosen).cloned()).or(Some(middle));
             }
             self.selected = 0;
             self.inputs_of = Some(chosen);
