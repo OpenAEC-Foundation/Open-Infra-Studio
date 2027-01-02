@@ -4277,11 +4277,19 @@ pub fn bijwerken(opt: &super::CivielOptions, naam: Option<String>, w: Wijziging,
             return Err(tr("Geen vervangende rioolobjecten om te plaatsen.", "No replacement sewer entities to add.").into());
         }
         let mut profile = Out::default();
-        let old_profiles = if view.frames.is_empty() { Vec::new() } else { view.profiles };
-        let profiles = view.frames.into_iter().try_for_each(|frame| {
+        let places: Result<Vec<XY>, String> = view.frames.iter().map(|frame| frame.stands_at(&g.net.naam)).collect();
+        let (frames, old_profiles) = match places {
+            Ok(places) if !places.is_empty() => (view.frames.into_iter().zip(places).collect(), view.profiles),
+            Ok(_) => (Vec::new(), Vec::new()),
+            Err(why) => {
+                warnings.push(t!("het lengteprofiel is niet opnieuw getekend: {}", "the length profile was not drawn again: {}", why));
+                (Vec::new(), Vec::new())
+            }
+        };
+        let profiles = frames.into_iter().try_for_each(|(frame, place)| {
             let path = frame.path(&g.net, |name| g.net.putten.iter().position(|p| p.naam == name), &mut warnings)?;
             let whole = w.status.filter(|_| w.leiding.is_none() && w.put.is_none() && w.traject.is_none());
-            draw_profile(&ctx, &g.net, &path, &mut ground, exaggeration.or(frame.exaggeration), Some(frame.at), whole.or(frame.status), &mut profile).map(|_| ())
+            draw_profile(&ctx, &g.net, &path, &mut ground, exaggeration.or(frame.exaggeration), Some(place), whole.or(frame.status), &mut profile).map(|_| ())
         });
         if let Err(why) = profiles {
             skipped.push(not_updated(&g.net.naam, &why));
@@ -4560,12 +4568,28 @@ fn put_index(net: &Net, name: Option<&str>) -> Result<Option<usize>, String> {
 struct ProfileFrame {
     status: Option<nlcs::Status>,
     at: XY,
+    moved: Result<XY, XY>,
     van: String,
     naar: String,
     exaggeration: Option<f64>,
 }
 
 impl ProfileFrame {
+    fn stands_at(&self, naam: &str) -> Result<XY, String> {
+        match self.moved {
+            Ok([x, y]) => Ok([self.at[0] + x, self.at[1] + y]),
+            Err(place) => {
+                let [x, y] = bridge::from_drawing(place);
+                let route: String = [("VAN", &self.van), ("NAAR", &self.naar)].iter().filter(|(_, put)| !put.is_empty()).map(|(key, put)| format!(" {key}={}", api::quoted(put))).collect();
+                Err(t!(
+                    "het kader van het lengteprofiel van {} is verplaatst, maar de lijnen erin niet. Teken het opnieuw op de goede plaats: CIV_SEWER_PROFILE RIOOL={}{route} PLAATS={x:.3},{y:.3}",
+                    "the frame of the length profile of {} was moved, but the lines in it were not. Draw it again at the right place: CIV_SEWER_PROFILE RIOOL={}{route} PLAATS={x:.3},{y:.3}",
+                    naam, api::quoted(naam)
+                ))
+            }
+        }
+    }
+
     fn path(&self, net: &Net, endpoint: impl Fn(&str) -> Option<usize>, warnings: &mut Vec<String>) -> Result<Vec<usize>, String> {
         let (from, to) = (endpoint(&self.van), endpoint(&self.naar));
         let path = net.pad(from, to).or_else(|_| net.pad(None, None))?;
@@ -4602,6 +4626,7 @@ fn sewer_views(doc: &CadDocument) -> HashMap<String, SewerViews> {
                     view.frames.push(ProfileFrame {
                         status: status_of_layer(e),
                         at: [x, y],
+                        moved: super::as_profiel::moved_since_drawn(e, doc.model_space_entities().filter(|part| data_value(part, "rioolprofiel") == data_value(e, "rioolprofiel"))),
                         van: data_value(e, "van").unwrap_or_default(),
                         naar: data_value(e, "naar").unwrap_or_default(),
                         exaggeration: num(e, "overhoging").filter(|v| *v >= 1.0),
@@ -4615,7 +4640,9 @@ fn sewer_views(doc: &CadDocument) -> HashMap<String, SewerViews> {
 
 fn old_profile(doc: &CadDocument, naam: &str) -> (Vec<Handle>, Option<ProfileFrame>) {
     let mut view = sewer_views(doc).remove(naam).unwrap_or_default();
-    (view.profiles, view.frames.pop())
+    let where_drawn = view.frames.iter().rposition(|frame| frame.moved == Ok([0.0, 0.0]));
+    let frame = where_drawn.map(|i| view.frames.remove(i)).or_else(|| view.frames.pop());
+    (view.profiles, frame)
 }
 
 pub fn profiel(opt: &super::CivielOptions, naam: Option<String>, van: Option<String>, naar: Option<String>, at: Option<XY>, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -4632,7 +4659,10 @@ pub fn profiel(opt: &super::CivielOptions, naam: Option<String>, van: Option<Str
     let path = g.net.pad(from, to)?;
     progress(t!("Lengteprofiel {} …", "Length profile {} …", g.net.naam));
     let (old, place) = old_profile(&doc, &g.net.naam);
-    let at = at.or(place.map(|p| p.at));
+    let at = match at {
+        Some(at) => Some(at),
+        None => place.map(|p| p.stands_at(&g.net.naam)).transpose()?,
+    };
     let mut ground = Grond::new(&ctx, &Terrains::of(&doc), &g)?;
     let mut out = Out::default();
     let (at, len, _) = draw_profile(&ctx, &g.net, &path, &mut ground, None, at, None, &mut out)?;
