@@ -693,6 +693,7 @@ struct Made {
     claims: Vec<crate::sources::heights::Note>,
     gaps: String,
     counted_from: Option<XY>,
+    systems: Vec<(&'static str, String)>,
 }
 
 fn made(ctx: &Ctx, opt: &super::CivielOptions, source: TinSource, counted_from: Option<XY>, progress: &dyn Fn(String)) -> Result<Option<Made>, String> {
@@ -858,7 +859,13 @@ fn made(ctx: &Ctx, opt: &super::CivielOptions, source: TinSource, counted_from: 
     if tin.triangles.len() > MAX_TRIANGLES {
         return Err(tr_format!("{} driehoeken is te veel voor de tekening; kies een grotere puntafstand of een kleiner gebied", "{} triangles is too many for the drawing; choose a larger point spacing or a smaller area", tin.triangles.len()));
     }
-    Ok(Some(Made { tin, source, provider, vertical, max_edge: max_edge / ctx.f, form: stamp_form, placed, detail, notes, claims, gaps, counted_from }))
+    let systems = if sel.is_empty() { Vec::new() } else {
+        let [left, bottom, ..] = tin.extent();
+        let surfaces = doc.model_space_entities().any(|e| !matches!(e, EntityType::Point(_)) && sel.contains(&e.common().handle) && super::herkomst::states_its_system(e));
+        let whole = surfaces.then(|| super::document(&["punten", "tin"], &[])).transpose()?;
+        super::herkomst::made_from(ctx, whole.as_ref().unwrap_or(&doc), &sel, [left, bottom])
+    };
+    Ok(Some(Made { tin, source, provider, vertical, max_edge: max_edge / ctx.f, form: stamp_form, placed, detail, notes, claims, gaps, counted_from, systems }))
 }
 
 fn draw_made(ctx: &Ctx, opt: &super::CivielOptions, all: Vec<Made>, detail: Option<crate::sources::detail::Detail>, choice: &super::levering::Choice, progress: &dyn Fn(String)) -> Result<String, String> {
@@ -872,6 +879,7 @@ fn draw_made(ctx: &Ctx, opt: &super::CivielOptions, all: Vec<Made>, detail: Opti
     let mut drawings = Vec::with_capacity(all.len());
     for (i, (made, name)) in all.iter().zip(&names).enumerate() {
         let mut stamp = placement.stamp(i);
+        stamp.extend(made.systems.iter().cloned());
         stamp.extend(made.form.clone().map(|form| (FORM, form)));
         stamp.extend(made.placed.iter().flat_map(|placed| placed.pairs()));
         if !made.claims.is_empty() {

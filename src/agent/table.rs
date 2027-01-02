@@ -418,6 +418,7 @@ const LISTED_KINDS: Arg = k("kinds", "KINDS", Ty::Text, "Only these kinds of thi
 const FEATURE_LINE: Arg = k("line", "KANTLIJN", Ty::Handle, "Handle of the feature line; empty: the selection");
 
 const FILE_CRS: Arg = w("crs", Ty::Text, "EPSG:code of the file, when what the file states is missing or wrong; the project's own code takes the numbers as they stand");
+const MOVED_INTO: Arg = k("moved_into", "STELSEL", Ty::Text, "EPSG:code of the project: confirms that parts moved after a LandXML import now lie in it, so the file states it; only for moved parts");
 const EXPORT_FILE: Arg = k("path", "BESTAND", Ty::Path, "Output file; empty: beside the drawing");
 
 pub static COMMANDS: &[Cmd] = &[
@@ -696,7 +697,7 @@ pub static COMMANDS: &[Cmd] = &[
         doc: "Declare the vertical datum on selected survey points or complete terrains with their boundaries. No elevation conversion. Confirm a correction with the previous name.",
         args: &[req(k("datum", "DATUM", Ty::Datum, "Verified vertical datum")), k("previous", "VAN", Ty::Datum, "Expected current name when correcting a declaration"), k("unlock", "ONTGRENDEL", Ty::Bool, "Temporarily unlock affected layers for this edit (default false)")],
     },
-    Cmd { name: "CIV_IFC", doc: "Export the drawing as IFC 4.3 (IFC4X3_ADD2), beside it as <drawing>_IFC4X3.ifc or to path: every object becomes its IFC class from its NLCS layer and object data, axes become IfcAlignments, georeferenced from the project location. Answers with the counts per IFC class.", args: &[EXPORT_FILE, f("selection", "SELECTIE", "Only the selection"), k("texts", "TEKST", Ty::Bool, "Include texts (default true)")] },
+    Cmd { name: "CIV_IFC", doc: "Export the drawing as IFC 4.3 (IFC4X3_ADD2), beside it as <drawing>_IFC4X3.ifc or to path: every object becomes its IFC class from its NLCS layer and object data, axes become IfcAlignments, georeferenced from the project location. Answers with the counts per IFC class.", args: &[EXPORT_FILE, f("selection", "SELECTIE", "Only the selection"), k("texts", "TEKST", Ty::Bool, "Include texts (default true)"), MOVED_INTO] },
     Cmd {
         name: "CIV_COMPARE",
         doc: "Compare the open drawing with another version of it (a drawing, or a GWSW file that came back), object by object by identity (oi.id): new, changed (in words: field old → new, moved 3.00 m), followed (only computed levels, lengths or a shape that follows another object) and removed. Plain CAD entities are only counted. Draws an overlay on OI-COMPARE layers (replaced by the next run) and writes <drawing>_vergelijking.csv. Answers with the counts and the rows. The open drawing is not changed.",
@@ -711,10 +712,10 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd { name: "CIV_POINTS_EXPORT", doc: "Export the drawing's points (or the selection) to a point file.", args: &[k("path", "PAD", Ty::Path, "Output file"), k("format", "FORMAAT", Ty::Choice(&["AUTO", "PNEZD", "PENZD", "NEZD", "ENZD"]), "File layout")] },
     Cmd {
         name: "CIV_LANDXML",
-        doc: "Import LandXML: points, surfaces (TIN) and alignments (lines, curves, spirals). Where existing ground overlaps, the one on top gives the height: by default a survey lies above a model and the later survey date (else the later import) on top. The result lists each overlap, which lies on top and how to change it. It also names what was not read (an alignment's design profile and station equations, a surface with a doubtful point) and voids that triangles still cover.",
+        doc: "Import LandXML: points, surfaces (TIN) and alignments (lines, curves, spirals) with their design profile. Where existing ground overlaps, the one on top gives the height: by default a survey lies above a model and the later survey date (else the later import) on top. The result lists each overlap, which lies on top and how to change it. It also names what was not read (an alignment's station equations, circular and unsymmetrical vertical curves, a surface with a doubtful point) and voids that triangles still cover.",
         args: &[req(w("path", Ty::Path, "LandXML file")), FILE_CRS, REPLACES, ABOVE, BELOW, k("design", "ONTWERP", Ty::Text, "Surfaces of the file (names, several with ;) to read as a design (status N)")],
     },
-    Cmd { name: "CIV_LANDXML_EXPORT", doc: "Export LandXML 1.2: survey points, TINs (existing and design), alignments with ground and design profile, corridor feature lines.", args: &[EXPORT_FILE, or(k("all", "ALLES", Ty::Bool, "Everything (default); false: only the selected objects, and with nothing selected everything"), "ALLES=ja")] },
+    Cmd { name: "CIV_LANDXML_EXPORT", doc: "Export LandXML 1.2: survey points, TINs (existing and design), alignments with ground and design profile, corridor feature lines.", args: &[EXPORT_FILE, or(k("all", "ALLES", Ty::Bool, "Everything (default); false: only the selected objects, and with nothing selected everything"), "ALLES=ja"), MOVED_INTO] },
     Cmd {
         name: "CIV_TIN",
         doc: "Make a terrain (TIN, 3D faces on OG-TRIANGULATIE) from AHN in the project area, the survey points, the selection, a point cloud or a layer. status N makes a design surface.",

@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 
 use super::as_profiel::{Alignment, Pvi, Seg};
+use super::herkomst::{drawn_axis, unresolved, Supplied};
 use super::landmeten::SurveyPoint;
 use super::terrein::{Tin, P3};
 use super::{data_value, Ctx, Maaiveld};
@@ -30,43 +31,14 @@ impl Crs {
 }
 
 pub(super) const SOURCE_ID: &str = "oi.landxml.v1.id";
-const SUPPLIED_IN: &str = "oi.plan.v1.system";
-const PUT_AT: &str = "oi.plan.v1.at";
-
-pub(super) fn supplied_in(system: &str, at: XY) -> [(&'static str, String); 2] {
-    [(SUPPLIED_IN, system.to_owned()), (PUT_AT, format!("{} {}", at[0], at[1]))]
+pub(super) fn owns_its_id(e: &EntityType, axes: &[EntityType], drawn: &[Handle]) -> bool {
+    let id = crate::object_data::value(e, SOURCE_ID);
+    let same: Vec<Handle> = axes.iter().filter(|other| crate::object_data::value(other, SOURCE_ID) == id).map(|other| other.common().handle).collect();
+    first_or_drawn(e.common().handle, &same, drawn)
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Supplied {
-    pub system: String,
-    pub points: usize,
-    pub surfaces: Vec<String>,
-    pub axes: Vec<String>,
-    pub at: Vec<XY>,
-}
-
-impl Supplied {
-    pub fn stays_when_read_again(&self) -> bool {
-        self.points > 0 || !self.surfaces.is_empty()
-    }
-
-    pub fn names(&self) -> Vec<String> {
-        let points = (self.points > 0).then(|| match self.points {
-            1 => tr("1 punt", "1 point").to_owned(),
-            n => crate::lang::tr_format!("{n} punten", "{n} points"),
-        });
-        let axes = self.axes.iter().map(|name| format!("{} {name}", tr("as", "alignment")));
-        let surfaces = self.surfaces.iter().map(|name| format!("{} {name}", tr("oppervlak", "surface")));
-        axes.chain(surfaces).chain(points).collect()
-    }
-}
-
-fn system_while_unmoved(e: &EntityType, now: XY, f: f64) -> Option<&str> {
-    const MILLIMETRES: f64 = 0.002;
-    let system = crate::object_data::value(e, SUPPLIED_IN)?;
-    let put: Vec<f64> = crate::object_data::value(e, PUT_AT)?.split(' ').filter_map(|v| v.parse().ok()).collect();
-    matches!(put.as_slice(), [x, y] if (x - now[0]).hypot(y - now[1]) <= MILLIMETRES * f).then_some(system)
+fn first_or_drawn(axis: Handle, same: &[Handle], drawn: &[Handle]) -> bool {
+    drawn.contains(&axis) || !same.iter().any(|other| drawn.contains(other)) && same.first() == Some(&axis)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -188,12 +160,11 @@ pub struct Model {
 }
 
 impl Model {
-    fn supplied_part(&mut self, system: &str) -> &mut Supplied {
-        let i = self.supplied.iter().position(|part| part.system == system).unwrap_or_else(|| {
-            self.supplied.push(Supplied { system: system.to_owned(), points: 0, surfaces: Vec::new(), axes: Vec::new(), at: Vec::new() });
-            self.supplied.len() - 1
+    fn warn(&mut self, warning: String) {
+        self.ground_warning = Some(match self.ground_warning.take() {
+            Some(said) => format!("{said}. {warning}"),
+            None => warning,
         });
-        &mut self.supplied[i]
     }
 
     pub fn is_empty(&self) -> bool {
@@ -324,11 +295,6 @@ pub fn gather_from(
             if point.height_drawing(f).is_some() {
                 model.height_references.include(e);
             }
-            if let Some(system) = system_while_unmoved(e, point.xy, f) {
-                let part = model.supplied_part(system);
-                part.points += 1;
-                part.at.push(ctx.metric_at(point.xy).metres());
-            }
             Some(e.common().handle)
         })
         .collect();
@@ -338,6 +304,8 @@ pub fn gather_from(
             [p.e, p.n] = ctx.metric([p.e, p.n]).metres();
         }
     }
+
+    let mut exported = survey;
 
     progress(tr("Oppervlakken lezen…", "Reading surfaces…").into());
     let terrains = super::terrein::TerrainGroups::new(doc);
@@ -357,7 +325,6 @@ pub fn gather_from(
     let mut taken = HashSet::new();
     let mut surface_handles: Vec<Vec<Handle>> = Vec::new();
     let mut surface_axes: Vec<Option<Handle>> = Vec::new();
-    let mut surface_systems: Vec<Option<(&str, [XY; 2])>> = Vec::new();
     let mut unnamed = 0;
     for (status, _, handles, first) in &groups {
         let faces = handles.iter().filter_map(|h| doc.get_entity(*h)).flat_map(super::terrein::triangles_of).collect::<Vec<_>>();
@@ -380,8 +347,6 @@ pub fn gather_from(
                 delivered: data_value(first, super::levering::DELIVERED),
             },
         });
-        let [left, bottom, right, top] = tin.extent();
-        surface_systems.push(system_while_unmoved(first, [left, bottom], f).map(|system| (system, [[left, bottom], [right, top]])));
         surface_handles.push(handles.clone());
         let drawn_here = index.iter().any(|(_, _, drawn)| drawn.iter().any(|h| handles.contains(h)));
         surface_axes.push(data_value(first, "as_handle").filter(|_| drawn_here).and_then(|h| super::api::parse_handle(&h).ok()));
@@ -390,20 +355,23 @@ pub fn gather_from(
     let mut taken = HashSet::new();
     let mut axes_drawing: HashMap<String, Alignment> = HashMap::new();
     let mut axes_by_handle: HashMap<Handle, (Alignment, Option<String>)> = HashMap::new();
+    let drawn_axes: Vec<Handle> = index.iter().filter(|(kind, _, _)| kind == "as").flat_map(|(_, _, drawn)| drawn.iter().copied()).collect();
+    let mut with_id: HashMap<String, Vec<Handle>> = HashMap::new();
+    for e in doc.model_space_entities() {
+        if let Some(id) = data_value(e, SOURCE_ID) {
+            with_id.entry(id).or_default().push(e.common().handle);
+        }
+    }
+    let mut ids_written = HashSet::new();
     let has_b_tin = model.surfaces.iter().any(|s| s.status == 'B');
     for e in doc.model_space_entities() {
-        if !matches!(e, EntityType::LwPolyline(_)) || !e.common().layer.contains("-AM-AS-") {
-            continue;
-        }
-        if data_value(e, "as").is_none() || ["ontwerpprofiel", "verschuiving_m", "lengteprofiel", "corridor"].iter().any(|k| data_value(e, k).is_some()) {
-            continue;
-        }
-        let Some(al) = Alignment::from_entity(e) else { continue };
+        let Some(al) = drawn_axis(e) else { continue };
         axes_drawing.entry(al.name.clone()).or_insert_with(|| al.clone());
         axes_by_handle.insert(e.common().handle, (al.clone(), None));
         if !scope.wants([&e.common().handle]) {
             continue;
         }
+        exported.insert(e.common().handle);
         let raw = if al.name.is_empty() { "As".to_string() } else { al.name.clone() };
         let name = unique(&raw, &mut taken);
         axes_by_handle.insert(e.common().handle, (al.clone(), Some(name.clone())));
@@ -430,7 +398,7 @@ pub fn gather_from(
                 if let Err(why) = g.confirm() {
                     pts.clear();
                     let warning = format!("{} {name}: {why}", tr("Maaiveldprofiel weggelaten bij", "Ground profile omitted for"));
-                    model.ground_warning = Some(match model.ground_warning.take() { Some(w) => format!("{w}. {warning}"), None => warning });
+                    model.warn(warning);
                 }
                 if pts.len() >= 2 {
                     model.height_references.add(g.reference());
@@ -438,21 +406,21 @@ pub fn gather_from(
                 }
             }
         }
-        let segs = || al.segs.iter().map(|s| seg_to_project(ctx, s));
-        if let Some(system) = al.segs.first().and_then(|first| system_while_unmoved(e, first.at(0.0).0, f)) {
-            let part = model.supplied_part(system);
-            part.axes.push(name.clone());
-            part.at.extend(segs().flat_map(|s| [s.at(0.0).0, s.at(s.length()).0]));
-        }
-        let design = super::corridor::profile_of(doc, e.common().handle, &al.name).unwrap_or_else(|why| {
-            model.ground_warning = Some(match model.ground_warning.take() { Some(said) => format!("{said}. {why}"), None => why });
-            None
+        let design = super::as_profiel::design_line(doc, e.common().handle, &al.name).and_then(|line| match super::as_profiel::design_of(line) {
+            Ok(pvis) => {
+                model.height_references.add(super::as_profiel::heights_of_design(line));
+                Some(pvis)
+            }
+            Err(why) => {
+                model.warn(why);
+                None
+            }
         });
         model.axes.push(Axis {
-            id: data_value(e, SOURCE_ID).filter(|_| name == raw),
+            id: data_value(e, SOURCE_ID).filter(|id| first_or_drawn(e.common().handle, &with_id[id], &drawn_axes) && ids_written.insert(id.clone())),
             name,
             start: al.start,
-            segs: segs().collect(),
+            segs: al.segs.iter().map(|s| seg_to_project(ctx, s)).collect(),
             ground: profile,
             design,
         });
@@ -479,9 +447,10 @@ pub fn gather_from(
         if let Some(i) = surface {
             mine.extend(surface_handles[i].iter());
         }
-        if !scope.wants(mine) {
+        if !scope.wants(mine.iter().copied()) {
             continue;
         }
+        exported.extend(mine);
         let lines: Vec<&EntityType> = handles.iter().filter_map(|h| doc.get_entity(*h)).filter(|e| matches!(e, EntityType::Polyline3D(_))).collect();
         let axis_line = lines.iter().find(|e| data_value(e, "corridor").is_some());
         let mesh = surface.and_then(|i| surface_handles[i].first()).and_then(|h| doc.get_entity(*h));
@@ -540,11 +509,7 @@ pub fn gather_from(
             if let Some(first) = surface_handles[i].first().and_then(|h| doc.get_entity(*h)) {
                 model.height_references.include(first);
             }
-            if let Some((system, corners)) = surface_systems[i] {
-                let part = model.supplied_part(system);
-                part.surfaces.push(s.name.clone());
-                part.at.extend(corners.map(|p| ctx.metric_at(p).metres()));
-            }
+            exported.extend(&surface_handles[i]);
             new_index[i] = Some(keep.len());
             keep.push(s);
         }
@@ -553,15 +518,13 @@ pub fn gather_from(
     for c in model.corridors.iter_mut() {
         c.surface = c.surface.and_then(|i| new_index[i]);
     }
-    if model.axes.iter().any(|a| a.design.is_some()) || model.corridors.iter().any(|c| !c.lines.is_empty()) {
+    if model.corridors.iter().any(|c| !c.lines.is_empty()) {
         model.height_references.add(super::heights::HeightReference::as_ground());
     }
 
-    if let Some(site) = &ctx.site {
-        model.supplied.retain(|part| !super::landxml::stands_in_the_project_system(part, site));
-        if !model.supplied.is_empty() {
-            model.crs = None;
-        }
+    model.supplied = unresolved(doc, ctx.site.as_ref(), f, &|h| exported.contains(&h));
+    if !model.supplied.is_empty() {
+        model.crs = None;
     }
 
     Ok(model)

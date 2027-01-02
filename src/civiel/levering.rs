@@ -320,6 +320,10 @@ impl Deliveries {
     }
 
     pub(crate) fn holds(&self, status: crate::nlcs::Status, source: &str, name: Option<&str>, tin: &Tin) -> bool {
+        self.standing(status, source, name, tin).is_some()
+    }
+
+    pub(crate) fn standing(&self, status: crate::nlcs::Status, source: &str, name: Option<&str>, tin: &Tin) -> Option<&Delivery> {
         let triangles = |tin: &Tin| -> HashSet<[[i64; 3]; 3]> {
             (0..tin.triangles.len()).map(|t| {
                 let mut corners = tin.corners(t).map(|p| p.map(|v| (v * 1e4).round() as i64));
@@ -328,7 +332,7 @@ impl Deliveries {
             }).collect()
         };
         let wanted = triangles(tin);
-        self.all.iter().filter(|d| !d.superseded() && status.code().starts_with(d.status)).any(|d| {
+        self.all.iter().filter(|d| !d.superseded() && status.code().starts_with(d.status)).find(|d| {
             d.source == source && name.is_none_or(|name| d.name == name) && d.tin.triangles.len() == tin.triangles.len() && triangles(&d.tin) == wanted
         })
     }

@@ -6,7 +6,7 @@ The Civiel tab reads LandXML (points, surfaces, alignments). `CIV_LANDXML_EXPORT
 
 | Command | Arguments | Writes |
 |---|---|---|
-| `CIV_LANDXML_EXPORT` | `[BESTAND=<path>]` (or a path as a word), `[ALLES]`, `[ID=<name>]` | LandXML 1.2 |
+| `CIV_LANDXML_EXPORT` | `[BESTAND=<path>]` (or a path as a word), `[ALLES]`, `[STELSEL=<project system>]`, `[ID=<name>]` | LandXML 1.2 |
 
 - **Ribbon:** Civiel → Points (Punten) → **LandXML export**, beside the LandXML import.
 - **What goes out:** with a selection, only the objects that have an entity in it (an alignment, a TIN mesh, survey points, a corridor line). Without a selection, or with `ALLES`, everything except a [replaced survey](#a-survey-revision).
@@ -356,6 +356,21 @@ as they stand:
 CIV_LANDXML r1.xml EPSG:28992
 ```
 
+Read before the project location is set, the numbers stay as the file has
+them, and every point, surface and alignment remembers that system. A
+terrain made from them remembers it too, of each file when there are
+several. While one of them is not in the project's system,
+`CIV_LANDXML_EXPORT` and `CIV_IFC` state no coordinate system and name the
+parts. A part you moved after the import, or a copy put elsewhere, is named
+as moved. Check where it lies, and say that it is right now:
+
+```
+CIV_LANDXML_EXPORT ALLES STELSEL=EPSG:28992
+```
+
+This takes only the project's own system, only for moved parts, and only
+for that one export.
+
 Say where a new delivery goes when you read it:
 
 ```
@@ -673,7 +688,7 @@ target/e2e-uitwisseling/venv/bin/python tests/e2e/uitwisseling_check.py --landxm
 
 - **No spirals yet:** they come with `Seg::Spiral` (see above).
 - **No cross sections, superelevation or assembly in LandXML:** the corridor goes out as its surface (with breaklines) and feature lines.
-- **The reader** (`CIV_LANDXML`) does not read profiles back; the round trip compares points, surfaces and alignments.
+- **The reader** (`CIV_LANDXML`) reads points, surfaces, alignments and the design profile of an alignment. It names what it leaves out: ground profiles, a second design profile, and circular and unsymmetrical vertical curves.
 - **Pavement build-up (IFC):** the assemblies have no layer thicknesses, so the pavement and shoulders are surfaces (the top), not solids. The fill body under them is a solid.
 - **Ground under the corridor (IFC):** taken at the corners of the design triangles; ground relief within one triangle is not followed. That is why the IFC volumes differ a little from the corridor's section volumes.
 
