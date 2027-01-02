@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use ocs_plugin_api::host::codec::entities::hatch::PolylineEdge;
@@ -89,8 +90,9 @@ fn drawing() -> CadDocument {
 }
 
 fn temp(name: &str) -> PathBuf {
-    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    std::env::temp_dir().join(format!("oi-roundtrip-{}-{nonce}-{name}", std::process::id()))
+    static FILES: AtomicU64 = AtomicU64::new(0);
+    let number = FILES.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("oi-roundtrip-{}-{number}-{name}", std::process::id()))
 }
 
 fn export(doc: &CadDocument, ext: &str) -> PathBuf {
