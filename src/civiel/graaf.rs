@@ -376,12 +376,13 @@ pub fn update(opt: &CivielOptions, given: &[String], only_check: bool, progress:
     let sections: Vec<usize> = (0..products.len()).filter(|i| products[*i].soort == "lengteprofiel" && axis_of(*i).is_some()).collect();
     let mut beside_their_design = Vec::new();
     let mut design_stays = Vec::new();
+    let mut design_edited_in = Vec::new();
     if !sections.is_empty() {
         let drawn = super::document(&["lengteprofiel", "ontwerpprofiel"], &named)?;
         for i in sections {
             let Some((al, axis, _)) = axis_of(i) else { continue };
             match super::as_profiel::section_stands(&drawn, axis, &al.name) {
-                SectionStands::Whole => {}
+                SectionStands::Whole { design_edited } => design_edited_in.extend(design_edited.then_some(i)),
                 SectionStands::Broken(why) => {
                     design_stays.push(i);
                     rest.push_str(&trf!(" Let op: {why}.", " Note: {why}."));
@@ -444,7 +445,7 @@ pub fn update(opt: &CivielOptions, given: &[String], only_check: bool, progress:
         let mut in_their_section = String::new();
         for &i in beside_their_design.iter().filter(|i| state[**i].is_none()) {
             let Some((al, axis, _)) = axis_of(i) else { continue };
-            in_their_section.push_str(&trf!(" Lengteprofiel van {}:{}", " Long section of {}:{}", al.name, super::as_profiel::bring_design_into_section(&options[i], &al, axis)?));
+            in_their_section.push_str(&trf!(" Lengteprofiel van {}:{}", " Long section of {}:{}", al.name, super::as_profiel::bring_design_into_section(&options[i], &al, axis, false)?));
         }
         if order.is_empty() {
             return Ok(format!("{total} {}{in_their_section}{rest}", tr("producten, alle actueel.", "products, all up to date.")));
@@ -454,7 +455,7 @@ pub fn update(opt: &CivielOptions, given: &[String], only_check: bool, progress:
         let mut done = Vec::new();
         for (i, mut said) in which.iter().zip(written) {
             if let Some((al, axis, _)) = axis_of(*i).filter(|_| products[*i].soort == "lengteprofiel" && !design_stays.contains(i)) {
-                said.push_str(&super::as_profiel::bring_design_into_section(&options[*i], &al, axis)?);
+                said.push_str(&super::as_profiel::bring_design_into_section(&options[*i], &al, axis, design_edited_in.contains(i))?);
             }
             done.push(format!("{} {}: {said}", products[*i].soort, products[*i].as_handle));
         }

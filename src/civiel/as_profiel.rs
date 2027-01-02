@@ -1959,10 +1959,11 @@ pub fn length_profile(opt: &super::CivielOptions, handle: Option<Handle>, at: Op
     let terrains = Terrains::of(&drawing.doc);
     let (al, axis_h) = (line.0.clone(), line.1);
     let prepared = prepare_length_profile(opt, &drawing, &terrains, line, at, progress)?;
+    let edited = design_was_edited(&super::document(&["lengteprofiel", "ontwerpprofiel"], &[axis_h])?, axis_h, &al.name);
     let title = prepared.title.clone();
     crate::bridge::with_import_undo(&title, || {
         let mut said = prepared.write(&terrains)?;
-        said.push_str(&bring_design_into_section(opt, &al, axis_h)?);
+        said.push_str(&bring_design_into_section(opt, &al, axis_h, edited)?);
         Ok(said)
     })
 }
@@ -2631,29 +2632,38 @@ pub(crate) fn heights_of_design(line: &EntityType) -> super::heights::HeightRefe
     if reference.known() { reference } else { super::heights::HeightReference::as_ground() }
 }
 
-fn changed_by_hand(line: &EntityType, pvis: &[Pvi], unit: f64) -> bool {
+fn changed_by_hand(line: &EntityType, pvis: &[Pvi], unit: f64, section_exaggeration: Option<f64>) -> bool {
     const SLACK_M: f64 = 0.005;
-    const STEEPEST_DRAWN_AT: f64 = 100.0;
+    const LEVEL_M: f64 = 1e-5;
+    const NEARLY_LEVEL_M: f64 = 0.05;
+    let EntityType::LwPolyline(drawn) = line else { return true };
+    let Some(first) = drawn.vertices.first().map(|v| v.location) else { return true };
+    let along = |x: f64| pvis[0].s + (x - first.x) / unit;
+    let steepest = drawn.vertices.iter().map(|v| ((v.location.y - first.y) / unit, design_z(pvis, along(v.location.x)) - pvis[0].z)).max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()));
+    let (own_exaggeration, height) = steepest.filter(|(_, dz)| dz.abs() > LEVEL_M).map_or((1.0, 0.0), |(dy, dz)| (dy / dz, dz.abs()));
+    let from_its_first_point = Graph { x_nul: first.x - pvis[0].s * unit, y_basis: first.y, basis: pvis[0].z, v: own_exaggeration, f: unit, start: 0.0 };
+    let exaggeration = section_exaggeration.unwrap_or(if height > NEARLY_LEVEL_M { own_exaggeration } else { 1.0 }).max(1.0);
+    own_exaggeration <= 0.0 || strays(line, pvis, &from_its_first_point, SLACK_M, SLACK_M * exaggeration)
+}
+
+fn strays(line: &EntityType, pvis: &[Pvi], place: &Graph, slack_along: f64, slack_on_paper: f64) -> bool {
     let EntityType::LwPolyline(line) = line else { return true };
     let (Some(first), Some(last), Some(end)) = (line.vertices.first(), line.vertices.last(), pvis.last()) else { return true };
-    let along = |x: f64| pvis[0].s + (x - first.location.x) / unit;
-    let goes_back = line.vertices.windows(2).any(|pair| pair[1].location.x < pair[0].location.x - SLACK_M * unit);
+    let along = |x: f64| (x - place.x_nul) / place.f;
+    let goes_back = line.vertices.windows(2).any(|pair| pair[1].location.x < pair[0].location.x - slack_along * place.f);
     let bent = line.vertices.iter().any(|v| v.bulge.abs() > 1e-9);
-    if goes_back || bent || (along(last.location.x) - end.s).abs() > SLACK_M {
+    let other_ends = [(first, pvis[0].s), (last, end.s)].iter().any(|(v, s)| (along(v.location.x) - s).abs() > slack_along);
+    if goes_back || bent || other_ends {
         return true;
     }
-    let mut drawn: Vec<(f64, f64)> = line.vertices.iter().map(|v| ((v.location.y - first.location.y) / unit, design_z(pvis, along(v.location.x)) - pvis[0].z)).collect();
-    let steepest = drawn.iter().max_by(|a, b| a.1.abs().total_cmp(&b.1.abs())).filter(|(_, dz)| dz.abs() > SLACK_M);
-    let Some(exaggeration) = steepest.map(|(dy, dz)| dy / dz) else {
-        return drawn.iter().any(|(dy, _)| dy.abs() > SLACK_M * STEEPEST_DRAWN_AT);
-    };
     let drawn_at = |s: f64| line.vertices.windows(2).map(|pair| [pair[0].location, pair[1].location]).find(|[_, b]| along(b.x) >= s).map(|[a, b]| {
         let (from, to) = (along(a.x), along(b.x));
         let share = if to > from { ((s - from) / (to - from)).clamp(0.0, 1.0) } else { 1.0 };
-        ((a.y + (b.y - a.y) * share - first.location.y) / unit, design_z(pvis, s) - pvis[0].z)
+        (s, a.y + (b.y - a.y) * share)
     });
-    drawn.extend(pvis.iter().flat_map(|p| [p.s - p.l / 2.0, p.s + p.l / 2.0]).filter_map(drawn_at));
-    exaggeration <= 0.0 || drawn.iter().any(|(dy, dz)| (dy - exaggeration * dz).abs() > SLACK_M * exaggeration.max(1.0))
+    let vertices = line.vertices.iter().map(|v| (along(v.location.x), v.location.y));
+    let bends = pvis.iter().flat_map(|p| [p.s - p.l / 2.0, p.s + p.l / 2.0]).filter_map(drawn_at);
+    vertices.chain(bends).any(|(s, y)| (y - place.to(s, design_z(pvis, s))[1]).abs() > slack_on_paper * place.f)
 }
 
 fn kept_as_changed_by_hand(line: &EntityType, has_long_section: bool) -> String {
@@ -3040,6 +3050,11 @@ impl Graph {
         let at = self.to(pvis[0].s, pvis[0].z);
         (first.location.x - at[0]).hypot(first.location.y - at[1]) < 1e-3 * self.f
     }
+
+    fn holds_all_of(&self, line: &EntityType, pvis: &[Pvi]) -> bool {
+        const STORED_TO_M: f64 = 1e-3;
+        !strays(line, pvis, self, STORED_TO_M, STORED_TO_M * self.v)
+    }
 }
 
 struct ProfiledAxis {
@@ -3065,7 +3080,7 @@ pub(super) fn supply_design(ctx: &Ctx, doc: &CadDocument, axis: Handle, (al, was
     let frame = section_of(&doc, axis, &al.name);
     if let Some((line, there)) = &here {
         let came_from_a_file = as_supplied(line);
-        if came_from_a_file && changed_by_hand(line, there, ctx.f) {
+        if came_from_a_file && changed_by_hand(line, there, ctx.f, frame.and_then(exaggeration_of)) {
             return Ok(SuppliedDesign::ChangedByHandKept(kept_as_changed_by_hand(line, frame.is_some())));
         }
         let heights_alike = !heights.known() || super::heights::HeightReference::from_object(line) == *heights;
@@ -3099,7 +3114,18 @@ enum DesignStands<'a> {
     Unusable(String),
 }
 
-fn design_stands<'a>(doc: &'a CadDocument, axis: Handle, name: &str) -> Result<DesignStands<'a>, String> {
+fn exaggeration_of(frame: &EntityType) -> Option<f64> {
+    data_f64(frame, "overhoging")
+}
+
+fn design_was_edited(doc: &CadDocument, axis: Handle, name: &str) -> bool {
+    let Some((line, pvis)) = design_line(doc, axis, name).and_then(|line| Some((line, design_of(line).ok()?))) else { return false };
+    let frame = section_of(doc, axis, name);
+    let unit = frame.and_then(|frame| data_f64(frame, "eenheid")).unwrap_or_else(|| crate::bridge::target().map_or(1.0, |t| t.unit_factor));
+    changed_by_hand(line, &pvis, unit, frame.and_then(exaggeration_of))
+}
+
+fn design_stands<'a>(doc: &'a CadDocument, axis: Handle, name: &str, edited: bool) -> Result<DesignStands<'a>, String> {
     let Some(line) = design_line(doc, axis, name) else { return Ok(DesignStands::InItsSection) };
     let pvis = match design_of(line) {
         Ok(pvis) => pvis,
@@ -3109,10 +3135,10 @@ fn design_stands<'a>(doc: &'a CadDocument, axis: Handle, name: &str) -> Result<D
     let place = Graph::of(frame)?;
     Ok(if place.holds(line, &pvis) {
         DesignStands::InItsSection
-    } else if changed_by_hand(line, &pvis, place.f) {
+    } else if edited {
         DesignStands::Unusable(kept_as_changed_by_hand(line, true))
     } else {
-        let left_behind = Graph::as_drawn(frame).is_ok_and(|was| was.holds(line, &pvis));
+        let left_behind = Graph::as_drawn(frame).is_ok_and(|was| was.holds_all_of(line, &pvis));
         let moved_itself = (!left_behind).then(|| how_to_go_on_with(line, name, frame, &place));
         DesignStands::Outside { line, pvis, place, moved_itself }
     })
@@ -3137,7 +3163,7 @@ fn how_to_go_on_with(line: &EntityType, name: &str, frame: &EntityType, place: &
 }
 
 pub(super) enum SectionStands {
-    Whole,
+    Whole { design_edited: bool },
     BesideItsDesign,
     Broken(String),
 }
@@ -3146,16 +3172,17 @@ pub(super) fn section_stands(doc: &CadDocument, axis: Handle, name: &str) -> Sec
     if let Some(why) = section_of(doc, axis, name).and_then(|frame| section_moved(frame).err()) {
         return SectionStands::Broken(why);
     }
-    match design_stands(doc, axis, name) {
-        Ok(DesignStands::InItsSection) => SectionStands::Whole,
+    let design_edited = design_was_edited(doc, axis, name);
+    match design_stands(doc, axis, name, design_edited) {
+        Ok(DesignStands::InItsSection) => SectionStands::Whole { design_edited },
         Ok(DesignStands::Outside { moved_itself: None, .. }) => SectionStands::BesideItsDesign,
         Ok(DesignStands::Outside { moved_itself: Some(why), .. } | DesignStands::Unusable(why)) | Err(why) => SectionStands::Broken(why),
     }
 }
 
-pub(super) fn bring_design_into_section(opt: &super::CivielOptions, al: &Alignment, axis: Handle) -> Result<String, String> {
+pub(super) fn bring_design_into_section(opt: &super::CivielOptions, al: &Alignment, axis: Handle, edited: bool) -> Result<String, String> {
     let doc = super::document(&["lengteprofiel", "ontwerpprofiel"], &[axis])?;
-    let (line, pvis, place) = match design_stands(&doc, axis, &al.name)? {
+    let (line, pvis, place) = match design_stands(&doc, axis, &al.name, edited)? {
         DesignStands::InItsSection => return Ok(String::new()),
         DesignStands::Unusable(why) => return Ok(tr_format!(" Zonder ontwerpprofiel: {why}.", " Without the design profile: {why}.")),
         DesignStands::Outside { line, pvis, place, .. } => (line, pvis, place),
