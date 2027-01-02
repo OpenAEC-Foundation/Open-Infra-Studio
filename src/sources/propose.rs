@@ -24,19 +24,19 @@ const IN_MORE_LANGUAGES: &[(&str, &[&str])] = &[
 ];
 
 const MATERIALS_IN_MORE_WORDS: &[(&str, &[&str])] = &[
-    ("concrete", &["béton non armé", "non-reinforced concrete"]),
+    ("concrete", &["non-reinforced concrete"]),
     ("reinforced_concrete", &["Stahlbeton", "béton armé"]),
     ("vitrified_clay", &["stoneware", "Steinzeug", "grès"]),
     ("pvc", &["UPVC", "polyvinyl chloride", "polyvinylchloride", "Polyvinylchlorid", "polychlorure de vinyle"]),
     ("pe", &["polyethylene", "polyethyleen", "polyetheen", "Polyethylen", "Hartpolyethylen", "HDPE", "MDPE", "LDPE", "PEHD", "PEBD"]),
     ("pp", &["polypropylene", "polypropyleen", "polypropeen", "Polypropylen"]),
-    ("grp", &["glass reinforced plastic", "fibreglass", "fiberglass", "glasvezelversterkt", "GFK", "glasfaserverstärkt", "PRV", "fibre de verre"]),
-    ("cast_iron", &["Guss", "Grauguss", "fonte"]),
-    ("ductile_iron", &["duktil Guss", "Sphäroguss", "fonte ductile"]),
+    ("grp", &["glass reinforced plastic", "glass fibre reinforced plastic", "fibreglass", "fiberglass", "glasvezelversterkt kunststof", "GFK", "glasfaserverstärkter Kunststoff", "PRV"]),
+    ("cast_iron", &["Guss", "Gusseisen", "Grauguss", "fonte"]),
+    ("ductile_iron", &["duktiles Gusseisen", "duktiler Guss", "Guss duktil", "Sphäroguss", "fonte ductile"]),
     ("steel", &["Stahl", "Edelstahl", "acier"]),
     ("asbestos_cement", &["asbest cement", "Asbestzement", "amiante-ciment"]),
     ("resin_aggregate", &["polymer concrete", "polyester resin concrete", "Polymerbeton", "béton polymère"]),
-    ("masonry", &["brick", "baksteen", "Mauerwerk", "maçonné", "brique"]),
+    ("masonry", &["brick", "brickwork", "baksteen", "Mauerwerk", "maçonné", "maçonnerie", "brique", "briquetage"]),
 ];
 
 pub(super) fn in_every_language(group: &[String]) -> impl Iterator<Item = String> + '_ {
@@ -314,31 +314,18 @@ pub fn identifier(fields: &[Field], features: &[Json], own: Option<&str>) -> Opt
     })
 }
 
-fn names_of(property: &Property, term: &str) -> Vec<Vec<String>> {
-    let spelled = term.split('_').map(str::to_owned).collect::<Vec<_>>();
-    let named = property.names.values().filter_map(|n| n.get(term)).map(|n| tokens(n));
-    let more = MATERIALS_IN_MORE_WORDS.iter().filter(|(material, _)| *material == term).flat_map(|(_, words)| words.iter().map(|w| tokens(w)));
-    std::iter::once(spelled).chain(named).chain(more).filter(|words| !words.is_empty()).collect()
-}
-
-fn begins_with(part: &str, word: &str) -> bool {
-    part == word || word.len() >= 4 && part.starts_with(word)
-}
-
 pub fn words_naming(value: &str, property: &Property, term: &str, whole: bool) -> Option<usize> {
     let parts = tokens(value);
-    let hit = |words: &[String]| words.iter().all(|w| parts.iter().any(|p| p == w || !whole && begins_with(p, w)));
-    names_of(property, term).iter().filter(|words| hit(words)).map(Vec::len).max()
+    let hit = |words: &[String]| !words.is_empty() && words.iter().all(|w| parts.iter().any(|p| p == w || (!whole && w.len() >= 4 && p.starts_with(w.as_str()))));
+    let named = property.names.values().filter_map(|n| n.get(term)).map(|n| tokens(n));
+    let spelled = std::iter::once(term.split('_').map(str::to_owned).collect::<Vec<_>>());
+    let in_more_words = MATERIALS_IN_MORE_WORDS.iter().filter(|(material, _)| *material == term).flat_map(|(_, names)| names.iter().map(|n| tokens(n)));
+    let side_by_side = |words: &Vec<String>| parts.windows(words.len()).any(|said| said == words.as_slice());
+    spelled.chain(named).filter(|w| hit(w)).chain(in_more_words.filter(side_by_side)).map(|w| w.len()).max()
 }
 
 pub fn term(value: &str, property: &Property) -> Option<String> {
-    let names: Vec<(&String, Vec<Vec<String>>)> = property.terms.iter().map(|t| (t, names_of(property, t))).collect();
-    let parts: Vec<(String, usize)> = tokens(value).into_iter().map(|part| {
-        let longest = names.iter().flat_map(|(_, names)| names.iter().flatten()).filter(|word| begins_with(&part, word)).map(String::len).max().unwrap_or(0);
-        (part, longest)
-    }).collect();
-    let hit = |words: &[String]| words.iter().all(|w| parts.iter().any(|(part, longest)| w.len() == *longest && begins_with(part, w)));
-    let mut ranked: Vec<(usize, &String)> = names.iter().filter_map(|(t, names)| Some((names.iter().filter(|words| hit(words)).map(Vec::len).max()?, *t))).collect();
+    let mut ranked: Vec<(usize, &String)> = property.terms.iter().filter_map(|t| words_naming(value, property, t, false).map(|n| (n, t))).collect();
     ranked.sort_by(|a, b| b.0.cmp(&a.0));
     match ranked.as_slice() {
         [(n, _), (m, _), ..] if n == m => None,
