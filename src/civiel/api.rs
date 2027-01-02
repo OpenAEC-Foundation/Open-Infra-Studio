@@ -6,6 +6,7 @@ use ocs_plugin_api::host::codec::Handle;
 use serde_json::{Map, Value};
 
 use super::landmeten::Format;
+use super::stationing::Typed;
 use super::CivielOptions;
 use crate::gis::crs::{self, XY};
 use crate::gis::routes::LedTo;
@@ -167,18 +168,30 @@ impl Args {
     }
 
     pub fn pairs(&self, k: &str) -> Result<Option<Vec<(f64, f64)>>, String> {
+        self.pairs_of(k, num)
+    }
+
+    pub fn heights_at_stations(&self, k: &str) -> Result<Option<Vec<(Typed, f64)>>, String> {
+        self.pairs_of(k, Typed::parse)
+    }
+
+    fn pairs_of<T>(&self, k: &str, first: impl Fn(&str) -> Result<T, String>) -> Result<Option<Vec<(T, f64)>>, String> {
         self.str(k)
             .map(|v| {
                 v.split(';')
                     .filter(|t| !t.trim().is_empty())
                     .map(|t| {
                         let (a, b) = t.split_once(':').ok_or_else(|| crate::lang::tr_format!("verwacht station:hoogte, kreeg '{t}'", "expected station:height, got '{t}'"))?;
-                        Ok((num(a)?, num(b)?))
+                        Ok((first(a)?, num(b)?))
                     })
                     .collect()
             })
             .transpose()
             .map_err(|e: String| format!("{k}: {e}"))
+    }
+
+    pub fn station(&self, k: &str) -> Result<Option<Typed>, String> {
+        self.str(k).map(Typed::parse).transpose().map_err(|e| format!("{k}: {e}"))
     }
 
     pub fn handle(&self, k: &str) -> Result<Option<Handle>, String> {
@@ -357,7 +370,7 @@ pub const LEFT_EMPTY: &str = "ahn_leeg_melding";
 pub const WITHHELD: &str = "vervallen_punten_melding";
 
 fn with_notes_from(mut message: String, data: &Map<String, Value>) -> String {
-    for note in ["hoogtereferentie_melding", HEIGHT_UNIT, LEFT_EMPTY, POINT_CLASSES, WITHHELD].iter().filter_map(|k| data.get(*k)?.as_str()) {
+    for note in ["hoogtereferentie_melding", HEIGHT_UNIT, LEFT_EMPTY, POINT_CLASSES, WITHHELD, super::stationing::NOT_USED].iter().filter_map(|k| data.get(*k)?.as_str()) {
         if !message.contains(note) {
             message.push(' ');
             message.push_str(note);
@@ -370,12 +383,17 @@ fn with_notes_from(mut message: String, data: &Map<String, Value>) -> String {
 }
 
 pub fn note_height_unit(unit: &crate::gis::crs::HeightUnit) {
-    let Some(said) = unit.assumption() else { return };
-    let before = DATA.with(|d| d.borrow().get(HEIGHT_UNIT).and_then(Value::as_str).map(str::to_owned));
+    if let Some(said) = unit.assumption() {
+        add_note(HEIGHT_UNIT, said);
+    }
+}
+
+pub fn add_note(key: &str, said: String) {
+    let before = DATA.with(|d| d.borrow().get(key).and_then(Value::as_str).map(str::to_owned));
     match before {
         Some(before) if before.contains(&said) => {}
-        Some(before) => note(HEIGHT_UNIT, format!("{before} {said}")),
-        None => note(HEIGHT_UNIT, said),
+        Some(before) => note(key, format!("{before} {said}")),
+        None => note(key, said),
     }
 }
 

@@ -23,6 +23,10 @@ pub fn keep(key: &str, handles: &[Handle]) {
     bridge::index_set_many(KIND, &[(key.to_string(), handles.to_vec())]);
 }
 
+pub fn rename(from: &str, to: String) {
+    bridge::index_set_many(KIND, &[(to, drawn(from)), (from.to_string(), Vec::new())]);
+}
+
 pub fn runs(tool: &str) -> Vec<(String, Vec<Handle>)> {
     let prefix = key(tool, "");
     bridge::index_read().into_iter().filter(|(k, n, _)| k == KIND && n.starts_with(&prefix)).map(|(_, n, hs)| (n, hs)).collect()

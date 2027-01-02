@@ -7,6 +7,7 @@ use super::afgeleid::{self, Source};
 use super::api::{spelled, Args};
 use super::as_profiel::{self, Alignment, Pvi, Seg, SectionView};
 use super::model3d::MeshBuilder;
+use super::stationing::{Stationing, Typed};
 use super::terrein::{Tin, P3};
 use super::{record, station, v3, Ctx, Maaiveld, Out};
 use crate::gis::crs::XY;
@@ -413,6 +414,18 @@ pub enum Grade {
     AboveGround(f64),
 }
 
+impl Grade {
+    fn within_its_limits(&self, (lo, hi): (f64, f64)) -> (f64, f64) {
+        match self {
+            Grade::Profile(p) => {
+                let (from, to) = (p[0].s, p[p.len() - 1].s);
+                (if from > lo + SAME_STATION_M { from } else { lo }, if to < hi - SAME_STATION_M { to } else { hi })
+            }
+            Grade::Level(_) | Grade::AboveGround(_) => (lo, hi),
+        }
+    }
+}
+
 pub fn profile_of(doc: &CadDocument, axis: Handle, axis_name: &str) -> Result<Option<Vec<Pvi>>, String> {
     as_profiel::design_line(doc, axis, axis_name).map(as_profiel::design_of).transpose()
 }
@@ -445,6 +458,8 @@ struct RunSections {
     drawn_with: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     assembly: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    numbered_from: Option<f64>,
 }
 
 fn rounded(v: f64) -> f64 {
@@ -520,8 +535,8 @@ fn uncovered(span: (f64, f64), by: &[(f64, f64)]) -> Vec<(f64, f64)> {
     open
 }
 
-fn stretch(al: &Alignment, (lo, hi): (f64, f64)) -> String {
-    format!("{} – {}", station(al.start + lo), station(al.start + hi))
+fn stretch(stations: &Stationing, (lo, hi): (f64, f64)) -> String {
+    format!("{} – {}", stations.shown(lo), stations.shown(hi))
 }
 
 const GRADE_ARGS: &[&str] = &["NIVEAU", "BOVEN"];
@@ -537,8 +552,22 @@ pub fn drawn_with(args: &Args, assembly: &str) -> BTreeMap<String, String> {
     kept
 }
 
-fn asked_stretch(al: &Alignment, length: f64, from: Option<f64>, to: Option<f64>) -> (f64, f64) {
-    (from.map_or(0.0, |v| (v - al.start).max(0.0)), to.map_or(length, |v| (v - al.start).min(length)))
+fn asked_stretch(stations: &Stationing, length: f64, from: Option<Typed>, to: Option<Typed>) -> Result<(f64, f64), String> {
+    let along = |typed: Option<Typed>| typed.map(|typed| stations.distance(typed)).transpose();
+    Ok(within(length, along(from)?, along(to)?))
+}
+
+fn within(length: f64, from: Option<f64>, to: Option<f64>) -> (f64, f64) {
+    (from.map_or(0.0, |s| s.max(0.0)), to.map_or(length, |s| s.min(length)))
+}
+
+fn with_range_from_the_start(mut kept: BTreeMap<String, String>, stations: &Stationing, asked: (f64, f64)) -> BTreeMap<String, String> {
+    for (key, s) in RANGE_ARGS.iter().zip([asked.0, asked.1]) {
+        if let Some(said) = kept.get_mut(*key).filter(|said| stations.has_equations() || super::api::num(said).is_err()) {
+            *said = rounded(stations.raw(s)).to_string();
+        }
+    }
+    kept
 }
 
 pub struct AsDrawn {
@@ -606,24 +635,31 @@ impl AsDrawn {
 }
 
 impl RunSections {
-    fn range(&self, al: &Alignment) -> BTreeMap<String, String> {
-        let kept: BTreeMap<String, String> = self.drawn_with.iter().filter(|(k, _)| RANGE_ARGS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect();
+    fn range(&self, stations: &Stationing, length: f64) -> BTreeMap<String, String> {
+        let by_place = stations.has_equations() || self.numbered_from.is_some();
+        let typed = |v: &String| self.place(stations, v).filter(|_| by_place).map_or_else(|| v.clone(), |s| stations.typed(s.clamp(0.0, length)));
+        let kept: BTreeMap<String, String> = self.drawn_with.iter().filter(|(k, _)| RANGE_ARGS.contains(&k.as_str())).map(|(k, v)| (k.clone(), typed(v))).collect();
         if self.whole || !kept.is_empty() {
             return kept;
         }
         let (from, to) = self.span();
-        [("VAN", from), ("TOT", to)].map(|(k, s)| (k.to_string(), rounded(al.start + s).to_string())).into()
+        [("VAN", from), ("TOT", to)].map(|(k, s)| (k.to_string(), stations.typed(s))).into()
     }
 
-    fn command(&self, al: &Alignment) -> String {
-        let range = self.range(al).into_iter().map(|(k, v)| format!(" {k}={v}")).rev().collect::<String>();
+    fn place(&self, stations: &Stationing, written: &str) -> Option<f64> {
+        super::api::num(written).ok().map(|raw| raw - self.numbered_from.unwrap_or(stations.raw(0.0)))
+    }
+
+    fn command(&self, stations: &Stationing, length: f64) -> String {
+        let range = self.range(stations, length).into_iter().map(|(k, v)| format!(" {k}={v}")).rev().collect::<String>();
         format!("CIV_CORRIDOR AS={}{range}", self.axis)
     }
 
-    fn is_stretch(&self, al: &Alignment, length: f64, asked: (f64, f64)) -> bool {
+    fn is_stretch(&self, stations: &Stationing, length: f64, asked: (f64, f64)) -> bool {
         let near = |(a, b): (f64, f64)| (a - asked.0).abs() < SAME_STATION_M && (b - asked.1).abs() < SAME_STATION_M;
-        let given = |key: &str| self.drawn_with.get(key).and_then(|v| super::api::num(v).ok());
-        near(self.span()) || (!self.drawn_with.is_empty() && near(asked_stretch(al, length, given("VAN"), given("TOT"))))
+        let given = |key: &str| self.drawn_with.get(key).and_then(|v| self.place(stations, v));
+        let by_number = !stations.has_equations() && self.numbered_from.is_none();
+        near(self.span()) || (!self.drawn_with.is_empty() && (by_number || self.shared_with(asked.0, asked.1) > 0.001) && near(within(length, given("VAN"), given("TOT"))))
     }
 }
 
@@ -644,11 +680,12 @@ pub fn as_drawn(opt: &super::CivielOptions, given: &Args) -> Result<AsDrawn, Str
     let axis = given.handle("AS")?;
     let doc = super::document(&["corridor", "ontwerpprofiel"], &axis.into_iter().collect::<Vec<_>>())?;
     let (al, axis, _) = as_profiel::axis(&doc, axis)?;
-    let (from, to) = (given.f64("VAN")?, given.f64("TOT")?);
-    let length = al.length() / Ctx::new(opt)?.f;
-    let asked = (from.is_some() || to.is_some()).then(|| asked_stretch(&al, length, from, to));
+    let (from, to) = (given.station("VAN")?, given.station("TOT")?);
+    let f = Ctx::new(opt)?.f;
+    let (length, stations) = (al.length() / f, al.stationing(f));
+    let asked = (from.is_some() || to.is_some()).then(|| asked_stretch(&stations, length, from, to)).transpose()?;
     let on_axis = runs_on(axis)?;
-    let again = on_axis.iter().rfind(|r| asked.map_or(r.whole, |asked| r.is_stretch(&al, length, asked)));
+    let again = on_axis.iter().rfind(|r| asked.map_or(r.whole, |asked| r.is_stretch(&stations, length, asked)));
     let earlier = again.map_or_else(|| overlapping(&on_axis, asked), |r| vec![r]);
     let drawn_with = |r: &RunSections| -> Result<BTreeMap<String, String>, String> {
         let mut with = r.drawn_with.clone();
@@ -693,7 +730,7 @@ pub fn as_drawn(opt: &super::CivielOptions, given: &Args) -> Result<AsDrawn, Str
         let each: Vec<String> = earlier
             .iter()
             .zip(&kept)
-            .map(|(r, with)| format!("{} {}: {}", stretch(&al, r.span()), spelled(with), r.command(&al)))
+            .map(|(r, with)| format!("{} {}: {}", stretch(&stations, r.span()), spelled(with), r.command(&stations, length)))
             .collect();
         return Err(trf!(
             "op dit stuk liggen corridors die apart getekend zijn; teken ze een voor een opnieuw, of geef PROFIELTYPE= voor één corridor over het hele stuk. {}",
@@ -702,9 +739,9 @@ pub fn as_drawn(opt: &super::CivielOptions, given: &Args) -> Result<AsDrawn, Str
         ));
     }
     if let (None, Some(r)) = (asked, earlier.first()) {
-        with.extend(r.range(&al));
+        with.extend(r.range(&stations, length));
     }
-    let left = different.iter().map(|r| r.command(&al)).collect();
+    let left = different.iter().map(|r| r.command(&stations, length)).collect();
     let redraw = Redraw { run: again.map(|r| r.run.clone()), leaves: different.iter().map(|r| r.run.clone()).collect() };
     Ok(AsDrawn { args: given.clone().or(&with), kept: with, freed, incomplete, redraw, left })
 }
@@ -716,9 +753,9 @@ pub(super) struct Standing {
     pub drawn: Vec<Handle>,
 }
 
-fn stretch_name(corridor: &str, al: Option<&Alignment>, whole: bool, span: (f64, f64)) -> String {
-    match al {
-        Some(al) if !whole => format!("{corridor} {}", stretch(al, span)),
+fn stretch_name(corridor: &str, stations: Option<&Stationing>, whole: bool, span: (f64, f64)) -> String {
+    match stations {
+        Some(stations) if !whole => format!("{corridor} {}", stretch(stations, span)),
         _ => corridor.to_string(),
     }
 }
@@ -732,8 +769,9 @@ pub(super) fn standing_corridors(doc: &CadDocument) -> Result<Vec<Standing>, Str
     for r in standing_sections()? {
         let Ok(first) = super::api::parse_handle(&r.first) else { continue };
         let axis = super::api::parse_handle(&r.axis).ok();
-        let al = axis.and_then(|h| doc.get_entity(h)).and_then(Alignment::from_entity);
-        out.push(Standing { name: stretch_name(&r.corridor, al.as_ref(), r.whole, r.span()), axis, first, drawn: super::rerun::drawn(&r.run) });
+        let unit = crate::bridge::target().map_or(1.0, |target| target.unit_factor);
+        let stations = axis.and_then(|h| doc.get_entity(h)).and_then(Alignment::from_entity).map(|al| al.stationing(unit));
+        out.push(Standing { name: stretch_name(&r.corridor, stations.as_ref(), r.whole, r.span()), axis, first, drawn: super::rerun::drawn(&r.run) });
     }
     let with_sections: HashSet<Handle> = out.iter().flat_map(|c| c.drawn.iter().copied()).collect();
     for (kind, key, handles) in crate::bridge::index_read() {
@@ -751,23 +789,24 @@ pub(super) fn standing_corridors(doc: &CadDocument) -> Result<Vec<Standing>, Str
     Ok(out)
 }
 
-fn list_name(name: &str, axis: Option<&str>, range: Option<(f64, f64)>) -> String {
+fn list_name(name: &str, axis: Option<&str>, range: Option<(String, String)>) -> String {
     let mut file = name.replace(' ', "_").to_lowercase();
     if let Some(hex) = axis {
         file.push_str(&format!("_{}", hex.to_lowercase()));
     }
     if let Some((from, to)) = range {
-        let short = |v: f64| format!("{v:.2}").trim_end_matches('0').trim_end_matches('.').to_string();
-        file.push_str(&format!("_{}-{}", short(from), short(to)));
+        file.push_str(&format!("_{from}-{to}"));
     }
     file
 }
 
 pub fn sections_of(axis: Handle) -> Result<Option<(String, Vec<[f64; 3]>)>, String> {
-    let mut mine: Vec<RunSections> = standing_sections()?.into_iter().filter(|r| super::api::parse_handle(&r.axis).ok() == Some(axis) && r.rows.len() >= 2).collect();
-    if let Some(i) = mine.iter().position(|r| r.whole) {
-        let r = mine.swap_remove(i);
-        return Ok(Some((r.corridor, r.rows)));
+    counted_once(standing_sections()?.into_iter().filter(|r| super::api::parse_handle(&r.axis).ok() == Some(axis) && r.rows.len() >= 2).collect())
+}
+
+fn counted_once(mut mine: Vec<RunSections>) -> Result<Option<(String, Vec<[f64; 3]>)>, String> {
+    if let Some((from, to)) = mine.iter().find(|r| r.whole).map(RunSections::span) {
+        mine.retain(|r| r.whole || r.span().0 < from - 1e-6 || r.span().1 > to + 1e-6);
     }
     let Some(name) = mine.first().map(|r| r.corridor.clone()) else { return Ok(None) };
     mine.sort_by(|a, b| a.rows[0][0].total_cmp(&b.rows[0][0]));
@@ -870,9 +909,10 @@ pub fn type_for(opt: &super::CivielOptions, given: &Args, name: &str, redraw: &R
     let axis = given.handle("AS")?;
     let doc = super::document(&["corridor", "ontwerpprofiel"], &axis.into_iter().collect::<Vec<_>>())?;
     let (al, axis, _) = as_profiel::axis(&doc, axis)?;
-    let (from, to) = (given.f64("VAN")?, given.f64("TOT")?);
-    let length = al.length() / Ctx::new(opt)?.f;
-    named_type(axis, name, (from.is_some() || to.is_some()).then(|| asked_stretch(&al, length, from, to)))
+    let (from, to) = (given.station("VAN")?, given.station("TOT")?);
+    let f = Ctx::new(opt)?.f;
+    let asked = (from.is_some() || to.is_some()).then(|| asked_stretch(&al.stationing(f), al.length() / f, from, to)).transpose()?;
+    named_type(axis, name, asked)
 }
 
 pub fn section_of_the_road(doc: &CadDocument, axis: Handle, axis_name: &str, given: Option<&str>, station: Option<f64>) -> Result<(Assembly, FoundType), String> {
@@ -1484,8 +1524,8 @@ pub struct Request {
     pub grade: Option<Grade>,
     pub every: f64,
     pub views: Option<XY>,
-    pub from: Option<f64>,
-    pub to: Option<f64>,
+    pub from: Option<Typed>,
+    pub to: Option<Typed>,
     pub targets: Vec<(String, Handle)>,
     pub natural: bool,
     pub drawn_with: BTreeMap<String, String>,
@@ -1503,6 +1543,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     let len_m = al.length() / f;
     let asm = req.assembly;
     let lines: Vec<(String, TargetLine)> = req.targets.iter().map(|(n, h)| Ok((n.clone(), target_line(&doc, *h, f)?))).collect::<Result<_, String>>()?;
+    let profiled = as_profiel::design_line(&doc, axis_h, &al.name).filter(|_| req.grade.is_none()).map(as_profiel::heights_of_design);
     let grade = match req.grade {
         Some(g) => g,
         None => Grade::Profile(profile_of(&doc, axis_h, &al.name)?.ok_or_else(|| {
@@ -1520,11 +1561,21 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     let terrains = super::levering::Terrains::of(&doc);
     let mut ground = Maaiveld::find_again(&ctx, &terrains, &was.or(super::graaf::laid_along(axis_h)?))?;
     let mut stations: Vec<f64> = al.stations(req.every.max(0.5) * f, true).into_iter().map(|s| s / f).collect();
-    let (lo, hi) = asked_stretch(&al, len_m, req.from, req.to);
-    if hi - lo < 0.5 {
-        return Err(trf!("VAN/TOT: geen bereik op de as ({} tot {})", "VAN/TOT: no range on the alignment ({} to {})", station(al.start), station(al.start + len_m)));
+    let stationing = al.stationing(f);
+    let asked = asked_stretch(&stationing, len_m, req.from, req.to)?;
+    let (lo, hi) = grade.within_its_limits(asked);
+    let cut_short = (lo, hi) != asked;
+    let profile_runs = match &grade {
+        Grade::Profile(p) if cut_short => trf!("Het ontwerpprofiel van {} loopt van {} tot {}", "The design profile of {} runs from {} to {}", name, stationing.shown(p[0].s), stationing.shown(p[p.len() - 1].s)),
+        _ => String::new(),
+    };
+    if cut_short && hi - lo < 0.5 && asked.1 - asked.0 >= 0.5 {
+        return Err(trf!("{profile_runs}: op {} is er geen ontwerphoogte", "{profile_runs}: there is no design height on {}", stretch(&stationing, asked)));
     }
-    if req.from.is_some() || req.to.is_some() {
+    if hi - lo < 0.5 {
+        return Err(trf!("VAN/TOT: geen bereik op de as ({} tot {})", "VAN/TOT: no range on the alignment ({} to {})", stationing.shown(0.0), stationing.shown(len_m)));
+    }
+    if req.from.is_some() || req.to.is_some() || cut_short {
         stations.retain(|s| *s > lo + 0.05 && *s < hi - 0.05);
         stations.insert(0, lo);
         stations.push(hi);
@@ -1574,6 +1625,13 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         sections.push(section_with(&asm, *s, z0, curve, &mut g, &targets));
     }
     ground.confirm()?;
+    if let Some(Err(why)) = profiled.map(|profile| profile.check_what_is_known_against(&ground.reference())) {
+        return Err(trf!(
+            "het ontwerpprofiel van {name} en het maaiveld ({}) hebben niet hetzelfde peil: {why}. Afgraven en ophogen zijn zo niet te berekenen. Gebruik een maaiveld in het peil van het profiel, of herstel het peil in het bestand waar het niet klopt en lees dat opnieuw in",
+            "the design profile of {name} and the ground ({}) do not have the same height datum: {why}. So cut and fill cannot be calculated. Use ground in the datum of the profile, or correct the datum in the file where it is wrong and import that again",
+            ground.label()
+        ));
+    }
     if sections.len() < 2 {
         return Err(ground.error().unwrap_or_else(|| crate::lang::tr("te weinig dwarsprofielen met een ontwerphoogte", "too few cross sections with a design height").into()));
     }
@@ -1769,7 +1827,11 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         bout.put(&spec, solids.ditches.finish(&spec.name, colour(nlcs_id("GW", "WATERGANG_SLOOT_BODEM")), Some(&d)));
     }
     let whole = req.from.is_none() && req.to.is_none();
-    let range = if whole { String::new() } else { format!(" {}-{}", station(al.start + lo), station(al.start + hi)) };
+    let range = match whole {
+        true => String::new(),
+        false if stationing.has_equations() => format!(" {lo:.3}-{hi:.3} m"),
+        false => format!(" {}-{}", station(stationing.raw(lo)), station(stationing.raw(hi))),
+    };
     let run = super::rerun::key("corridor", &format!("{corridor} {axis_hex}{range}"));
     let mut earlier = super::rerun::drawn(&run);
     let Neighbours { replaced, touching } = neighbours(&run, axis_h, lo, hi, &req.redraw)?;
@@ -1872,8 +1934,8 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         crate::bridge::index_add("corridor", &index_key(&corridor, axis_h), &handles[first_line..(first_line + lines_n).min(handles.len())], false);
         let rows = sections.iter().zip(&vols).map(|(sct, v)| [rounded(sct.s), rounded(v.0), rounded(v.1)]).collect();
         let first = handles.first().map(|h| super::api::handle_text(*h)).unwrap_or_default();
-        keep_sections(RunSections { run: run.clone(), corridor: corridor.clone(), axis: axis_hex.clone(), whole, first, rows, drawn_with: req.drawn_with, assembly: Some(super::profieltype::written(&req.found.assembly)) })?;
-        afgeleid::register(afgeleid::CORRIDOR, &stretch_name(&corridor, Some(&al), whole, (lo, hi)), handles.first(), &handles[..mesh_count.min(handles.len())], sources)?;
+        keep_sections(RunSections { run: run.clone(), corridor: corridor.clone(), axis: axis_hex.clone(), whole, first, rows, drawn_with: with_range_from_the_start(req.drawn_with, &stationing, asked), assembly: Some(super::profieltype::written(&req.found.assembly)), numbered_from: stationing.has_equations().then(|| stationing.raw(0.0)) })?;
+        afgeleid::register(afgeleid::CORRIDOR, &stretch_name(&corridor, Some(&stationing), whole, (lo, hi)), handles.first(), &handles[..mesh_count.min(handles.len())], sources)?;
         Ok((handles, body_count, view_count))
     })?;
     super::api::note("lichamen", body_count);
@@ -1885,7 +1947,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     for ((sct, v), vd) in sections.iter().zip(&vols).zip(&datum_vols) {
         csv.push_str(&format!(
             "{};{};{};{};{};{};{};{};{};{}\n",
-            station(al.start + sct.s),
+            stationing.shown(sct.s),
             dec(sct.s, 2),
             dec(sct.z_axis, 3),
             dec(sct.cut, 2),
@@ -1898,7 +1960,9 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         ));
     }
     let file_of = |whole: bool, (from, to): (f64, f64)| {
-        list_name(&name, namesakes.then_some(axis_hex.as_str()), (!whole).then_some((al.start + from, al.start + to)))
+        let short = |v: f64| format!("{v:.2}").trim_end_matches('0').trim_end_matches('.').to_string();
+        let end = |s: f64| if stationing.has_equations() { stationing.typed(s) } else { short(al.start + s) };
+        list_name(&name, namesakes.then_some(axis_hex.as_str()), (!whole).then(|| (end(from), end(to))))
     };
     let file = file_of(whole, (lo, hi));
     let csv_path = crate::bridge::beside_drawing(&format!("corridor_{file}.csv"));
@@ -1934,6 +1998,10 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
     super::api::note("lengte_m", len_m);
     super::api::note("van", al.start + sections[0].s);
     super::api::note("tot", al.start + sections[sections.len() - 1].s);
+    if stationing.has_equations() {
+        super::api::note("van_tekst", stationing.shown(sections[0].s));
+        super::api::note("tot_tekst", stationing.shown(sections[sections.len() - 1].s));
+    }
     super::api::note("dwarsprofielen", sections.len());
     super::api::note("driehoeken", face_count);
     super::api::note("driehoeken_onderkant", datum_faces);
@@ -1957,11 +2025,12 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
             .iter()
             .zip(&vols)
             .map(|(s, v)| {
-                serde_json::json!({
+                let one = serde_json::json!({
                     "station": al.start + s.s, "ontwerp": s.z_axis, "afgraven_m2": s.cut, "ophogen_m2": s.fill, "balans_m3": v.2,
                     "links": s.pts.first().map(|p| p.o), "rechts": s.pts.last().map(|p| p.o),
                     "codes": s.pts.iter().map(|p| p.code).collect::<Vec<_>>().join(" "),
-                })
+                });
+                stationing.beside(one, &[("station", s.s)])
             })
             .collect::<Vec<_>>(),
     );
@@ -1981,13 +2050,16 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         super::api::note("maaiveld_leveringen", g.name_list());
     }
     let mut overlap_t = told_from_the_drawing([&req.found]);
+    if cut_short {
+        overlap_t.push_str(&trf!(" {profile_runs}; de corridor en zijn hoeveelheden gaan niet verder.", " {profile_runs}; the corridor and its quantities go no further."));
+    }
     for r in &replaced {
         overlap_t.push_str(&trf!(
             " De corridor {} die hier al lag is vervangen.",
             " The corridor {} that was already here has been replaced.",
-            stretch(&al, r.span())
+            stretch(&stationing, r.span())
         ));
-        let open: Vec<String> = uncovered(r.span(), &standing).into_iter().map(|part| stretch(&al, part)).collect();
+        let open: Vec<String> = uncovered(r.span(), &standing).into_iter().map(|part| stretch(&stationing, part)).collect();
         if !open.is_empty() {
             overlap_t.push_str(&trf!(
                 " Op {} ligt nu geen corridor meer: teken dat deel opnieuw als het erbij hoort (VAN=, TOT=).",
@@ -1996,7 +2068,8 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
             ));
         }
         let old_list = crate::bridge::beside_drawing(&format!("corridor_{}.csv", file_of(r.whole, r.span())));
-        if old_list.exists() {
+        let just_written = stationing.has_equations() && csv_path.as_ref().ok() == Some(&old_list);
+        if !just_written && old_list.exists() {
             overlap_t.push_str(&trf!(" De lijst {} hoort bij de oude corridor.", " The list {} belongs to the old corridor.", old_list.display()));
         }
     }
@@ -2004,7 +2077,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         overlap_t.push_str(&trf!(
             " Let op: de corridor {} ligt er ook nog en overlapt deze over {} m. Wat daar ligt telt dubbel; pas VAN= of TOT= aan.",
             " Note: the corridor {} is still there and overlaps this one over {} m. What lies there counts twice; change VAN= or TOT=.",
-            stretch(&al, r.span()),
+            stretch(&stationing, r.span()),
             num(hi.min(r.span().1) - lo.max(r.span().0), 2)
         ));
     }
@@ -2101,6 +2174,18 @@ mod tests {
         let mut a = Assembly::symmetric("weg", vec![Part::new(PartKind::Lane, 3.25, -0.025), Part::new(PartKind::Shoulder, 1.5, -0.04)]);
         a.superelevation = 0.04;
         a
+    }
+
+    #[test]
+    fn a_corridor_goes_no_further_than_its_design_profile() {
+        let profile = |from: f64, to: f64| Grade::Profile(vec![Pvi { s: from, z: 10.0, l: 0.0 }, Pvi { s: to, z: 22.0, l: 0.0 }]);
+        assert_eq!(profile(200.0, 800.0).within_its_limits((0.0, 1000.0)), (200.0, 800.0));
+        assert_eq!(profile(200.0, 800.0).within_its_limits((300.0, 900.0)), (300.0, 800.0));
+        assert_eq!(profile(0.0, 1000.0).within_its_limits((0.0, 1000.0004)), (0.0, 1000.0004));
+        let run = |whole: bool, stations: &[f64]| RunSections { run: format!("{stations:?}"), corridor: "Corridor A".into(), axis: "8A".into(), whole, first: String::new(), rows: stations.iter().map(|s| [*s, 0.0, 10.0]).collect(), drawn_with: BTreeMap::new(), assembly: None, numbered_from: None };
+        let counted = |runs: Vec<RunSections>| counted_once(runs).map(|found| found.unwrap().1.into_iter().map(|row| row[0]).collect::<Vec<_>>());
+        assert_eq!(counted(vec![run(true, &[200.0, 500.0, 800.0]), run(false, &[0.0, 100.0, 200.0])]), Ok(vec![0.0, 100.0, 200.0, 500.0, 800.0]));
+        assert_eq!(counted(vec![run(true, &[0.0, 500.0, 1000.0]), run(false, &[0.0, 250.0, 400.0])]), Ok(vec![0.0, 500.0, 1000.0]));
     }
 
     #[test]

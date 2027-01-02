@@ -289,6 +289,49 @@ fn whole<R: Read + Seek>(dec: &mut Decoder<R>) -> Result<Vec<f64>, String> {
     Ok(out)
 }
 
+fn lerc_samples(blob: &[u8], samples: usize, size: usize) -> Result<Vec<f64>, String> {
+    let image = lerc::decode(blob).map_err(|e| format!("LERC · {e}"))?;
+    let values: Vec<f64> = match image.data {
+        lerc::SampleData::I8(v) => v.into_iter().map(f64::from).collect(),
+        lerc::SampleData::U8(v) => v.into_iter().map(f64::from).collect(),
+        lerc::SampleData::I16(v) => v.into_iter().map(f64::from).collect(),
+        lerc::SampleData::U16(v) => v.into_iter().map(f64::from).collect(),
+        lerc::SampleData::I32(v) => v.into_iter().map(f64::from).collect(),
+        lerc::SampleData::U32(v) => v.into_iter().map(f64::from).collect(),
+        lerc::SampleData::F32(v) => v.into_iter().map(f64::from).collect(),
+        lerc::SampleData::F64(v) => v,
+    };
+    if values.len() != size {
+        return Err(format!("LERC · {} {}, {} {size}", values.len(), tr("waarden", "values"), tr("verwacht", "expected")));
+    }
+    let mut values = values;
+    for (band, mask) in image.valid_masks.iter().enumerate().filter(|(_, m)| !m.is_all_valid()) {
+        let cells = image.width as usize * image.height as usize;
+        for (k, pixel) in values.chunks_mut(samples).skip(band * cells).take(cells).enumerate() {
+            if !mask.is_valid(k) {
+                pixel.fill(f64::NAN);
+            }
+        }
+    }
+    Ok(values)
+}
+
+pub(super) fn lerc_tile(blob: &[u8], tile: [u32; 2], band: u32, nodata: &[f64]) -> Result<Vec<f32>, String> {
+    let info = lerc::decode_info(blob).map_err(|e| format!("LERC · {e}"))?;
+    let dimensions = [info.width, info.height];
+    if (dimensions != tile && dimensions != tile.map(|side| side + 1)) || info.depth != 1 || band == 0 || band > info.bands {
+        return Err(format!("LERC · {}×{} × {} · {} {}×{}, band {band}", info.width, info.height, info.depth, tr("verwacht", "expected"), tile[0], tile[1]));
+    }
+    let cells = info.width as usize * info.height as usize;
+    let size = cells.checked_mul(info.bands as usize).filter(|n| *n <= 16_777_216)
+        .ok_or(tr("LERC · te veel waarden in één tegel", "LERC · too many samples in one tile"))?;
+    let values = lerc_samples(blob, 1, size)?;
+    let start = (band as usize - 1) * cells;
+    Ok(values[start..start + cells].iter().map(|&v| {
+        if !v.is_finite() || nodata.contains(&v) { f32::NAN } else { v as f32 }
+    }).collect())
+}
+
 pub fn decode(bytes: &[u8], band: u32, nodata: &[f64]) -> Result<(Raw, Georef), String> {
     let fault = |e: tiff::TiffError| format!("GeoTIFF: {e}");
     let mut dec = Decoder::new(Cursor::new(bytes)).map_err(fault)?.with_limits(Limits::unlimited());
@@ -546,29 +589,7 @@ impl Cog {
             }
             other => return Err(format!("LERC · {} {other}", tr("onbekende extra compressie", "unknown extra compression"))),
         };
-        let image = lerc::decode(&blob).map_err(|e| format!("LERC · {e}"))?;
-        let values: Vec<f64> = match image.data {
-            lerc::SampleData::I8(v) => v.into_iter().map(f64::from).collect(),
-            lerc::SampleData::U8(v) => v.into_iter().map(f64::from).collect(),
-            lerc::SampleData::I16(v) => v.into_iter().map(f64::from).collect(),
-            lerc::SampleData::U16(v) => v.into_iter().map(f64::from).collect(),
-            lerc::SampleData::I32(v) => v.into_iter().map(f64::from).collect(),
-            lerc::SampleData::U32(v) => v.into_iter().map(f64::from).collect(),
-            lerc::SampleData::F32(v) => v.into_iter().map(f64::from).collect(),
-            lerc::SampleData::F64(v) => v,
-        };
-        if values.len() != size {
-            return Err(format!("LERC · {} {}, {} {size}", values.len(), tr("waarden", "values"), tr("verwacht", "expected")));
-        }
-        let mut values = values;
-        if let Some(mask) = image.valid_masks.first().filter(|m| !m.is_all_valid()) {
-            for (k, pixel) in values.chunks_mut(samples).enumerate() {
-                if !mask.is_valid(k) {
-                    pixel.fill(f64::NAN);
-                }
-            }
-        }
-        Ok(values)
+        lerc_samples(&blob, samples, size)
     }
 
     fn without_end_code(&mut self, place: (u64, u64), samples: usize, size: usize) -> Option<Vec<f64>> {

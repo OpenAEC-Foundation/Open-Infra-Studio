@@ -6,7 +6,7 @@ use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use super::as_profiel::{self, Alignment, Seg};
 use super::ontwerpcriteria::{self, Choice};
 use super::terrein::Tin;
-use super::{record, station, Ctx, Maaiveld, Out};
+use super::{record, Ctx, Maaiveld, Out};
 use crate::lang::DecimalMark;
 use crate::gis::crs::XY;
 use crate::nlcs::{Element, LayerSpec};
@@ -464,6 +464,7 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
     let step = (max / 250.0).clamp(0.5, 2.0);
     let sg = Sight { al: &al, f, road: &*road, eye, object, lane: req.lane, tin, read: Default::default(), clear: req.clear, obstacles: &grid, max, step };
     let every = req.every.max(1.0);
+    let stationing = al.stationing(f);
     let mut stations: Vec<f64> = Vec::new();
     let mut s = 0.0;
     while s <= len + 1e-9 {
@@ -542,7 +543,7 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
         let mut s = 0.0;
         while s <= len + 1e-9 {
             out.put(&frame, pl(vec![[gx(s), y0], [gx(s), y0 + row]], &frame));
-            let t = ctx.text([gx(s) + 1.0 * k, y0 + row / 2.0], &station(al.start + s), 1.8, 0.0, &frame_t, None);
+            let t = ctx.text([gx(s) + 1.0 * k, y0 + row / 2.0], &stationing.shown(s), 1.8, 0.0, &frame_t, None);
             out.put(&frame_t, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Middle)]);
             s += lstep;
         }
@@ -571,7 +572,7 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
             poly.extend(inside.iter().rev().map(|r| [gx(r.s), gy(need)]));
             let dd = record(&[("zichttekort", name.clone()), ("van", format!("{:.2}", al.start + a)), ("tot", format!("{:.2}", al.start + b)), ("oorzaak", cause.to_string())]);
             out.put(&mark, crate::emit::polylines(&[(poly, true)], &mark.name, k, Some(&dd)));
-            let label = format!("✗ {}–{}: {} m ({})", station(al.start + a), station(al.start + b), comma(*worst, 1), cause_text(cause));
+            let label = format!("✗ {}–{}: {} m ({})", stationing.shown(*a), stationing.shown(*b), comma(*worst, 1), cause_text(cause));
             let t = ctx.text([gx((a + b) / 2.0), gy(need) + 3.0 * k], &label, 1.8, 0.0, &mark_t, None);
             out.put(&mark_t, [aligned(t, TextHorizontalAlignment::Center, TextVerticalAlignment::Bottom)]);
             let off = if *fw { 1.0 } else { -1.0 } * (req.lane + 3.0);
@@ -642,14 +643,14 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
         "stations",
         rows.iter()
             .flatten()
-            .map(|r| serde_json::json!({"station": al.start + r.s, "richting": if r.forward { "heen" } else { "terug" }, "profiel_m": r.profile, "terrein_m": r.terrain, "plattegrond_m": r.plan, "beschikbaar_m": r.min(), "einde_as": r.end}))
+            .map(|r| stationing.beside(serde_json::json!({"station": al.start + r.s, "richting": if r.forward { "heen" } else { "terug" }, "profiel_m": r.profile, "terrein_m": r.terrain, "plattegrond_m": r.plan, "beschikbaar_m": r.min(), "einde_as": r.end}), &[("station", r.s)]))
             .collect::<Vec<_>>(),
     );
     super::api::note(
         "tekorten",
         all_deficits
             .iter()
-            .map(|(fw, (a, b, w, c))| serde_json::json!({"richting": if *fw { "heen" } else { "terug" }, "van": al.start + a, "tot": al.start + b, "minimum_m": w, "oorzaak": c}))
+            .map(|(fw, (a, b, w, c))| stationing.beside(serde_json::json!({"richting": if *fw { "heen" } else { "terug" }, "van": al.start + a, "tot": al.start + b, "minimum_m": w, "oorzaak": c}), &[("van", *a), ("tot", *b)]))
             .collect::<Vec<_>>(),
     );
     let n = handles.len();
@@ -661,7 +662,7 @@ pub fn sight(opt: &super::CivielOptions, req: SightRequest, progress: &dyn Fn(St
             format!("{name}: {result} ({counts}; {surface_label}) — {n} entities."),
         ));
     }
-    let list: Vec<String> = all_deficits.iter().take(6).map(|(_, (a, b, w, c))| format!("{}–{} {} m ({})", station(al.start + a), station(al.start + b), comma(*w, 1), cause_text(c))).collect();
+    let list: Vec<String> = all_deficits.iter().take(6).map(|(_, (a, b, w, c))| format!("{}–{} {} m ({})", stationing.shown(*a), stationing.shown(*b), comma(*w, 1), cause_text(c))).collect();
     Ok(tx(
         format!("{name}: {} tekort(en) aan zicht (nodig {} m): {} ({counts}) — {n} elementen.", all_deficits.len(), need.to_string().with_decimal_mark(), list.join("; ")),
         format!("{name}: {} sight deficit(s) (required {} m): {} ({counts}) — {n} entities.", all_deficits.len(), need.to_string().with_decimal_mark(), list.join("; ")),

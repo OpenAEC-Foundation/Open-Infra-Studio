@@ -6,8 +6,9 @@ use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 use super::model::{self, Subsoil};
 use super::stability::{self, Load, Method, SBand, Search, Section};
 use super::{band_boundaries, band_polygons, coloured, disclaimer, hatch, num, side_text, soil, tf, SoilArgs};
-use crate::civiel::as_profiel;
+use crate::civiel::as_profiel::{self, Alignment};
 use crate::civiel::heights::HeightReference;
+use crate::civiel::stationing::{same_up_to, Typed};
 use crate::civiel::terrein::Tin;
 use crate::bridge;
 use crate::civiel::{api, data_value, nice_step, rerun, CivielOptions, Ctx, Maaiveld, Out};
@@ -20,7 +21,7 @@ use crate::nlcs::Element;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Place {
     Line(Option<Handle>),
-    Axis { axis: Option<Handle>, station: f64, left: f64, right: f64 },
+    Axis { axis: Option<Handle>, station: Typed, left: f64, right: f64 },
 }
 
 #[derive(Clone, Debug)]
@@ -58,7 +59,7 @@ impl Request {
     pub fn of(args: &api::Args, base: &CivielOptions) -> Result<(CivielOptions, Self), String> {
         let keys: Vec<&str> = super::SOIL_KEYS.into_iter().chain(OWN_KEYS).chain(["PLAATS"]).collect();
         let o = args.apply(base, &keys)?;
-        let place = match (args.handle("AS")?, args.f64("STATION")?) {
+        let place = match (args.handle("AS")?, args.station("STATION")?) {
             (axis, Some(station)) => Place::Axis { axis, station, left: o.left, right: o.right },
             (Some(_), None) => return Err(tr("AS= vraagt ook STATION=<m>", "AS= needs STATION=<m> too").into()),
             (None, None) => Place::Line(args.handle("LIJN")?),
@@ -105,6 +106,9 @@ struct Plan {
     directions: XY,
     line: Handle,
     label: String,
+    place: Place,
+    key: String,
+    against_the_stations: bool,
 }
 
 impl Plan {
@@ -119,27 +123,41 @@ impl Plan {
                 let points = (0..=n).map(|i| (len / f * i as f64 / n as f64, al.at(len * i as f64 / n as f64).0)).collect();
                 let directions = [al.at(0.0).1, al.at(len).1];
                 let label = if al.name.is_empty() { tr("lijn", "line").into() } else { al.name };
-                Ok(Self { points, directions, line, label })
+                Ok(Self { points, directions, line, label, place: place.clone(), key: api::handle_text(line), against_the_stations: false })
             }
             Place::Axis { axis, station, left, right } => {
                 let (al, line, _) = as_profiel::axis(doc, *axis)?;
-                let end = al.start + al.length() / f;
-                if !(al.start - ROUNDED..=end + ROUNDED).contains(station) {
+                let stations = al.stationing(f);
+                let along = stations.distance(*station)?;
+                if !(-ROUNDED..=al.length() / f + ROUNDED).contains(&along) {
                     return Err(tf!(
                         "De as loopt van {} tot {} m, kilometrering {} m ligt daarbuiten.",
                         "The alignment runs from {} to {} m, station {} m lies outside it.",
-                        num(al.start, 2), num(end, 2), num(*station, 2)
+                        num(al.start, 2), num(al.start + al.length() / f, 2), num(station.number, 2)
                     ));
                 }
-                let s = ((station - al.start) * f).clamp(0.0, al.length());
+                let (station, key) = if stations.has_equations() {
+                    (Typed::parse(&stations.typed(along))?, key_by_place(along))
+                } else {
+                    (Typed::from(station.number), key_by_number(stations.raw(along)))
+                };
+                let s = (along * f).clamp(0.0, al.length());
                 let (p, dir) = al.at(s);
                 let n = count(left + right);
                 let points = (0..=n).map(|i| {
                     let d = -left + (left + right) * i as f64 / n as f64;
                     (d, [p[0] + dir.sin() * d * f, p[1] - dir.cos() * d * f])
                 }).collect();
-                let label = format!("{} {}", if al.name.is_empty() { tr("as", "axis") } else { al.name.as_str() }, crate::civiel::station(*station));
-                Ok(Self { points, directions: [dir - std::f64::consts::FRAC_PI_2; 2], line, label })
+                let label = format!("{} {}", if al.name.is_empty() { tr("as", "axis") } else { al.name.as_str() }, stations.shown(along));
+                Ok(Self {
+                    points,
+                    directions: [dir - std::f64::consts::FRAC_PI_2; 2],
+                    line,
+                    label,
+                    place: Place::Axis { axis: *axis, station, left: *left, right: *right },
+                    key: format!("{} {key} {left:.3} {right:.3}", api::handle_text(line)),
+                    against_the_stations: stations.counts_down(along),
+                })
             }
         }
     }
@@ -160,6 +178,41 @@ impl Plan {
         points.extend_from_slice(&self.points);
         points.extend(self.beyond(1, right, f));
         points
+    }
+
+    fn left_is(&self) -> &'static str {
+        match self.place {
+            Place::Line(_) => tr("links is het begin van je lijn", "left is the start of your line"),
+            Place::Axis { .. } if self.against_the_stations => tr("kijk in de richting van aflopende kilometrering", "look in the direction of decreasing station"),
+            Place::Axis { .. } => tr("kijk in de richting van oplopende kilometrering", "look in the direction of increasing station"),
+        }
+    }
+}
+
+fn key_by_place(along: f64) -> String {
+    format!("{along:.3} m")
+}
+
+fn key_by_number(raw: f64) -> String {
+    format!("{raw:.3}")
+}
+
+pub fn renumbered(axis: Handle, before: &Alignment, after: &Alignment, unit: f64) {
+    let (was, now) = (before.stationing(unit), after.stationing(unit));
+    if was.has_equations() == now.has_equations() {
+        return;
+    }
+    let on_this_axis = format!("{} ", rerun::key("stabiliteit", &api::handle_text(axis)));
+    for (run, _) in rerun::runs("stabiliteit") {
+        let Some((station, rest)) = run.strip_prefix(&on_this_axis).and_then(|rest| rest.split_once(' ')) else { continue };
+        let by_place = rest.strip_prefix("m ");
+        let Some(written) = station.parse::<f64>().ok().filter(|_| station.contains('.') && by_place.is_some() == was.has_equations()) else { continue };
+        let along = if was.has_equations() { written } else { written - was.raw(0.0) };
+        let key = if now.has_equations() { key_by_place(along) } else { key_by_number(now.raw(along)) };
+        let renamed = format!("{on_this_axis}{key} {}", by_place.unwrap_or(rest));
+        if along >= 0.0 && same_up_to(before, after, along * unit) && rerun::drawn(&renamed).is_empty() {
+            rerun::rename(&run, renamed);
+        }
     }
 }
 
@@ -249,21 +302,6 @@ impl Place {
         match self {
             Place::Line(_) => format!("LIJN={handle}"),
             Place::Axis { station, left, right, .. } => format!("AS={handle} STATION={station} LINKS={left} RECHTS={right}"),
-        }
-    }
-
-    fn key(&self, line: Handle) -> String {
-        let handle = api::handle_text(line);
-        match self {
-            Place::Line(_) => handle,
-            Place::Axis { station, left, right, .. } => format!("{handle} {station:.3} {left:.3} {right:.3}"),
-        }
-    }
-
-    pub fn left_is(&self) -> &'static str {
-        match self {
-            Place::Line(_) => tr("links is het begin van je lijn", "left is the start of your line"),
-            Place::Axis { .. } => tr("kijk in de richting van oplopende kilometrering", "look in the direction of increasing station"),
         }
     }
 }
@@ -658,8 +696,8 @@ pub fn draw(opt: &CivielOptions, calculation: &Calculation) -> Result<String, St
     let crit = &main.critical;
     let surf_at = |x: f64| interp(surface, x);
     let (zmin, zmax) = surface.iter().fold((f64::MAX, f64::MIN), |a, p| (a.0.min(p[1]), a.1.max(p[1])));
-    let place = req.place.spelled(line);
-    let mut along = req.place.key(line);
+    let place = profile.drawn.place.spelled(line);
+    let mut along = profile.drawn.key.clone();
     if req.extend != [0.0; 2] {
         along.push_str(&format!(" {:?}", req.extend));
     }
@@ -806,7 +844,7 @@ pub fn draw(opt: &CivielOptions, calculation: &Calculation) -> Result<String, St
         warning.push_str(&tf!(
             " Reken dat door met een van deze regels ({}). Ze nemen aan dat het grondwater in een rechte lijn zakt naar het laagste maaiveld aan de andere kant. Hoger grondwater kan F verlagen.\nAlleen links\n{}\nAlleen rechts\n{}",
             " To calculate that, run one of these lines ({}). They assume groundwater falling in a straight line to the lowest ground on the other side. Higher groundwater can lower F.\nLeft only\n{}\nRight only\n{}",
-            req.place.left_is(), one_side(left.shore, 1.0), one_side(right.shore, -1.0)
+            profile.drawn.left_is(), one_side(left.shore, 1.0), one_side(right.shore, -1.0)
         ));
     }
     if !warning.is_empty() {

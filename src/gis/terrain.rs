@@ -666,15 +666,20 @@ pub fn stations(route: &[XY], step: f64) -> Vec<(f64, XY)> {
     positions
 }
 
-pub fn levels(range: (f64, f64), interval: f64) -> Vec<f64> {
+pub fn levels(range: (f64, f64), interval: f64) -> Result<Vec<f64>, String> {
+    const MOST: usize = 2000;
     let interval = interval.max(0.01);
     let mut l = (range.0 / interval).ceil() * interval;
+    let count = ((range.1 - l) / interval).floor() + 1.0;
     let mut out = Vec::new();
-    while l <= range.1 && out.len() < 2000 {
+    while l <= range.1 {
+        if out.len() == MOST {
+            return Err(tr_format!("hoogtelijnen op {count:.0} hoogtes is te veel (ten hoogste {MOST}): kies een groter interval", "contours at {count:.0} levels is too many (at most {MOST}): choose a larger interval"));
+        }
         out.push((l * 1000.0).round() / 1000.0);
         l += interval;
     }
-    out
+    Ok(out)
 }
 
 pub fn contours(grid: &Grid, levels: &[f64], min_length: f64) -> Vec<(f64, Vec<(Vec<XY>, bool)>)> {
@@ -884,7 +889,7 @@ mod tests {
     fn samples_and_contours() {
         let g = cone();
         assert!((g.sample(10.5, 10.5).unwrap() - 10.0).abs() < 1e-6);
-        let ls = levels(g.range().unwrap(), 2.5);
+        let ls = levels(g.range().unwrap(), 2.5).unwrap();
         assert_eq!(ls, vec![0.0, 2.5, 5.0, 7.5, 10.0]);
         let c = contours(&g, &[5.0], 0.0);
         assert_eq!(c.len(), 1);
@@ -904,6 +909,6 @@ mod tests {
         let ch: Vec<f64> = st.iter().map(|s| s.0).collect();
         assert_eq!(ch, vec![0.0, 4.0, 8.0, 10.0, 12.0, 15.0]);
         assert_eq!(st[4].1, [10.0, 2.0]);
-        assert_eq!(levels((0.2, 1.1), 0.5), vec![0.5, 1.0]);
+        assert_eq!(levels((0.2, 1.1), 0.5), Ok(vec![0.5, 1.0]));
     }
 }

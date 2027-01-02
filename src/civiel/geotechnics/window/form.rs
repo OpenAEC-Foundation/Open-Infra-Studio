@@ -11,6 +11,7 @@ use super::super::{num, soil, tf};
 use super::Values;
 use crate::civiel::api::{self, Args};
 use crate::civiel::grading::number;
+use crate::civiel::stationing::Typed;
 use crate::civiel::CivielOptions;
 use crate::gis::crs::XY;
 use crate::hoogte::nap;
@@ -284,7 +285,7 @@ impl Form {
         self.sampled += 1;
     }
 
-    pub fn choose(&mut self, chosen: LineInDrawing, across: bool, middle: f64, pointed_at: Option<f64>) {
+    pub fn choose(&mut self, chosen: LineInDrawing, across: bool, middle: String, pointed_at: Option<String>) {
         self.line = Some(chosen.line);
         let mut station = pointed_at;
         if self.inputs_of != Some(chosen) {
@@ -307,7 +308,7 @@ impl Form {
             self.inputs_of = Some(chosen);
         }
         if let Some(station) = station {
-            self.inputs.texts.insert("station", typed((station * 100.0).round() / 100.0));
+            self.inputs.texts.insert("station", station.with_decimal_mark());
         }
     }
 
@@ -447,7 +448,10 @@ impl Form {
         if !self.inputs.across {
             return Ok(Place::Line(Some(line)));
         }
-        let station = self.number("station").ok_or_else(|| tr("Vul de kilometrering in.", "Enter the station.").to_string())?;
+        if self.text("station").trim().is_empty() {
+            return Err(tr("Vul de kilometrering in.", "Enter the station.").into());
+        }
+        let station = Typed::parse(self.text("station"))?;
         let width = |key| self.number(key).filter(|w| (0.5..=1000.0).contains(w)).ok_or_else(|| tr("Geef links en rechts een breedte van 0,5 tot 1000 m.", "Enter a width of 0.5 to 1000 m left and right.").to_string());
         Ok(Place::Axis { axis: Some(line), station, left: width("width_left")?, right: width("width_right")? })
     }

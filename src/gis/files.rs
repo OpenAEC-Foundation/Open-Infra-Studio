@@ -242,18 +242,23 @@ pub(crate) fn epsg_from_name(name: &str) -> Option<String> {
         .then(|| format!("EPSG:{last}"))
 }
 
-fn wkt_identity(wkt: &str) -> (Option<String>, Option<String>) {
+fn wkt_identity(wkt: &str, otherwise: impl FnOnce(&str) -> Option<String>) -> Option<String> {
+    let Some(parts) = super::wkt::identity(wkt) else {
+        return wkt.split('"').nth(1).and_then(crs::code_for_name);
+    };
     let unit = super::wkt::projected_metres_per_unit(wkt);
-    let by_name = |name: &str| super::crs::code_for_name(name).filter(|code| unit.is_none_or(|metres| super::crs::counts_in(code, metres)));
-    match super::wkt::identity(wkt) {
-        Some(parts) => {
-            let found = parts.iter().find_map(|id| {
-                id.code.clone().filter(|c| super::crs::known(c).is_some()).or_else(|| id.name.as_deref().and_then(by_name))
-            });
-            (found, parts.first().and_then(|id| id.code.clone()))
+    for id in &parts {
+        if let Some(code) = id.code.as_ref().filter(|c| crs::known(c).is_some()) {
+            return Some(code.clone());
         }
-        None => (wkt.split('"').nth(1).and_then(by_name), None),
+        let Some(name) = id.name.as_deref() else { continue };
+        let Some(code) = crs::code_for_name(name) else { continue };
+        if unit.is_some_and(|metres| !crs::counts_in(&code, metres)) {
+            continue;
+        }
+        return crs::matching_projection(name, code, wkt, unit);
     }
+    otherwise(wkt).or_else(|| parts.first()?.code.clone())
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -296,6 +301,16 @@ impl Unresolved {
         }
     }
 
+    pub(crate) fn partly_unread() -> Self {
+        Self {
+            explanation: Some(tr(
+                "niet alle gegevens achter de punten zijn te lezen, en het stelsel kan daarin staan.",
+                "not all records behind the points can be read, and the system may be in one of them."
+            ).to_owned()),
+            ..Default::default()
+        }
+    }
+
     pub(crate) fn local_numbers(name: &str, unit: f64) -> Self {
         Self {
             explanation: Some(crate::lang::tr_format!(
@@ -306,6 +321,8 @@ impl Unresolved {
             ..Default::default()
         }
     }
+
+    pub(crate) fn explanation(&self) -> Option<&str> { self.explanation.as_deref() }
 
     pub(crate) fn reason(&self, file: &str) -> String {
         if let Some(reason) = &self.explanation { return format!("{file}: {reason}"); }
@@ -432,13 +449,11 @@ pub(crate) fn prj_height_unit(path: &Path) -> Option<super::units::Stated> {
 }
 
 pub(crate) fn crs_from_wkt(wkt: &str) -> Option<String> {
-    let (found, stated) = wkt_identity(wkt);
-    found.or_else(|| super::crs::register_wkt(wkt)).or(stated)
+    wkt_identity(wkt, crs::register_wkt)
 }
 
 pub fn epsg_from_wkt(wkt: &str) -> Option<String> {
-    let (found, stated) = wkt_identity(wkt);
-    found.or(stated)
+    wkt_identity(wkt, |_| None)
 }
 
 pub(crate) fn geojson_system(member: &Value) -> Statement {

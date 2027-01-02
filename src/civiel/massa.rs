@@ -7,7 +7,7 @@ use super::afgeleid::{self, Source};
 use super::as_profiel::{self, Alignment};
 use super::grading::{fmt_n, tf};
 use super::terrein::{m3, Tin};
-use super::{api, nice_step, record, station, Ctx, Maaiveld, Out};
+use super::{api, nice_step, record, Ctx, Maaiveld, Out};
 use crate::bridge;
 use crate::gis::crs::XY;
 use crate::lang::{tr, DecimalMark};
@@ -361,6 +361,7 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
         v += vstep;
     }
     let label = nice_step(20.0 * opt.nlcs.scale / 1000.0).max(1.0);
+    let stations = al.stationing(f);
     let mass_at = |s: f64| -> f64 {
         for i in 1..h.s.len() {
             if s <= h.s[i] + 1e-9 {
@@ -377,7 +378,7 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
         if s > 1e-9 && s < len - 1e-9 {
             out.put(&frame, pl(vec![[x, gy(base)], [x, y1]], &frame));
         }
-        out.put(&frame_t, [ctx.text([x - 1.0 * k, y0 + 1.5 * row], &station(al.start + s), 1.8, std::f64::consts::FRAC_PI_2, &frame_t, None)]);
+        out.put(&frame_t, [ctx.text([x - 1.0 * k, y0 + 1.5 * row], &stations.shown(s), 1.8, std::f64::consts::FRAC_PI_2, &frame_t, None)]);
         out.put(&frame_t, [ctx.text([x - 1.0 * k, y0 + 0.5 * row], &m3(mass_at(s)), 1.8, std::f64::consts::FRAC_PI_2, &frame_t, None)]);
         s += label;
     }
@@ -402,7 +403,7 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
     out.put(&bal_l, pl(vec![[at[0], gy(0.0)], [x1, gy(0.0)]], &bal_l));
     for b in &h.balance_points {
         out.put(&bal_l, pl(vec![[gx(*b), gy(base)], [gx(*b), y1]], &bal_l));
-        let t = ctx.text([gx(*b) + 1.0 * k, gy(0.0) + 1.0 * k], &station(al.start + b), 1.8, std::f64::consts::FRAC_PI_2, &bal_l, None);
+        let t = ctx.text([gx(*b) + 1.0 * k, gy(0.0) + 1.0 * k], &stations.shown(*b), 1.8, std::f64::consts::FRAC_PI_2, &bal_l, None);
         out.put(&bal_l, [aligned(t, TextHorizontalAlignment::Left, TextVerticalAlignment::Bottom)]);
     }
     for lp in &h.loops {
@@ -463,7 +464,7 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
     let dcm = |v: f64, d: usize| format!("{v:.d$}").with_decimal_mark();
     let mut text = String::from(crate::lang::tr("Station;Afstand (m);Afgraven (m3);Ophogen (m3);Hergebruik (m3);Afvoer (m3);Massa (m3)\n", "Station;Distance (m);Cut (m3);Fill (m3);Reuse (m3);Haul away (m3);Mass (m3)\n"));
     for (i, r) in rows.iter().enumerate() {
-        text.push_str(&format!("{};{};{};{};{};{};{}\n", station(al.start + r.s), dcm(r.s, 2), dcm(r.cut, 1), dcm(r.fill, 1), dcm(h.reused[i], 1), dcm(h.waste[i], 1), dcm(h.mass[i], 1)));
+        text.push_str(&format!("{};{};{};{};{};{};{}\n", stations.shown(r.s), dcm(r.s, 2), dcm(r.cut, 1), dcm(r.fill, 1), dcm(h.reused[i], 1), dcm(h.waste[i], 1), dcm(h.mass[i], 1)));
     }
     let mut file = name.replace(' ', "_").to_lowercase();
     if as_profiel::axes_named(&doc, &al.name).len() > 1 {
@@ -494,14 +495,14 @@ pub fn mass_haul_diagram(opt: &super::CivielOptions, req: Request, progress: &dy
     api::note("overschot_m3", h.surplus);
     api::note("tekort_m3", h.shortage);
     api::note("eindmassa_m3", end);
-    api::note("balanspunten", h.balance_points.iter().map(|b| serde_json::json!({"station": al.start + b, "tekst": station(al.start + b)})).collect::<Vec<_>>());
+    api::note("balanspunten", h.balance_points.iter().map(|b| serde_json::json!({"station": al.start + b, "tekst": stations.shown(*b)})).collect::<Vec<_>>());
     api::note(
         "lussen",
-        h.loops.iter().map(|l| serde_json::json!({"van": al.start + l.from, "tot": al.start + l.to, "richting": if l.sign > 0.0 { "vooruit" } else { "terug" }, "volume_m3": l.volume, "vrij_koorde": l.chord.map(|c| serde_json::json!({"massa_m3": c.0, "van": al.start + c.1, "tot": al.start + c.2}))})).collect::<Vec<_>>(),
+        h.loops.iter().map(|l| stations.beside(serde_json::json!({"van": al.start + l.from, "tot": al.start + l.to, "richting": if l.sign > 0.0 { "vooruit" } else { "terug" }, "volume_m3": l.volume, "vrij_koorde": l.chord.map(|c| stations.beside(serde_json::json!({"massa_m3": c.0, "van": al.start + c.1, "tot": al.start + c.2}), &[("van", c.1), ("tot", c.2)]))}), &[("van", l.from), ("tot", l.to)])).collect::<Vec<_>>(),
     );
     api::note(
         "stations",
-        rows.iter().enumerate().map(|(i, r)| serde_json::json!({"station": al.start + r.s, "afgraven_m3": r.cut, "ophogen_m3": r.fill, "hergebruik_m3": h.reused[i], "afvoer_m3": h.waste[i], "massa_m3": h.mass[i]})).collect::<Vec<_>>(),
+        rows.iter().enumerate().map(|(i, r)| stations.beside(serde_json::json!({"station": al.start + r.s, "afgraven_m3": r.cut, "ophogen_m3": r.fill, "hergebruik_m3": h.reused[i], "afvoer_m3": h.waste[i], "massa_m3": h.mass[i]}), &[("station", r.s)])).collect::<Vec<_>>(),
     );
     api::note("plaats", serde_json::json!([at[0], at[1]]));
     Ok(tf!(

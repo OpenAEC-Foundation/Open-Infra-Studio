@@ -281,7 +281,7 @@ pub fn contour_lines(site: &Site, opt: &AhnOptions, progress: &dyn Fn(String)) -
     let range = grid.range().ok_or_else(|| format!("{} {}", src.label(), tr("heeft geen hoogtes in het importgebied", "has no heights in the import area")))?;
     progress(tr("Hoogtelijnen berekenen…", "Tracing contour lines…").into());
     let interval = if src.fine() { opt.interval.max(0.05) } else { opt.interval.max(1.0) };
-    let levels = terrain::levels(range, interval);
+    let levels = terrain::levels(range, interval)?;
     let min_length = (8.0 * grid.cell).max(10.0);
     let lines = terrain::contours(&grid, &levels, min_length);
     let to = grid_to_drawing(site, &src.crs, f)?;

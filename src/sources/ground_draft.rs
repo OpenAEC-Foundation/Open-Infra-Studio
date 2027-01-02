@@ -195,7 +195,11 @@ fn described_by_the_file(spot: &Spot, form: &mut Form, area: Option<&Area>, canc
     technique.describe(&Server::new(&first, &first.layers[0], key.as_deref(), cancelled)).map_err(|fault| refused_at(spot, fault))
 }
 
-fn lays_out(area: &Area, own: &str) -> Result<Sample, String> {
+fn sample_for(form: &mut Form, area: &Area, own: &str) -> Result<Sample, String> {
+    if matches!(form.technique.as_str(), "arcgis_image" | "arcgis_map") && !form::horizontal(own) {
+        form.crs = None;
+        return Ok(Sample { area: area.within("EPSG:4326")?, crs: "EPSG:4326".into() });
+    }
     let there = if crs::is_geographic(own) { area.bbox } else { area.within(own)?.map(f64::round) };
     Ok(Sample { area: there, crs: if crs::is_geographic(own) { area.crs.clone() } else { own.to_owned() } })
 }
@@ -343,7 +347,7 @@ pub(super) fn draft(started: Started) -> Result<Json, Failed> {
         asks(&mut form, &seen, &described);
         form.questions.push(question("check.expect.values", tr("Zoek voor drie plekken in check.sample de hoogte op langs een andere weg dan dit programma, zoals de kaart van de leverancier, en zet ze in check.expect.values: {\"id\": \"<x>,<y>\", \"property\": \"height\", \"equals\": <hoogte in meters>, \"tolerance\": 0.05}. De plek staat in het stelsel van check.sample.", "Look up the height at three places within check.sample by another way than this program, such as the supplier's own viewer, and put them in check.expect.values: {\"id\": \"<x>,<y>\", \"property\": \"height\", \"equals\": <height in metres>, \"tolerance\": 0.05}. The place is in the system of check.sample."), Vec::new()));
     }
-    let sample = lays_out(&area, &own).map_err(failed)?;
+    let sample = sample_for(&mut form, &area, &own).map_err(failed)?;
     if !form.personal {
         form.check = Some(Check { sample: Some(sample.clone()), ..Check::default() });
     }

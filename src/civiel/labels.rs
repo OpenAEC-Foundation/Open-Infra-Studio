@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::as_profiel::{design_z, Alignment, Pvi, Seg};
 use super::bladen::aligned;
+use super::stationing::Stationing;
 use super::{api, data_value, record, station, CivielOptions, Ctx};
 use crate::bridge;
 use crate::gis::crs::XY;
@@ -192,6 +193,17 @@ pub fn height(v: f64, decimals: usize) -> String {
     format!("{v:+.decimals$}").with_decimal_mark()
 }
 
+fn station_label(stations: &Stationing, s: f64, without_equations: f64, style: &StationStyle, decimals: usize) -> String {
+    let finest = if style.formaat.eq_ignore_ascii_case("hectometer") {
+        100.0
+    } else if decimals == 0 {
+        1.0
+    } else {
+        0.01
+    };
+    stations.numbered(s, without_equations, finest, |number| station_text(number, style, decimals))
+}
+
 pub fn station_text(m: f64, s: &StationStyle, decimals: usize) -> String {
     let body = if s.formaat.eq_ignore_ascii_case("hectometer") {
         num(m / 1000.0, 1)
@@ -334,6 +346,17 @@ pub fn entity_fingerprint(e: &EntityType) -> String {
     fingerprint(&shape(e), &texts)
 }
 
+fn source_fingerprint(doc: &CadDocument, kind: Kind, e: &EntityType) -> String {
+    let of_the_line = entity_fingerprint(e);
+    let stations = match kind {
+        Kind::Pvi => profile_map(doc, e).ok().map(|map| map.stations),
+        Kind::Stationering | Kind::Bogen => Alignment::from_entity(e).map(|al| al.stationing(1.0)),
+        _ => None,
+    };
+    let equations = stations.map(|stations| stations.listed()).unwrap_or_default();
+    if equations.is_empty() { of_the_line } else { fingerprint(&[], &[of_the_line, serde_json::Value::from(equations).to_string()]) }
+}
+
 fn surface_of(doc: &CadDocument, status: char, spots: &[XY]) -> Result<Option<super::terrein::Tin>, String> {
     if status == 'N' {
         return super::terrein::Tin::design(doc);
@@ -408,22 +431,18 @@ impl Painter<'_> {
         let t = layer(self.ctx, &st.laag, Element::T)?;
         let small = st.klein_m.max(1.0) * f;
         let big = st.groot_m.max(st.klein_m.max(1.0)) * f;
-        let start = al.start * f;
-        let len = al.length();
+        let stations = al.stationing(f);
         let mut out = Vec::new();
-        let mut s = (start / small).ceil() * small - start;
-        while s <= len + 1e-9 {
-            let abs = start + s;
-            let is_big = ((abs / big).round() * big - abs).abs() < 1e-6 * f.max(1.0);
+        for (s, number) in stations.rounds(small) {
+            let is_big = ((number * f / big).round() * big - number * f).abs() < 1e-6 * f.max(1.0);
             let (p, dir) = al.at(s);
             let nrm = [-dir.sin(), dir.cos()];
             let half = if is_big { 2.5 } else { 1.2 } * k;
             out.push((g.clone(), self.line([p[0] - nrm[0] * half, p[1] - nrm[1] * half], [p[0] + nrm[0] * half, p[1] + nrm[1] * half], &g, d)));
             if is_big {
                 let at = [p[0] + nrm[0] * (half + 1.0 * k), p[1] + nrm[1] * (half + 1.0 * k)];
-                out.push((t.clone(), self.outward(at, &station_text(abs / f, st, 0), dir + FRAC_PI_2, &t, d)));
+                out.push((t.clone(), self.outward(at, &station_label(&stations, s / f, number, st, 0), dir + FRAC_PI_2, &t, d)));
             }
-            s += small;
         }
         Ok(out)
     }
@@ -435,6 +454,7 @@ impl Painter<'_> {
         let pg = layer(self.ctx, &cs.laag_punten, Element::G)?;
         let pt = layer(self.ctx, &cs.laag_punten, Element::T)?;
         let tt = layer(self.ctx, &cs.laag, Element::T)?;
+        let stations = al.stationing(f);
         let mut out = Vec::new();
         for m in al.marks() {
             if !matches!(m.code, "BB" | "EB" | "OB" | "HP") {
@@ -445,7 +465,7 @@ impl Painter<'_> {
             let half = 4.0 * k;
             out.push((pg.clone(), self.line([p[0] - nrm[0] * half, p[1] - nrm[1] * half], [p[0] + nrm[0] * half, p[1] + nrm[1] * half], &pg, d)));
             let at = [p[0] - nrm[0] * (half + 1.0 * k), p[1] - nrm[1] * (half + 1.0 * k)];
-            let label = format!("{} {}", m.code, station_text(al.start + m.s / f, &self.style.stationering, dec.station));
+            let label = format!("{} {}", m.code, station_label(&stations, m.s / f, al.start + m.s / f, &self.style.stationering, dec.station));
             out.push((pt.clone(), self.outward(at, &label, dir - FRAC_PI_2, &pt, d)));
         }
         let mut run = 0.0;
@@ -494,7 +514,7 @@ impl Painter<'_> {
             out.extend(crate::emit::markers(&[tip], &g.name, 0.8 * k, Some(d)).into_iter().map(|e| (g.clone(), e)));
             let top = [tip[0], tip[1].max(on[1]) + 4.0 * k];
             out.push((g.clone(), self.line([on[0], on[1].min(tip[1])], top, &g, d)));
-            let label = format!("{}{} {}", ps.voorvoegsel, station_text(map.start + q.s, &self.style.stationering, dec.station), height(q.z, dec.hoogte));
+            let label = format!("{}{} {}", ps.voorvoegsel, station_label(&map.stations, q.s, map.start + q.s, &self.style.stationering, dec.station), height(q.z, dec.hoogte));
             out.push((t.clone(), self.text([top[0] - 1.2 * k, top[1] + 1.0 * k], &label, FRAC_PI_2, &t, d, TextHorizontalAlignment::Left)));
             if q.l > 0.0 && j > 0 && j + 1 < p.len() {
                 let (g1, g2) = (grade(&p[j - 1], q), grade(q, &p[j + 1]));
@@ -598,6 +618,7 @@ struct ProfileMap {
     v: f64,
     f: f64,
     start: f64,
+    stations: Stationing,
     shift: XY,
 }
 
@@ -618,9 +639,11 @@ fn profile_map(doc: &CadDocument, design: &EntityType) -> Result<ProfileMap, Str
         .model_space_entities()
         .filter(|e| data_value(e, "lengteprofiel").is_some() && of_axis(e))
         .last()
-        .ok_or_else(|| crate::lang::tr_format!("geen lengteprofiel van {axis} gevonden", "no long profile of {axis} found"))?;
+        .ok_or_else(|| crate::lang::tr_format!("geen lengteprofiel van {axis} gevonden: maak er eerst een (CIV_LONG_PROFILE)", "no long profile of {axis} found: make one first (CIV_LONG_PROFILE)"))?;
     let get = |k: &str| data_value(frame, k).and_then(|v| v.parse::<f64>().ok()).ok_or_else(|| crate::lang::tr_format!("het lengteprofiel mist '{k}'", "the long profile lacks '{k}'"));
-    let mut map = ProfileMap { x_nul: get("x_nul")?, y_basis: get("y_basis")?, basis: get("basis")?, v: get("overhoging")?, f: get("eenheid")?, start: get("beginstation")?, pvis, shift: [0.0, 0.0] };
+    let (f, start) = (get("eenheid")?, get("beginstation")?);
+    let stations = Stationing::of_section(doc, frame, f, start);
+    let mut map = ProfileMap { x_nul: get("x_nul")?, y_basis: get("y_basis")?, basis: get("basis")?, v: get("overhoging")?, f, start, stations, pvis, shift: [0.0, 0.0] };
     if let EntityType::LwPolyline(l) = design {
         if let Some(first) = l.vertices.first() {
             let s0 = map.pvis[0].s;
@@ -707,7 +730,7 @@ fn tin_groups(p: &Painter, kind: Kind, status: char, tin: &super::terrein::Tin, 
 
 fn entity_group(p: &Painter, doc: &CadDocument, kind: Kind, e: &EntityType) -> Result<Group, String> {
     let bron = hex(e.common().handle);
-    let d = record(&[("label", kind.code().to_string()), ("bron", bron.clone()), ("vingerafdruk", entity_fingerprint(e))]);
+    let d = record(&[("label", kind.code().to_string()), ("bron", bron.clone()), ("vingerafdruk", source_fingerprint(doc, kind, e))]);
     let ents = match kind {
         Kind::Stationering | Kind::Bogen => {
             let al = Alignment::from_entity(e).ok_or(tr("de bron is geen as", "the source is no alignment"))?;
@@ -784,12 +807,17 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
         if picked.is_empty() { all } else { picked }
     };
     let mut kinds = req.kinds.clone();
+    let mut without_heights = String::new();
     if kinds.is_empty() {
         if axis.is_some() {
             kinds.extend([Kind::Stationering, Kind::Bogen]);
         }
-        if design.is_some() {
-            kinds.extend([Kind::Pvi, Kind::Hellingen]);
+        match design.map(|design| profile_map(&doc, design)) {
+            Some(Err(why)) if axis.is_some() => {
+                without_heights = crate::lang::tr_format!(" Zonder labels voor PVI's en hellingen: {why}.", " Without labels for PVIs and grades: {why}.");
+            }
+            Some(_) => kinds.extend([Kind::Pvi, Kind::Hellingen]),
+            None => {}
         }
         if kinds.is_empty() && selected.iter().any(|e| matches!(e, EntityType::Point(_))) {
             kinds.push(Kind::Punten);
@@ -870,13 +898,28 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     api::note("soorten", serde_json::json!(per_kind));
     api::note("stijl", style_path().display().to_string());
     let (list, path) = (summary.join(", "), style_path().display().to_string());
-    Ok(crate::lang::tr_format!("Labels: {total} elementen ({list}), stijl {path}.", "Labels: {total} entities ({list}), style {path}."))
+    Ok(crate::lang::tr_format!("Labels: {total} elementen ({list}), stijl {path}.{without_heights}", "Labels: {total} entities ({list}), style {path}.{without_heights}"))
+}
+
+pub(super) fn follow(opt: &CivielOptions, replaced: &[Handle], by: Handle) -> Result<usize, String> {
+    let moved: Vec<(String, String, Vec<Handle>)> = bridge::index_read()
+        .into_iter()
+        .filter(|(k, _, _)| k == "labels")
+        .filter_map(|(_, old, handles)| {
+            let (kind, source, variant) = parse_key(&old)?;
+            let follows = api::parse_handle(&source).is_ok_and(|source| replaced.contains(&source));
+            follows.then(|| (key(kind, &hex(by), &variant), old, handles))
+        })
+        .collect();
+    if moved.is_empty() {
+        return Ok(0);
+    }
+    let (new_keys, old_keys): (Vec<_>, Vec<_>) = moved.into_iter().map(|(new, old, handles)| ((new, handles), (old, Vec::new()))).unzip();
+    bridge::index_set_many("labels", &old_keys.into_iter().chain(new_keys.iter().cloned()).collect::<Vec<_>>());
+    Ok(redraw_changed(opt, new_keys, &|_| {})?.updated)
 }
 
 pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, String> {
-    let style = style()?;
-    let ctx = Ctx::new(opt)?;
-    let painter = Painter { ctx: &ctx, style: &style };
     let groups: Vec<(String, Vec<Handle>)> = bridge::index_read().into_iter().filter(|(k, _, _)| k == "labels").map(|(_, key, h)| (key, h)).collect();
     if groups.is_empty() {
         api::note("bijgewerkt", 0);
@@ -884,9 +927,27 @@ pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, 
         api::note("ongewijzigd", 0);
         return Ok(tr("Geen labels om bij te werken (CIV_LABELS).", "No labels to update (CIV_LABELS).").into());
     }
+    let Redrawn { updated, gone, same, unusable } = redraw_changed(opt, groups, progress)?;
+    api::note("bijgewerkt", updated);
+    api::note("verwijderd", gone);
+    api::note("ongewijzigd", same);
+    Ok(crate::lang::tr_format!("Labels bijgewerkt: {updated} bron(nen) opnieuw gelabeld, {gone} verwijderd (bron weg), {same} ongewijzigd.{unusable}", "Labels updated: {updated} source(s) labelled again, {gone} removed (source gone), {same} unchanged.{unusable}"))
+}
+
+struct Redrawn {
+    updated: usize,
+    gone: usize,
+    same: usize,
+    unusable: String,
+}
+
+fn redraw_changed(opt: &CivielOptions, groups: Vec<(String, Vec<Handle>)>, progress: &dyn Fn(String)) -> Result<Redrawn, String> {
+    let style = style()?;
+    let ctx = Ctx::new(opt)?;
+    let painter = Painter { ctx: &ctx, style: &style };
     let sources: Vec<Handle> = groups.iter().filter_map(|(k, _)| parse_key(k)).filter(|(_, b, _)| !b.starts_with("tin:")).filter_map(|(_, b, _)| api::parse_handle(&b).ok()).collect();
     let tins = groups.iter().any(|(k, _)| k.contains(" tin:"));
-    let needs: &[&str] = if tins { &["lengteprofiel", "tin"] } else { &["lengteprofiel"] };
+    let needs: &[&str] = if tins { &["as", "lengteprofiel", "tin"] } else { &["as", "lengteprofiel"] };
     progress(tr("Labels: bronnen lezen …", "Labels: reading the sources …").into());
     let doc = super::document(needs, &sources)?;
     let mut tin_cache = HashMap::new();
@@ -940,7 +1001,7 @@ pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, 
             gone += 1;
             continue;
         };
-        if entity_fingerprint(src) == stored {
+        if source_fingerprint(&doc, kind, src) == stored {
             same += 1;
             changes.push((key, live));
             continue;
@@ -962,11 +1023,8 @@ pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, 
         changes.extend(write(tr("Labels bijwerken", "Update labels"), redraw)?);
     }
     bridge::index_set_many("labels", &changes);
-    api::note("bijgewerkt", updated);
-    api::note("verwijderd", gone);
-    api::note("ongewijzigd", same);
     let unusable = super::as_profiel::unusable_designs(sources.iter().filter_map(|h| doc.get_entity(*h)));
-    Ok(crate::lang::tr_format!("Labels bijgewerkt: {updated} bron(nen) opnieuw gelabeld, {gone} verwijderd (bron weg), {same} ongewijzigd.{unusable}", "Labels updated: {updated} source(s) labelled again, {gone} removed (source gone), {same} unchanged.{unusable}"))
+    Ok(Redrawn { updated, gone, same, unusable })
 }
 
 #[cfg(test)]
