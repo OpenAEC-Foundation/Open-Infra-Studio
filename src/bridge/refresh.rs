@@ -1261,11 +1261,11 @@ impl Refreshed {
                 "For {unrecorded} of the uncertain ones there is no record of the import that drew them: they come from v2026.49.0 or older, or you copied or cut them. Whether they were moved, or drawn differently then, cannot be seen. Do not rely on their place: compare them with what is drawn now and erase what can go. GIS_IMPORT_REMOVE {removal} takes out everything of this delivery without a recorded import at once, also what you changed on it; what is drawn now stays."
             ));
         }
-        if let Some(apart) = self.beside.map(|metres| crate::things::update::metres(metres)) {
+        if let Some(apart) = self.beside.map(crate::things::update::metres) {
             told.push(' ');
             told.push_str(&tr_format!(
-                "Ze staan allemaal {apart} naast dezelfde objecten van nu; waarschijnlijk zijn ze eerder met een andere omzetting geplaatst. Haal de oude import weg met GIS_IMPORT_REMOVE.",
-                "They all stand {apart} beside the same objects of now; they were probably placed earlier by another conversion. Take the old import out with GIS_IMPORT_REMOVE."
+                "De nieuwe objecten liggen ongeveer {apart} van de eerdere. Dat kan komen door een andere omzetting of doordat de objecten zijn verplaatst. Controleer dit voordat je een oude import weghaalt met GIS_IMPORT_REMOVE.",
+                "The new objects are about {apart} from the earlier ones. A different coordinate conversion or moving the objects could explain the difference. Check before removing an earlier import with GIS_IMPORT_REMOVE."
             ));
         }
         if !self.pictures_moved_to.is_empty() {
@@ -1315,7 +1315,7 @@ fn shifted_from(old: &Earlier, entity: &EntityType, piece: &Piece, per_metre: f6
 fn beside_the_new(earlier: &[Earlier], fates: &[Old], entities: &[EntityType], arriving: &[Piece]) -> Option<f64> {
     const SAMPLES: usize = 9;
     const FEWEST: usize = 2;
-    const SHIFTS_OF_A_CONVERSION: std::ops::Range<f64> = 0.01..30.0;
+    const MIN_SHIFT_METRES: f64 = 0.01;
     const ALIKE: f64 = 0.05;
     let per_metre = target().map_or(1.0, |t| t.unit_factor);
     let uncertain: Vec<&Earlier> = earlier.iter().zip(fates).filter(|(_, fate)| **fate == Old::Uncertain).map(|(old, _)| old).collect();
@@ -1324,7 +1324,7 @@ fn beside_the_new(earlier: &[Earlier], fates: &[Old], entities: &[EntityType], a
     let [first, ..] = shifts.as_slice() else { return None };
     let metres = first[0].hypot(first[1]);
     let together = shifts.iter().all(|s| (s[0] - first[0]).hypot(s[1] - first[1]) <= ALIKE);
-    (shifts.len() >= FEWEST && together && SHIFTS_OF_A_CONVERSION.contains(&metres)).then_some(metres)
+    (shifts.len() >= FEWEST && together && metres >= MIN_SHIFT_METRES).then_some(metres)
 }
 
 impl<'a> Judged<'a> {

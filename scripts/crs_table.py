@@ -41,6 +41,18 @@ VERSIONS = {
     "EPSG:6140": (0.1, ("EPSG:1193", "EPSG:1194", "EPSG:1195", "EPSG:1196", "EPSG:1197", "EPSG:1198", "EPSG:1365")),
     "EPSG:6258": (0.1, ("EPSG:1407", "EPSG:1412")),
 }
+FORMER_DATUMS = {
+    "EPSG:6125": ("EPSG:6613", 0, "Samboja, now an alias of Gunung Segara"),
+    "EPSG:6234": ("EPSG:6197", 0, "Garoua, EPSG:4234 replaced by 4197"),
+    "EPSG:6235": ("EPSG:6623", 0, "Guyane Francaise, now an alias of Centre Spatial Guyanais 1967"),
+    "EPSG:6291": ("EPSG:6618", 0, "South American Datum 1969, EPSG:4291 replaced by 4618"),
+    "EPSG:6635": ("EPSG:6750", 30, "ST87 Ouvea, International 1924 to WGS 84, up to 30 m between 2983 and 3164"),
+    "EPSG:6731": ("EPSG:6752", 0, "Viti Levu 1916, now an alias of Viti Levu 1912"),
+    "EPSG:6819": ("EPSG:6307", 0, "Nord Sahara 1959 after conversion from the Paris meridian"),
+    "ESRI:106228": ("EPSG:6752", 0, "D_Viti_Levu_1916, the Esri alias of EPSG:6731"),
+    "ESRI:106256": ("EPSG:1111", 0, "D_Nepal_Nagarkot, the Esri alias of Nepal 1981"),
+}
+WITHOUT_SWISS_GRID = {"EPSG:1646", "EPSG:1766"}
 ENSEMBLES_WORTH_JOINING_METRES = 0.25
 
 BORDERS_OF_THE_UNITED_STATES = "https://www2.census.gov/geo/tiger/TIGER2023/INTERNATIONALBOUNDARY/tl_2023_us_internationalboundary.zip"
@@ -135,6 +147,13 @@ class Table:
     def unit(self, auth, code, value):
         return None if value is None else value * self.units[(auth, code)]
 
+    def arcseconds(self, auth, code, value):
+        if auth == "EPSG" and str(code) == "9110":
+            degrees, rest = divmod(round(abs(value) * 1e9), 10**9)
+            minutes, seconds = divmod(rest, 10**7)
+            return math.copysign(degrees * 3600 + minutes * 60 + seconds / 1e5, value)
+        return self.unit(auth, code, value) * ARCSEC_PER_RAD
+
     def geodetic_datums(self):
         for auth, code, name, a, ua, uc, rf, b, ensemble, deprecated in self.db.execute(
             """select d.auth_name, d.code, d.name, e.semi_major_axis, e.uom_auth_name, e.uom_code, e.inv_flattening,
@@ -171,6 +190,12 @@ class Table:
                 if datum not in self.datums:
                     sys.exit(f"{datum} is no datum in this database")
                 self.lines.append(["S", system, datum, number(metres)])
+
+    def former_datums(self):
+        used = {datum for pair in self.ops.values() for datum in pair}
+        for former, (current, metres, _) in FORMER_DATUMS.items():
+            if former in self.datums and former not in used and current in used:
+                self.lines.append(["S", current, former, number(metres)])
 
     def axes(self, auth, code):
         rows = self.db.execute(
@@ -286,7 +311,7 @@ class Table:
             AUTHORITIES,
         ).fetchall():
             auth, code, name, method, sa, sc, ta, tc, accuracy = row[:9]
-            if "full matrix" in method or "compound" in method:
+            if "compound" in method:
                 continue
             pair = self.datum_pair(sa, sc, ta, tc)
             if not pair:
@@ -300,7 +325,8 @@ class Table:
             params = [*translation, *rotation, scale]
             if "Molodensky-Badekas" in method:
                 params += [self.unit(pua, puc, v) for v in (px, py, pz)]
-            self.add_op("helmert_transformation", auth, code, name, pair, accuracy, "h", " ".join(number(v) for v in params))
+            kind = "m" if "full matrix" in method else "h"
+            self.add_op("helmert_transformation", auth, code, name, pair, accuracy, kind, " ".join(number(v) for v in params))
 
     def grid_ops(self):
         alternatives = {
@@ -329,6 +355,14 @@ class Table:
             self.add_op("grid_transformation", auth, code, name, pair, accuracy, "g", f"{file} {1 if inverse else 0}")
 
     def other_ops(self):
+        meridians = {
+            f"{auth}:{code}": self.arcseconds(ua, uc, lon)
+            for auth, code, ua, uc, lon in self.db.execute(
+                """select d.auth_name, d.code, p.uom_auth_name, p.uom_code, p.longitude
+                   from geodetic_datum d join prime_meridian p
+                   on d.prime_meridian_auth_name = p.auth_name and d.prime_meridian_code = p.code"""
+            )
+        }
         for auth, code, name, method, sa, sc, ta, tc, accuracy, v1, u1a, u1c, v2, u2a, u2c in self.db.execute(
             """select auth_name, code, name, method_code, source_crs_auth_name, source_crs_code,
                       target_crs_auth_name, target_crs_code, accuracy,
@@ -340,7 +374,9 @@ class Table:
             if not pair:
                 continue
             if str(method) == "9601":
-                self.add_op("other_transformation", auth, code, name, pair, 0.0 if accuracy is None else accuracy, "i", "")
+                longitude = self.arcseconds(u1a, u1c, v1) + meridians[pair[1]] - meridians[pair[0]]
+                kind, params = ("o", f"0 {number(longitude)}") if abs(longitude) > 1e-8 else ("i", "")
+                self.add_op("other_transformation", auth, code, name, pair, 0.0 if accuracy is None else accuracy, kind, params)
             else:
                 latitude = self.unit(u1a, u1c, v1) * ARCSEC_PER_RAD
                 longitude = self.unit(u2a, u2c, v2) * ARCSEC_PER_RAD
@@ -401,7 +437,7 @@ class Table:
     def superseded(self):
         for line in self.lines:
             if line[0] == "O" and any(new in self.ops for new in self.replacements.get(line[1], [])):
-                line[8] = "s"
+                line[8] = "p" if line[1] in WITHOUT_SWISS_GRID else "s"
 
     def predecessors(self):
         for line in self.lines:
@@ -453,6 +489,7 @@ class Table:
         self.grid_ops()
         self.other_ops()
         self.concatenated()
+        self.former_datums()
         self.superseded()
         self.predecessors()
         self.preferred()
