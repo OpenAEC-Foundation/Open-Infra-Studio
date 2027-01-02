@@ -389,21 +389,21 @@ impl Record {
         Ok(carried)
     }
 
-    pub fn leave_out_columns_that_do_not_fit(&mut self, thing: Uuid, kind: &Kind) -> Result<(), String> {
-        self.leave_out_columns_above(BUDGET - ROOM_FOR_EDITS, thing, kind)
+    pub fn leave_out_columns_that_do_not_fit(&mut self, chosen: &[String], thing: Uuid, kind: &Kind) -> Result<(), String> {
+        self.leave_out_columns_above(BUDGET - ROOM_FOR_EDITS, chosen, thing, kind)
     }
 
-    pub fn leave_out_columns_added_to(&mut self, before: &Record, thing: Uuid, kind: &Kind) -> Result<(), String> {
+    pub fn leave_out_columns_added_to(&mut self, before: &Record, chosen: &[String], thing: Uuid, kind: &Kind) -> Result<(), String> {
         let had: HashMap<&String, &Json> = before.source_columns().collect();
         let brings_more = self.source_columns().any(|(name, value)| had.get(name) != Some(&value));
-        self.leave_out_columns_above(if brings_more { BUDGET - ROOM_FOR_EDITS } else { BUDGET }, thing, kind)
+        self.leave_out_columns_above(if brings_more { BUDGET - ROOM_FOR_EDITS } else { BUDGET }, chosen, thing, kind)
     }
 
-    fn leave_out_columns_above(&mut self, most: usize, thing: Uuid, kind: &Kind) -> Result<(), String> {
+    fn leave_out_columns_above(&mut self, most: usize, chosen: &[String], thing: Uuid, kind: &Kind) -> Result<(), String> {
         while self.source_columns().next().is_some() {
             let Some(excess) = size(&self.carried(thing, kind)?)?.checked_sub(most).filter(|excess| *excess > 0) else { return Ok(()) };
             let mut largest: Vec<(String, String)> = self.source_columns().map(|(name, value)| (name.clone(), value.to_string())).collect();
-            largest.sort_by_key(|(_, text)| std::cmp::Reverse(text.len()));
+            largest.sort_by_key(|(name, text)| (chosen.contains(name), std::cmp::Reverse(text.len())));
             let mut freed = 0;
             for (name, text) in largest {
                 if freed >= excess { break; }

@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use super::coordinates::Coordinates;
+use super::coordinates::{Coordinates, Reading};
 use super::{
     draft,
     form::{Delivery, Form},
@@ -390,13 +390,14 @@ impl Window {
             return Ok(notice(tr("Kies een bestand of typ een adres.", "Choose a file or enter an address.")));
         }
         let args = self.input.args(&self.kinds);
+        let names_files = self.input.coordinates.as_ref().is_some_and(Coordinates::names_files);
         let work: Loading = Arc::default();
         let weak = Arc::downgrade(&work);
         self.loading = Some(work);
         std::thread::spawn(move || {
             bridge::with_command_context(target.clone(), Some(site.clone()), None, || {
                 let answer = forms::while_reading(
-                    || Session::read(&args, resume, &site, &|| weak.strong_count() == 0),
+                    || Session::read(&args, resume, names_files, &site, &|| weak.strong_count() == 0),
                     |seconds| {
                         if weak.strong_count() == 0 {
                             return;
@@ -431,7 +432,11 @@ impl Window {
                     Err(Failure::Coordinates(points)) => {
                         let (items, _) = position::map(points, &site);
                         values.insert("site".into(), Value::Sketch(items));
-                        tr("Kies Volgende om de coördinaten te controleren.", "Choose Next to check the coordinates.").into()
+                        match points.points_or_files {
+                            Some(_) => tr("Kies Volgende om te zeggen wat er in deze tabel staat.", "Choose Next to say what this table holds."),
+                            None => tr("Kies Volgende om de coördinaten te controleren.", "Choose Next to check the coordinates."),
+                        }
+                        .into()
                     }
                     Err(Failure::Layers(_)) => tr("Kies Volgende om een laag te kiezen.", "Choose Next to select a layer.").into(),
                     Err(Failure::Message(why)) => problem(why),
@@ -503,13 +508,13 @@ impl Window {
             if let Some(points) = &mut self.input.coordinates {
                 if !submit {
                     let Some(site) = &self.site else { return Ok(Act::None) };
-                    if event.control_id == "system" {
+                    if matches!(event.control_id.as_str(), "system" | "reading") {
                         return Ok(self.replace());
                     }
                     let (items, note) = position::map(points, site);
                     return Ok(Act::UpdateValues(HashMap::from([("site".into(), Value::Sketch(items)), ("notice".into(), Value::Text(note))])));
                 }
-                if points.pair().is_none() || points.crs().is_empty() {
+                if !points.names_files() && (points.pair().is_none() || points.crs().is_empty()) {
                     return Ok(notice(tr(
                         "Kies twee verschillende kolommen en het stelsel.",
                         "Choose two different columns and the coordinate system.",
@@ -715,6 +720,9 @@ impl Input {
         }
         if let Some(points) = &mut self.coordinates {
             let index = |id| if let Some(Value::Choice { index, .. }) = values.get(id) { Some(*index) } else { None };
+            if let Some(reading) = index("reading") {
+                points.points_or_files = Some(if reading == 0 { Reading::Points } else { Reading::Files });
+            }
             if let Some(x) = index("X") {
                 points.x = x.wrapping_sub(1);
             }
@@ -740,7 +748,7 @@ impl Input {
         if let Some(k) = kinds.get(self.kind).map(|p| &p.0).filter(|k| !k.is_empty()).or_else(automatic) {
             pairs.push(("KIND", k.clone()))
         }
-        if let Some(points) = &self.coordinates {
+        if let Some(points) = self.coordinates.as_ref().filter(|points| !points.names_files()) {
             if let Some((x, y)) = points.pair() {
                 pairs.push(("CRS", points.crs()));
                 if points.in_a_table {

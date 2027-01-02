@@ -1549,8 +1549,8 @@ fn kinds_answer() -> Json {
     answer
 }
 
-fn keyed_as(spot: &recognise::Spot) -> Result<form::Key, String> {
-    Ok(techniques::find(spot.technique)?.key().unwrap_or_else(|| form::Key { name: recognise::KEY_NAME.into(), place: form::KeyIn::Query, origins: Vec::new() }))
+fn keyed_as(technique: &str) -> Result<form::Key, String> {
+    Ok(techniques::find(technique)?.key().unwrap_or_else(|| form::Key { name: recognise::KEY_NAME.into(), place: form::KeyIn::Query, origins: Vec::new() }))
 }
 
 fn needs_key(address: &str, spot: Option<recognise::Spot>, refusal: Option<String>) -> Failed {
@@ -1562,12 +1562,16 @@ fn needs_key(address: &str, spot: Option<recognise::Spot>, refusal: Option<Strin
 }
 
 pub(super) fn with_a_key_once_refused<T>(spot: &recognise::Spot, form: &mut Form, ask: impl Fn(&Form, Option<&str>) -> Result<T, Fault>) -> Result<T, Fault> {
-    let saved = store::key_at(&spot.url);
+    with_a_key_once_refused_at(&spot.url, spot.technique, form, ask)
+}
+
+fn with_a_key_once_refused_at<T>(url: &str, technique: &str, form: &mut Form, ask: impl Fn(&Form, Option<&str>) -> Result<T, Fault>) -> Result<T, Fault> {
+    let saved = store::key_at(url);
     let answer = ask(form, saved.as_deref());
     if form.key.is_some() || saved.is_none() || !matches!(answer, Err(Fault::Locked(_))) {
         return answer;
     }
-    let keyed = Form { key: Some(keyed_as(spot)?), ..form.clone() };
+    let keyed = Form { key: Some(keyed_as(technique)?), ..form.clone() };
     let answer = ask(&keyed, saved.as_deref())?;
     form.key = keyed.key;
     Ok(answer)
@@ -2128,20 +2132,25 @@ fn kind_asked(args: &Args, spot: &recognise::Spot) -> Result<(Kind, String), Fai
     Ok((kind, canonical))
 }
 
-pub fn table_for_draft(address: &str, by_a_person: bool, cancelled: &dyn Fn() -> bool) -> Result<Option<String>, String> {
+pub struct Table {
+    pub text: String,
+    pub lists_files: bool,
+}
+
+pub fn table_for_draft(address: &str, by_a_person: bool, cancelled: &dyn Fn() -> bool) -> Result<Option<Table>, String> {
     use std::io::Read;
     const HEAD: usize = 128 << 10;
     if cancelled() {
         return Err(crate::things::place::cancelled_text().into());
     }
-    let bytes = if let Some(path) = own_file::pointed_at(address) {
+    let (bytes, lists_files) = if let Some(path) = own_file::pointed_at(address) {
         if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("csv")) {
             return Ok(None);
         }
         own_file::name_of(&path)?;
         let mut bytes = Vec::new();
         http::Place::picked(&path).open().and_then(|f| f.take(HEAD as u64).read_to_end(&mut bytes)).map_err(|e| e.to_string())?;
-        bytes
+        (bytes, false)
     } else {
         let up_to = typed(address, by_a_person).map_err(|e| e.message)?;
         let addresses = recognise::clean(address).0;
@@ -2162,24 +2171,28 @@ pub fn table_for_draft(address: &str, by_a_person: bool, cancelled: &dyn Fn() ->
             Err(error) if recognise::may_still_be_a_service(&error) => return Ok(None),
             Err(error) => return Err(error.in_plain_words()),
         };
-        if recognise::lists_files(url, &http::decode_text(answer.body.clone())) {
-            return Ok(None);
-        }
+        let lists_files = match recognise::list_of_files(url, &http::decode_text(answer.body.clone())) {
+            Some(list) if list.says_where_files_lie() => return Ok(None),
+            list => list.is_some(),
+        };
         answer.body.truncate(HEAD);
-        answer.body
+        (answer.body, lists_files)
     };
     let text = http::decode_text(bytes);
-    Ok((super::answers::Shape::of(&text) == Some(super::answers::Shape::Csv)).then_some(text))
+    Ok((super::answers::Shape::of(&text) == Some(super::answers::Shape::Csv)).then_some(Table { text, lists_files }))
 }
 
-pub fn resume_sample(form: &Form, area: Area, cancelled: &dyn Fn() -> bool) -> Result<(fetch::Delivery, Option<u64>), String> {
+pub fn resume_sample(form: &mut Form, area: Area, cancelled: &dyn Fn() -> bool) -> Result<(fetch::Delivery, Option<u64>), String> {
     let mut copy = super::draft_copy::Draft::continuing(form);
-    let layer = &form.layers.first().ok_or_else(|| tr("Kies eerst een laag.", "Choose a layer first.").to_owned())?.name;
-    let key = store::key_for(form).released();
-    let delivery = fetched(Request { form, layer, together: &Together::default(), area: area.clone(), key: key.as_deref(), most: Some(sampled(form)), large: true, cancelled, progress: &|_| {} }).map_err(|fault| match fault {
-        Fault::Locked(says) => locked_at(&form.url, None, says).message,
+    let layer = form.layers.first().ok_or_else(|| tr("Kies eerst een laag.", "Choose a layer first.").to_owned())?.name.clone();
+    let (url, technique, was_open) = (form.url.clone(), form.technique.clone(), form.key.is_none());
+    let delivery = with_a_key_once_refused_at(&url, &technique, form, |form, key| fetched(Request { form, layer: &layer, together: &Together::default(), area: area.clone(), key, most: Some(sampled(form)), large: true, cancelled, progress: &|_| {} })).map_err(|fault| match fault {
+        Fault::Locked(says) => locked_at(&url, None, says).message,
         fault => fault.message(),
     })?;
+    if was_open && form.key.is_some() {
+        store::keep(form)?;
+    }
     if let Some(copy) = &mut copy {
         copy.named(form, &area, if delivery.complete { Some(delivery.features.len() as u64) } else { delivery.count });
     }
@@ -2202,8 +2215,8 @@ pub(super) fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, can
     }
     let up_to = typed(address, by_a_person)?;
     if preview.is_none() && by_a_person && args.str("AREA").is_none() && args.str("X").is_none() && args.str("Y").is_none() && args.str("CRS").is_none() {
-        let text = table_for_draft(address, by_a_person, cancelled).map_err(failed)?;
-        if let Some(hint) = here.as_ref().zip(text.as_deref()).and_then(|(area, text)| super::coordinates::Coordinates::read(text, area)).and_then(|c| c.hint()) {
+        let table = table_for_draft(address, by_a_person, cancelled).map_err(failed)?.filter(|table| !table.lists_files);
+        if let Some(hint) = here.as_ref().zip(table).and_then(|(area, table)| super::coordinates::Coordinates::read(&table, area)).and_then(|c| c.hint()) {
             return Err(failed(hint));
         }
     }
@@ -2211,7 +2224,11 @@ pub(super) fn draft_form(args: &Args, here: Option<Area>, by_a_person: bool, can
     let asking = |address: &str| typed(address, by_a_person).map(|up_to| Caller::no_nearer_than(up_to).guessing());
     let caller = asking(address)?;
     let by = args.str("BY").map(str::trim).filter(|b| !b.is_empty());
-    let recognised = |address: &str| recognise::recognise(&caller, address);
+    let holds_points = args.str("X").is_some();
+    let recognised = |address: &str| match recognise::recognise(&caller, address) {
+        Found::Recognised(spot) if holds_points && spot.is_a_table_of_files() => Found::Recognised(recognise::Spot { technique: "file", url: spot.url, ..Default::default() }),
+        found => found,
+    };
     let mut dataset = match args.str("DATASET") {
         Some(page) => Some(match (portals::holding(&asking(page)?, page), asking(page)?) {
             (Some(listing), _) => listing,

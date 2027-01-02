@@ -496,6 +496,10 @@ pub(crate) fn datum_of(thing: &Thing) -> (Option<Datum>, bool) {
 
 const TELL_BEFORE_DRAWING: usize = 1000;
 
+pub(crate) fn chosen_columns<'a>(form: &'a Form, layer: &str) -> &'a [String] {
+    form.meaning(layer).and_then(|meaning| meaning.keep.as_deref()).unwrap_or_default()
+}
+
 pub(crate) fn source_columns(form: &Form, layer: &str, feature: &Json, thing: &Thing) -> serde_json::Map<String, Json> {
     let Some(meaning) = form.meaning(layer).filter(|_| form.personal) else { return Default::default() };
     let not_understood = meaning.properties.iter()
@@ -604,12 +608,12 @@ pub(crate) fn build(kind: &Kind, id: Uuid, r: &mut Record, geometry: Geometry, m
     Ok(Built { shapes, placed, layer: look.layer })
 }
 
-fn ready(kind: &Kind, thing: &Thing, origin: Origin, stable: bool, setting: &Setting, transform: &Transformer, border: Option<&Border>, layers: &mut BTreeMap<String, LayerSpec>) -> Result<Ready, String> {
+fn ready(kind: &Kind, thing: &Thing, origin: Origin, chosen: &[String], stable: bool, setting: &Setting, transform: &Transformer, border: Option<&Border>, layers: &mut BTreeMap<String, LayerSpec>) -> Result<Ready, String> {
     let to = |x: f64, y: f64| -> Result<[f64; 2], String> { Ok(setting.site.to_drawing(transform.apply([x, y])?, setting.unit_factor)) };
     let (geometry, placed, reach) = geometry(&thing.parts, &to, border, kind)?;
     let id = Uuid::new_v4();
     let mut r = record_of(kind, thing, origin);
-    r.leave_out_columns_that_do_not_fit(id, kind)?;
+    r.leave_out_columns_that_do_not_fit(chosen, id, kind)?;
     let built = build(kind, id, &mut r, geometry, placed, &setting.looks, setting.unit_factor)?;
     layers.entry(built.layer.name.clone()).or_insert(built.layer);
     let body = thing.body.as_ref().map(|body| body.placed(&to, setting.unit_factor)).transpose()?;
@@ -817,7 +821,7 @@ pub fn prepare(request: Request, setting: Setting, cancelled: &dyn Fn() -> bool,
             let source = source_of(thing, &feature);
             let content = content(&request.form, layer, &feature);
             let origin = Origin { form: form_id.clone(), layer: layer.clone(), delivery: id, row: things.len() as u32, content, source: source.clone(), version: thing.version.clone(), quality: thing.quality.clone(), more: origin_details(&request.form, layer, &feature, thing) };
-            let made = ready(kind, thing, origin, stable && thing.identifier.is_some(), &setting, &transform, Some(&border), &mut layers);
+            let made = ready(kind, thing, origin, chosen_columns(&request.form, layer), stable && thing.identifier.is_some(), &setting, &transform, Some(&border), &mut layers);
             placement.end_object(made.is_ok());
             match made {
                 Ok(mut r) => {
