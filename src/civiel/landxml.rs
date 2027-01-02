@@ -24,6 +24,7 @@ pub struct LandXml {
     pub unit: f64,
     pub elevation_unit: Option<f64>,
     pub stated_systems: Vec<String>,
+    converted_from: Option<String>,
     pub vertical: super::heights::HeightReference,
     pub points: Vec<SurveyPoint>,
     pub surfaces: Vec<(String, Vec<[P3; 3]>)>,
@@ -468,7 +469,41 @@ fn converted(site: &Site, system: &str, x: &mut LandXml, unit: f64) -> Result<cr
         alignment.segs = segs;
         placement.end_object(true);
     }
+    x.converted_from = Some(system.to_owned());
     Ok(placement.position(system, &site.crs))
+}
+
+struct RevisionWithoutASystem<'a> {
+    site: &'a Site,
+    command: String,
+}
+
+impl<'a> RevisionWithoutASystem<'a> {
+    fn of(x: &LandXml, site: Option<&'a Site>, given: Option<&str>, typed: Option<&str>) -> Option<Self> {
+        let site = site.filter(|_| given.is_none() && x.stated_systems.is_empty())?;
+        Some(Self { site, command: typed.map(str::to_owned).unwrap_or_else(|| crate::import::with_file(COMMAND)) })
+    }
+
+    fn refuse_another_place(&self, name: &str, (standing, was): (&EntityType, &Alignment), (revised, is): (&EntityType, &Alignment)) -> Result<(), String> {
+        let (project, command) = (&self.site.crs, &self.command);
+        let ends = [0.0, was.length()].map(|s| was.at(s).0);
+        let supplied = super::herkomst::supplied_system(standing)
+            .and_then(|said| plane_system(said, self.site))
+            .filter(|plane| !crs::same_plane(plane, &crs::without_height(project), ends.into_iter()));
+        if let Some(supplied) = supplied {
+            return Err(trf!(
+                "Niets veranderd. Het bestand noemt geen coördinatenstelsel, en as {name} in de tekening kwam uit een bestand in {supplied}, niet in het projectstelsel {project}. Kies: {command} {supplied} (dit bestand is ook in {supplied}) of {command} {project} (dit bestand is in het projectstelsel)",
+                "Nothing was changed. The file states no coordinate system, and alignment {name} in the drawing came from a file in {supplied}, not in the project's own {project}. Choose: {command} {supplied} (this file is in {supplied} too) or {command} {project} (this file is in the project's system)"
+            ));
+        }
+        if super::herkomst::lie_further_apart_than(standing, revised, was.length().max(is.length())) {
+            return Err(trf!(
+                "Niets veranderd. Het bestand noemt geen coördinatenstelsel. Gelezen in het projectstelsel {project} ligt as {name} ver van de plaats waar hij in de tekening staat. Kies: {command} EPSG:code (het stelsel van het bestand) of {command} {project} (de nieuwe plaats klopt)",
+                "Nothing was changed. The file states no coordinate system. Read in the project's own {project}, alignment {name} lies far from where it stands in the drawing. Choose: {command} EPSG:code (the system of the file) or {command} {project} (the new place is right)"
+            ));
+        }
+        Ok(())
+    }
 }
 
 const JOINED: f64 = 0.001;
@@ -1151,6 +1186,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     let position = ctx.site.as_ref().map(|site| convert_to(site, given, path, opt.typed.as_deref(), &mut x)).transpose()?.unwrap_or_else(|| position_without_a_project(&x));
     let system = x.system_as_placed(ctx.site.as_ref(), given);
     let supplied = |at: XY| system.as_deref().map(|system| super::herkomst::supplied_in(system, at)).into_iter().flatten();
+    let without_a_system = RevisionWithoutASystem::of(&x, ctx.site.as_ref(), given, opt.typed.as_deref());
     let existing_status = ctx.opt.nlcs.status;
     let design_ctx = if existing_status != crate::nlcs::Status::N {
         let mut o = opt.clone();
@@ -1285,6 +1321,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         for (key, value) in al.segs.first().into_iter().flat_map(|first| supplied(first.at(0.0).0)) {
             pairs.push((key, value));
         }
+        pairs.extend(x.converted_from.as_deref().map(super::herkomst::converted_from));
         let equations = super::stationing::records_of(&al, &poly, &pairs)?;
         pairs.extend(equations.iter().map(|(key, value)| (key.as_str(), value.clone())));
         let d = super::whole_record(&pairs)?;
@@ -1297,6 +1334,9 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
         match (old, found) {
             (Some(old), Some(found)) => {
                 let h = found.0;
+                if let Some(revision) = &without_a_system {
+                    revision.refuse_another_place(&al.name, (&old, &found.1), (&e, &al))?;
+                }
                 let marks = super::as_profiel::axis_marks(&ctx, &al)?;
                 if !super::stationing::same_equations(&found.1, &al) && !found.1.equations.list.is_empty() {
                     x.warnings.push(if al.equations.list.is_empty() {
@@ -1360,7 +1400,7 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
                 .collect();
             let delivery = crate::bridge::Delivery {
                 apart: |e| [super::terrein::TERRAIN_ID, "as"].iter().any(|key| crate::object_data::value(e, key).is_some()),
-                ..super::landmeten::from_a_file(&file, true, ctx.opt.point_labels, position)
+                ..super::landmeten::from_a_file(&file, true, ctx.opt.point_labels, position.clone())
             };
             let refreshed = out.refresh(&label, "LandXML", &delivery)?;
             let handles = &refreshed.placed;
@@ -1482,7 +1522,8 @@ pub fn import(path: &std::path::Path, opt: &super::CivielOptions, choice: &super
     }
     super::api::note("waarschuwingen", x.warnings.clone());
     after.push_str(&left_out_note(&x.warnings));
-    Ok(refreshed.tell(crate::lang::tr_format!("{file}: {} — {n} elementen.{hint}{after}", "{file}: {} — {n} entities.{hint}{after}", parts.join(", "))))
+    let told = refreshed.tell(crate::lang::tr_format!("{file}: {} — {n} elementen.{hint}{after}", "{file}: {} — {n} entities.{hint}{after}", parts.join(", ")));
+    Ok(if refreshed.in_drawing() == 0 && !revised.is_empty() { position.follow(told) } else { told })
 }
 
 #[derive(Clone, Debug, PartialEq)]

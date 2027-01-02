@@ -1,14 +1,14 @@
 use ocs_plugin_api::host::codec::{CadDocument, Handle};
 use serde::{Deserialize, Serialize};
 
-use super::as_profiel::Alignment;
+use super::as_profiel::{Alignment, SectionStands};
 use super::doorsnede::{self, Cuttable};
 use super::levering::Terrains;
 use super::riool_in_profiel::Sewers;
 use super::{afgeleid, api, CivielOptions, GivenGround, LaidOn, ProjectArea};
 use crate::bridge;
 use crate::gis::crs::XY;
-use crate::lang::tr;
+use crate::lang::{tr, tr_format as trf};
 
 const RECORD: &str = "GRAAF";
 pub(super) const UNREADABLE: &str = "onleesbaar:";
@@ -372,10 +372,40 @@ pub fn update(opt: &CivielOptions, given: &[String], only_check: bool, progress:
         ));
     }
     rest.push_str(&super::kerbs::left_in_the_drawing());
-    if n_stale == 0 && rest.is_empty() {
+    let axis_of = |i: usize| handle(&products[i].as_handle).and_then(|h| doc.get_entity(h)).and_then(super::as_profiel::as_drawn);
+    let sections: Vec<usize> = (0..products.len()).filter(|i| products[*i].soort == "lengteprofiel" && axis_of(*i).is_some()).collect();
+    let mut beside_their_design = Vec::new();
+    let mut design_stays = Vec::new();
+    let mut design_edited_in = Vec::new();
+    if !sections.is_empty() {
+        let drawn = super::document(&["lengteprofiel", "ontwerpprofiel"], &named)?;
+        for i in sections {
+            let Some((al, axis, _)) = axis_of(i) else { continue };
+            match super::as_profiel::section_stands(&drawn, axis, &al.name) {
+                SectionStands::Whole { design_edited } => design_edited_in.extend(design_edited.then_some(i)),
+                SectionStands::Broken(why) => {
+                    design_stays.push(i);
+                    rest.push_str(&trf!(" Let op: {why}.", " Note: {why}."));
+                }
+                SectionStands::BesideItsDesign => {
+                    if only_check {
+                        rest.push_str(&trf!(
+                            " Het ontwerpprofiel van {} staat niet in zijn lengteprofiel; CIV_PROFILES_UPDATE tekent het erin.",
+                            " The design profile of {} does not stand in its long section; CIV_PROFILES_UPDATE draws it there.",
+                            al.name
+                        ));
+                    }
+                    beside_their_design.push(i);
+                }
+            }
+        }
+    }
+    api::note("ontwerp_buiten_lengteprofiel", beside_their_design.iter().map(|i| products[*i].as_handle.clone()).collect::<Vec<_>>());
+    let nothing_to_draw = n_stale == 0 && beside_their_design.is_empty();
+    if nothing_to_draw && rest.is_empty() {
         return Ok(format!("{total} {}", tr("producten, alle actueel.", "products, all up to date.")));
     }
-    if only_check || n_stale == 0 {
+    if only_check || nothing_to_draw {
         let list: Vec<String> = products
             .iter()
             .zip(&state)
@@ -391,7 +421,7 @@ pub fn update(opt: &CivielOptions, given: &[String], only_check: bool, progress:
     for &i in &order {
         let (p, opt) = (&products[i], &options[i]);
         progress(format!("{} {} {}…", tr("Bijwerken:", "Updating:"), p.soort, p.as_handle));
-        let Some(line) = handle(&p.as_handle).and_then(|h| doc.get_entity(h)).and_then(super::as_profiel::as_drawn) else { continue };
+        let Some(line) = axis_of(i) else { continue };
         if let Some(why) = fingerprints(doc, line.1, &p.soort, opt, &mut ground).and_then(|f| f.into_iter().find_map(|(_, v)| v.strip_prefix(UNREADABLE).map(str::to_owned))) {
             return Err(format!(
                 "{} {} {}: {why}. {}",
@@ -412,9 +442,23 @@ pub fn update(opt: &CivielOptions, given: &[String], only_check: bool, progress:
     bridge::with_import_undo(label, || {
         let gone: Vec<&Product> = order.iter().filter(|i| state[**i].as_deref() == Some("")).map(|i| &products[*i]).collect();
         let gone_made: Vec<Handle> = gone.iter().flat_map(|p| p.gemaakt.iter().filter_map(|h| handle(h))).collect();
+        let mut in_their_section = String::new();
+        for &i in beside_their_design.iter().filter(|i| state[**i].is_none()) {
+            let Some((al, axis, _)) = axis_of(i) else { continue };
+            in_their_section.push_str(&trf!(" Lengteprofiel van {}:{}", " Long section of {}:{}", al.name, super::as_profiel::bring_design_into_section(&options[i], &al, axis, false)?));
+        }
+        if order.is_empty() {
+            return Ok(format!("{total} {}{in_their_section}{rest}", tr("producten, alle actueel.", "products, all up to date.")));
+        }
         let which: Vec<usize> = replacements.iter().map(|(i, _)| *i).collect();
         let (written, left) = super::as_profiel::write_profiles(label, replacements.into_iter().map(|(_, p)| p).collect(), &gone_made, &terrains)?;
-        let done: Vec<String> = which.iter().zip(written).map(|(i, w)| format!("{} {}: {w}", products[*i].soort, products[*i].as_handle)).collect();
+        let mut done = Vec::new();
+        for (i, mut said) in which.iter().zip(written) {
+            if let Some((al, axis, _)) = axis_of(*i).filter(|_| products[*i].soort == "lengteprofiel" && !design_stays.contains(i)) {
+                said.push_str(&super::as_profiel::bring_design_into_section(&options[*i], &al, axis, design_edited_in.contains(i))?);
+            }
+            done.push(format!("{} {}: {said}", products[*i].soort, products[*i].as_handle));
+        }
         let left: std::collections::HashSet<String> = left.into_iter().map(hex).collect();
         let mut all = read();
         let mut kept = 0;
@@ -448,6 +492,7 @@ pub fn update(opt: &CivielOptions, given: &[String], only_check: bool, progress:
                 )
             ));
         }
+        message.push_str(&in_their_section);
         message.push_str(&rest);
         Ok(message)
     })

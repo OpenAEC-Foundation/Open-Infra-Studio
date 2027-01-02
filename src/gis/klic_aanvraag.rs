@@ -429,6 +429,14 @@ fn centroid(ring: &[XY]) -> XY {
     [ring.iter().map(|p| p[0]).sum::<f64>() / n, ring.iter().map(|p| p[1]).sum::<f64>() / n]
 }
 
+fn beside_earlier_requests(path: &std::path::Path) -> std::path::PathBuf {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let extension = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let numbered = (2u32..).map(|n| path.with_file_name(format!("{stem}-{n}{extension}")));
+    let free = |path: &std::path::PathBuf| !path.exists() && !path.with_extension("md").exists();
+    std::iter::once(path.to_path_buf()).chain(numbered).find(free).unwrap_or_else(|| path.to_path_buf())
+}
+
 pub fn prepare(mut a: Aanvraag, path: &std::path::Path, outside: f64) -> Result<String, String> {
     if a.polygoon.len() >= 3 && a.locatie.bag_id.is_empty() {
         match nearest_address(centroid(&a.polygoon)) {
@@ -450,7 +458,11 @@ pub fn prepare(mut a: Aanvraag, path: &std::path::Path, outside: f64) -> Result<
     let findings = check(&a, &who, &today);
     let errors = findings.iter().filter(|m| m.fout).count();
     let msg = message(&a, &who, &uuid());
-    let written = crate::output::write(path, serde_json::to_string_pretty(&msg).map_err(|e| e.to_string())?)?;
+    let free = beside_earlier_requests(path);
+    let kept = if free == path { String::new() } else {
+        crate::lang::tr_format!(" De eerdere aanvraag {} is niet overschreven.", " The earlier request {} was not overwritten.", path.display())
+    };
+    let written = crate::output::write(&free, serde_json::to_string_pretty(&msg).map_err(|e| e.to_string())?)?;
     let path = written.as_path();
     let mut md = format!("# {}: {}\n\n", tr("KLIC-aanvraag", "KLIC request"), a.referentie);
     md.push_str(&format!("{}\n\n", tr("Voorbereid en lokaal getoetst aan de regels van het Kadaster (GIA-API); niet ingediend.", "Prepared and checked locally against the Kadaster's rules (GIA API); not submitted.")));
@@ -471,12 +483,13 @@ pub fn prepare(mut a: Aanvraag, path: &std::path::Path, outside: f64) -> Result<
     crate::civiel::api::note("bestand", path.to_string_lossy().into_owned());
     crate::civiel::api::note("fouten", errors);
     let first: Vec<String> = findings.iter().filter(|m| m.fout).take(3).map(|m| format!("{} {}", m.code, m.tekst)).collect();
+    let files = format!("{} ({})", path.display(), report.display());
     let status = if errors == 0 {
-        format!("{}: {} ({})", tr("KLIC-aanvraag klaar om in te dienen, niet verzonden", "KLIC request ready to submit, not sent"), path.display(), report.display())
+        format!("{}: {files}", tr("KLIC-aanvraag klaar om in te dienen, niet verzonden", "KLIC request ready to submit, not sent"))
     } else {
-        format!("{} {errors} {}: {}. {}: {}", tr("KLIC-aanvraag voorbereid met", "KLIC request prepared with"), tr("fout(en), nog niet indienbaar", "error(s), not yet submittable"), first.join("; "), tr("Bestand", "File"), report.display())
+        format!("{} {errors} {}: {}. {}: {}", tr("KLIC-aanvraag voorbereid met", "KLIC request prepared with"), tr("fout(en), nog niet indienbaar", "error(s), not yet submittable"), first.join("; "), tr("Bestand", "File"), files)
     };
-    Ok(format!("{extent} {status}"))
+    Ok(format!("{extent} {status}{}{kept}", if kept.is_empty() { "" } else { "." }))
 }
 
 #[cfg(test)]
