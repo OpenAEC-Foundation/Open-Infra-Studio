@@ -695,9 +695,48 @@ fn sensitive_text(value: &str) -> bool {
     })
 }
 
+fn house_number(word: &str) -> bool {
+    let digits = word.bytes().take_while(u8::is_ascii_digit).count();
+    let addition = &word[digits..];
+    (1..=5).contains(&digits) && (addition.len() <= 1 && addition.bytes().all(|b| b.is_ascii_alphabetic()) || addition.starts_with(['-', '/']))
+}
+
+fn names_a_house(text: &str) -> bool {
+    const WITH_THE_NUMBER_BEHIND: &[&str] = &["straat", "weg", "laan", "plein", "gracht", "kade", "steeg", "singel", "dijk", "strasse", "str", "gasse", "platz", "allee",
+        "gatan", "vagen", "vej", "gade", "gata", "veien", "katu", "utca"];
+    const WITH_THE_NUMBER_BEFORE: &[&str] = &["street", "st", "road", "rd", "avenue", "ave", "lane", "ln", "drive", "dr", "court", "ct", "close", "way", "boulevard", "blvd",
+        "terrace", "crescent", "place", "pl"];
+    const WITH_THE_NAME_BEHIND: &[&str] = &["rue", "chemin", "impasse", "avenue", "boulevard", "calle", "avenida", "carrera", "via", "viale", "piazza", "corso", "rua", "travessa", "ulica", "ul", "ulice"];
+    let words: Vec<&str> = text.split(|c: char| c.is_whitespace() || c == ',').map(|word| word.trim_matches('.')).filter(|word| !word.is_empty()).collect();
+    let number_at = |at: Option<usize>| at.and_then(|at| words.get(at)).is_some_and(|word| house_number(word));
+    words.iter().enumerate().any(|(at, word)| {
+        let word = tokens(word).concat();
+        WITH_THE_NUMBER_BEHIND.iter().any(|kind| word.strip_suffix(kind).is_some_and(|name| !name.is_empty() || at > 0)) && number_at(Some(at + 1))
+            || WITH_THE_NUMBER_BEFORE.contains(&word.as_str()) && (2..=at).any(|back| number_at(at.checked_sub(back)))
+            || WITH_THE_NAME_BEHIND.contains(&word.as_str()) && (number_at(at.checked_sub(1)) || (at + 2..words.len()).any(|behind| number_at(Some(behind))))
+    })
+}
+
+fn headed_as_address(name: &str) -> bool {
+    tokens(name).iter().any(|word| ["adres", "adresse", "adressen", "address", "addresses"].iter().any(|end| word.ends_with(end))
+        || matches!(word.as_str(), "addr" | "anschrift" | "direccion" | "domicilio" | "endereco" | "morada" | "indirizzo" | "adresa" | "adress" | "osoite" | "alamat"))
+}
+
+fn holds_postal_addresses(field: &Field, values: &[String]) -> bool {
+    let names_a_place_with_a_number = |value: &String| {
+        let words: Vec<&str> = value.split(|c: char| c.is_whitespace() || c == ',').collect();
+        words.iter().any(|word| house_number(word)) && words.iter().any(|word| word.chars().filter(|c| c.is_alphabetic()).count() >= 3)
+    };
+    let headed = headed_as_address(&field.name) || field.alias.as_deref().is_some_and(headed_as_address);
+    headed && values.iter().any(names_a_place_with_a_number) || values.iter().filter(|value| names_a_house(value)).count() * 2 > values.len()
+}
+
 fn observations(f: &Field, sample: &[Json], all: &[String], geometry: bool) -> (form::DraftColumn, Vec<String>, bool) {
     let mut seen = BTreeSet::new();
     let values: Vec<_> = all.iter().filter(|v| seen.insert(*v)).cloned().collect();
+    if !geometry && holds_postal_addresses(f, &values) {
+        return (form::DraftColumn { sensitive: true, text_only: true, reason: Some(caution().into()), ..Default::default() }, values, false);
+    }
     if !geometry && may_name_people(&values) && values.len() * REPEATED > all.len() && !names_a_thing(f) {
         let free_text = values.iter().any(|v| v.split_whitespace().count() >= FREE_TEXT_WORDS);
         let reason = if free_text { caution() } else { tr("verborgen: de waarden lijken op namen van personen", "hidden: the values look like names of people") };
@@ -758,7 +797,7 @@ pub(super) fn keep_only(field: &Field, sample: &[Json]) -> Option<form::DraftCol
         return Some(form::DraftColumn { sensitive: true, ..Default::default() });
     }
     let multiple = values.filter_map(Json::as_array).find(|v| !v.is_empty())?;
-    if multiple.iter().filter_map(Json::as_str).any(sensitive_text) {
+    if multiple.iter().filter_map(Json::as_str).any(|text| sensitive_text(text) || names_a_house(text)) {
         return Some(form::DraftColumn { multiple: true, sensitive: true, ..Default::default() });
     }
     let examples = samples(&multiple.iter().filter_map(meaning::text).collect::<Vec<_>>());
