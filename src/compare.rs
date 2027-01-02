@@ -577,7 +577,7 @@ fn shape_follows(kind: &str) -> bool {
 fn compared_field(k: &str) -> bool {
     !(k.contains("handle")
         || matches!(k, "x" | "y" | "x_nul" | "y_basis" | "basis" | "infra_instance" | "infra_part" | "infra_primary" | "infra_version" | "punt_handles")
-        || matches!(k, "stelsel_uri" | "bron_naam" | "dataset" | "beginpunt_id" | "eindpunt_id" | crate::riolering::CUT | crate::civiel::GROUND_RECORD | crate::civiel::GROUND_PLACE_RECORD | crate::civiel::riool::GROUND_REPLACED_RECORD | crate::civiel::riool::EXISTING_BY_STATUS_RECORD | crate::civiel::riool::PIPE_NUMBER | "bob_laagst_geschat")
+        || matches!(k, "stelsel_uri" | "bron_naam" | "dataset" | "beginpunt_id" | "eindpunt_id" | crate::riolering::CUT | crate::civiel::GROUND_RECORD | crate::civiel::GROUND_PLACE_RECORD | crate::civiel::riool::GROUND_REPLACED_RECORD | crate::civiel::riool::EXISTING_BY_STATUS_RECORD | crate::civiel::riool::PIPE_NUMBER | crate::civiel::riool::STANDS_FOR | "bob_laagst_geschat")
         || (k.starts_with("oi.") && !k.starts_with("oi.height.v1.datum") && !k.starts_with("oi.height.v1.system")))
 }
 

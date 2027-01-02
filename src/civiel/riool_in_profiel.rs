@@ -194,7 +194,7 @@ fn size_with_a_shape(term: Option<String>, width: Option<f64>, height: Option<f6
 fn size_as_drawn(e: &EntityType) -> (String, Option<Bore>) {
     let mut record = crate::object_data::data(e);
     round_as_drawn_now(&mut record);
-    let size_mm = |key: &str| record.get(key).and_then(|v| v.trim().parse::<f64>().ok()).filter(|mm| SIZES_MM.contains(mm));
+    let size_mm = |key: &str| record.get(key).and_then(|v| super::riool::decimal(v)).filter(|mm| SIZES_MM.contains(mm));
     let nominal = size_mm("diameter");
     let (shape, height) = (record.get("vorm").cloned(), size_mm("hoogte_leiding"));
     if shape.is_some() || height.is_some() {

@@ -5,6 +5,8 @@ use crate::gis::site::Metric;
 
 const NO_BEND_M: f64 = 1e-3;
 const SAME_DISTANCE_M: f64 = 2e-3;
+const NO_COINCIDENCE_M: f64 = 2e-2;
+const RECORDED_TO_M: f64 = 1e-3;
 
 #[derive(Clone, Debug)]
 pub struct Route(Vec<Metric>);
@@ -57,6 +59,97 @@ impl Movement {
         let (x, y) = (p[0] - self.from[0], p[1] - self.from[1]);
         self.to.moved(x * cos - y * sin, x * sin + y * cos)
     }
+}
+
+#[derive(Clone, Copy)]
+pub struct Moved {
+    pub was: Metric,
+    pub now: Metric,
+}
+
+impl Moved {
+    fn away(&self) -> f64 {
+        self.was.distance(self.now)
+    }
+
+    fn shift(&self) -> Movement {
+        Movement { from: self.was, to: self.now, turned: 0.0 }
+    }
+
+    fn missed_by(&self, movement: &Movement) -> f64 {
+        movement.carry(self.was).distance(self.now)
+    }
+}
+
+pub struct Carried {
+    pub movement: Movement,
+    pub one_end_went_further: bool,
+}
+
+pub struct SewerMovements {
+    manholes: Vec<Moved>,
+    together: Vec<(Movement, f64)>,
+}
+
+impl SewerMovements {
+    pub fn of(manholes: Vec<Moved>, pipes: impl Iterator<Item = [Moved; 2]>) -> SewerMovements {
+        let mut candidates: Vec<(Movement, f64, [Moved; 2])> = pipes
+            .filter_map(|ends| {
+                let [a, b] = ends;
+                let movement = Movement::as_one_whole([a.was, b.was], [a.now, b.now]).filter(|movement| !movement.at_rest())?;
+                Some((movement, a.was.distance(b.was), ends))
+            })
+            .collect();
+        candidates.sort_by(|(a, a_length, _), (b, b_length, _)| (a.turned != 0.0).cmp(&(b.turned != 0.0)).then(b_length.total_cmp(a_length)));
+        let mut found = SewerMovements { manholes, together: Vec::new() };
+        for (movement, length, ends) in candidates {
+            if ends.iter().all(|end| found.together.iter().any(|known| carries(known, end))) {
+                continue;
+            }
+            let candidate = (movement, length);
+            let carried: Vec<&Moved> = found.manholes.iter().filter(|manhole| carries(&candidate, manhole)).collect();
+            if carried.len() > 2 && carried.iter().filter(|manhole| manhole.away() > SAME_DISTANCE_M).count() > 1 {
+                found.together.push(candidate);
+            }
+        }
+        found
+    }
+
+    pub fn of_a_pipe(&self, was: [Metric; 2], now: [Metric; 2]) -> Option<Carried> {
+        let ends = [Moved { was: was[0], now: now[0] }, Moved { was: was[1], now: now[1] }];
+        let [a, b] = ends;
+        let as_one = |movement| Some(Carried { movement, one_end_went_further: false });
+        let one_further = |movement| Some(Carried { movement, one_end_went_further: true });
+        let own = Movement::as_one_whole(was, now);
+        if let Some(shift) = own.filter(|own| own.turned == 0.0) {
+            return as_one(shift);
+        }
+        if let Some((movement, _)) = self.together.iter().find(|known| ends.iter().all(|end| carries(known, end))) {
+            return as_one(*movement);
+        }
+        let nearly = |known: &&(Movement, f64)| [(a, b), (b, a)].iter().any(|(one, other)| carries(known, one) && other.missed_by(&known.0) <= other.away() / 2.0);
+        if let Some((movement, _)) = self.together.iter().find(nearly) {
+            return one_further(*movement);
+        }
+        let apart = b.missed_by(&a.shift());
+        if let Some(turned) = own.filter(|_| apart * apart / (2.0 * was[0].distance(was[1])) > NO_COINCIDENCE_M) {
+            return as_one(turned);
+        }
+        let least = a.away().min(b.away());
+        if least <= NO_BEND_M {
+            return None;
+        }
+        if apart <= least / 2.0 {
+            let went_the_same_way = |end: &Moved| self.manholes.iter().filter(|manhole| manhole.missed_by(&end.shift()) <= SAME_DISTANCE_M).count();
+            return one_further(if went_the_same_way(&b) > went_the_same_way(&a) { b.shift() } else { a.shift() });
+        }
+        own.and_then(as_one)
+    }
+}
+
+fn carries((movement, length): &(Movement, f64), manhole: &Moved) -> bool {
+    let recorded_to = if movement.turned == 0.0 { 0.0 } else { RECORDED_TO_M * movement.from.distance(manhole.was) / length.max(NO_BEND_M) };
+    manhole.missed_by(movement) <= SAME_DISTANCE_M + recorded_to
 }
 
 impl Span {

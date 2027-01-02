@@ -293,6 +293,7 @@ fn maat_text([breadth, length]: [f64; 2]) -> String {
 pub(crate) const GROUND_REPLACED_RECORD: &str = "maaiveld_vervangen";
 pub(crate) const PIPE_NUMBER: &str = "volgnummer";
 pub(crate) const EXISTING_BY_STATUS_RECORD: &str = "bestaand_door_status";
+pub(crate) const STANDS_FOR: &str = "staat_voor_bron";
 const KEPT_END_IS_MEASURED: &str = "bob_naar_gemeten";
 
 type ObjectId = (uuid::Uuid, Option<String>);
@@ -396,6 +397,8 @@ pub struct Leiding {
     keeps_its_end: bool,
     pub drawn: Option<Drawn>,
     ground_names: BTreeSet<String>,
+    source: Option<uuid::Uuid>,
+    stands_for: BTreeSet<uuid::Uuid>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -479,7 +482,7 @@ impl Drawn {
 
 pub fn round_as_drawn_now(fields: &mut BTreeMap<String, String>) {
     let of = |key: &str| fields.get(key).map(|v| v.trim()).filter(|v| !v.is_empty());
-    let number = |key: &str| of(key).and_then(|v| v.parse::<f64>().ok());
+    let number = |key: &str| of(key).and_then(decimal);
     let (Some("leiding"), Some(_), Some(word), Some(dn)) = (of("rol"), of("riool"), of("vorm"), number("diameter")) else { return };
     let Some(material) = of("materiaal").and_then(Materiaal::parse).filter(|_| Vorm::unless_round(word, dn, number("hoogte_leiding")).is_none()) else { return };
     fields.remove("vorm");
@@ -502,6 +505,10 @@ impl Leiding {
 
     fn keep_source_kind(&mut self, kind: &str) {
         self.soort = Some(kind).filter(|k| !k.is_empty() && *k != self.stelsel.gwsw_leiding()).map(str::to_string);
+    }
+
+    fn sources(&self) -> BTreeSet<uuid::Uuid> {
+        self.stands_for.iter().copied().chain(self.source).collect()
     }
 
     fn turn(&mut self) {
@@ -533,7 +540,7 @@ impl Leiding {
     }
 
     pub fn new(van: usize, naar: usize, dn: f64, materiaal: Materiaal, stelsel: Stelsel) -> Leiding {
-        Leiding { number: None, van, naar, bends: Vec::new(), dn, vorm: None, materiaal, stelsel, soort: None, bob_van: None, bob_naar: None, dekking_min: DEKKING, verhang_min: min_verhang(dn), bestaand: false, existing_by_status: false, layer_status: None, bob_referentie: HeightReference::default(), grond: Vec::new(), grond_onvolledig: false, grond_delen: None, opgeslagen_dekking: None, stelsel_iri: None, bob_geschat: [false; 2], bob_gegeven: [None; 2], turned: false, keeps_its_end: false, drawn: None, ground_names: BTreeSet::new() }
+        Leiding { number: None, van, naar, bends: Vec::new(), dn, vorm: None, materiaal, stelsel, soort: None, bob_van: None, bob_naar: None, dekking_min: DEKKING, verhang_min: min_verhang(dn), bestaand: false, existing_by_status: false, layer_status: None, bob_referentie: HeightReference::default(), grond: Vec::new(), grond_onvolledig: false, grond_delen: None, opgeslagen_dekking: None, stelsel_iri: None, bob_geschat: [false; 2], bob_gegeven: [None; 2], turned: false, keeps_its_end: false, drawn: None, ground_names: BTreeSet::new(), source: None, stands_for: BTreeSet::new() }
     }
 
     pub fn d(&self) -> f64 {
@@ -1987,7 +1994,11 @@ impl Grond {
 }
 
 pub(super) fn num(e: &EntityType, key: &str) -> Option<f64> {
-    data_value(e, key).and_then(|s| s.trim().replace(',', ".").parse().ok()).filter(|v: &f64| v.is_finite())
+    data_value(e, key).and_then(|s| decimal(&s))
+}
+
+pub(super) fn decimal(text: &str) -> Option<f64> {
+    text.trim().replace(',', ".").parse().ok().filter(|v: &f64| v.is_finite())
 }
 
 pub(super) fn yes(e: &EntityType, key: &str) -> bool {
@@ -2380,6 +2391,8 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType], junctions: impl IntoIte
         l.turned = yes(e, "omgedraaid");
         l.bob_referentie = HeightReference::fixed(e);
         l.ground_names = recorded_ground_names(e);
+        l.source = identity_of(e).and_then(|(id, source)| source.map(|_| id));
+        l.stands_for = data_value(e, STANDS_FOR).unwrap_or_default().split(',').filter_map(|id| id.parse().ok()).collect();
         let when_laid = data_value(e, "dekking_gelegd").and_then(|text| read_cover_when_laid(&text));
         let cover_recorded = || data_value(e, "dekking_berekend").map(|_| (["dekking_van", "dekking_naar", "dekking_berekend"].map(|k| num(e, k)), None));
         let (cover, ground_parts) = when_laid.or_else(cover_recorded).unzip();
@@ -2429,6 +2442,8 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType], junctions: impl IntoIte
             up.2.bob_geschat[1] = down.2.bob_geschat[1];
             up.2.keeps_its_end = down.2.keeps_its_end;
             up.2.ground_names.extend(down.2.ground_names.iter().cloned());
+            up.2.stands_for = up.2.sources().union(&down.2.sources()).copied().collect();
+            up.2.source = None;
             up.3 = match (up.3, down.3) {
                 (Some(u), Some(d)) => Some((u.0, d.1)),
                 _ => None,
@@ -2515,18 +2530,25 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType], junctions: impl IntoIte
     let mut bends_when_laid = Vec::new();
     let mut turned_with_its_manholes = Vec::new();
     let mut bends_left_behind = Vec::new();
+    let mut went_further = Vec::new();
+    let manhole = |p: usize| recorded[p].map(|was| route::Moved { was, now: net.putten[p].xy });
+    let movements = route::SewerMovements::of((0..net.putten.len()).filter_map(manhole).collect(), net.leidingen.iter().filter_map(|l| Some([manhole(l.van)?, manhole(l.naar)?])));
     for (i, drawn) in drawn_ends.into_iter().enumerate() {
         let (van, naar) = (net.leidingen[i].van, net.leidingen[i].naar);
         let now = [net.putten[van].xy, net.putten[naar].xy];
         let as_laid = recorded[van].zip(recorded[naar]).map(|(start, end)| [start, end]);
-        turned_with_its_manholes.push(as_laid.and_then(|was| Movement::as_one_whole(was, now)).map_or(0.0, |movement| movement.turned));
-        let of_the_line = as_laid.zip(drawn).and_then(|(was, drawn)| Movement::as_one_whole(was, drawn)).filter(|movement| !movement.at_rest());
+        turned_with_its_manholes.push(as_laid.and_then(|was| movements.of_a_pipe(was, now)).map_or(0.0, |carried| carried.movement.turned));
+        let of_the_line = as_laid.zip(drawn).and_then(|(was, drawn)| movements.of_a_pipe(was, drawn)).map(|carried| carried.movement).filter(|movement| !movement.at_rest());
         let bends = &mut net.leidingen[i].bends;
         bends_when_laid.push(bends.iter().map(|p| of_the_line.map_or(*p, |movement| movement.back().carry(*p))).collect::<Vec<_>>());
         let Some(drawn) = drawn.filter(|_| !bends.is_empty()) else { continue };
-        match Movement::as_one_whole(drawn, now) {
-            Some(movement) if movement.at_rest() => {}
-            Some(movement) => bends.iter_mut().for_each(|p| *p = movement.carry(*p)),
+        match movements.of_a_pipe(drawn, now) {
+            Some(carried) => {
+                if !carried.movement.at_rest() {
+                    bends.iter_mut().for_each(|p| *p = carried.movement.carry(*p));
+                }
+                went_further.extend(carried.one_end_went_further.then_some(i));
+            }
             None => bends_left_behind.push(i),
         }
     }
@@ -2544,6 +2566,14 @@ fn lees_net(ctx: &Ctx, naam: String, es: &[&EntityType], junctions: impl IntoIte
                 ));
             }
         }
+    }
+    if !went_further.is_empty() {
+        let names: Vec<String> = went_further.iter().map(|&i| net.naam_leiding(i)).collect();
+        changes.push(t!(
+            "{} leiding(en) gingen mee met hun putten, waarvan er één nog verder is verplaatst: de bochten gingen mee, kijk of dat eind nog klopt: {}",
+            "{} pipe(s) went along with their manholes, one of which was moved further: the bends went along, check whether that end is still right: {}",
+            names.len(), first_few(&names)
+        ));
     }
     if !bends_left_behind.is_empty() {
         let names: Vec<String> = bends_left_behind.iter().map(|&i| net.naam_leiding(i)).collect();
@@ -2770,6 +2800,9 @@ fn leiding_record(net: &Net, i: usize, number: usize, auto: bool, reference: &He
     if let Some(vorm) = &l.vorm {
         data.push(("vorm", vorm.soort.clone()));
         data.push(("hoogte_leiding", vorm.hoogte.map(|h| format!("{h:.0}")).unwrap_or_default()));
+    }
+    if !l.stands_for.is_empty() {
+        data.push((STANDS_FOR, l.stands_for.iter().map(uuid::Uuid::to_string).collect::<Vec<_>>().join(",")));
     }
     if l.turned {
         data.push(("omgedraaid", "ja".into()));
@@ -3790,7 +3823,7 @@ fn apply(ctx: &Ctx, g: &mut Gelezen, w: &Wijziging) -> Result<Vec<String>, Strin
         let whole = format!("{} (LEIDING={})", net.naam_leiding(i), numbers[i]);
         let part = |van, naar, bends, bob_van, bob_naar, bob_geschat, length, supply| {
             let drawn = Option::zip(bob_van, bob_naar).map(|bobs| Drawn { supply, named: selected.is_some(), ..Drawn::new(bobs, length) });
-            Leiding { van, naar, bends, bob_van, bob_naar, bob_geschat, keeps_its_end: false, drawn, ..l.clone() }
+            Leiding { van, naar, bends, bob_van, bob_naar, bob_geschat, keeps_its_end: false, drawn, source: None, stands_for: l.sources(), ..l.clone() }
         };
         let [start_estimated, end_estimated] = l.bob_geschat;
         net.leidingen[i] = part(l.van, new, before, l.bob_van, between, [start_estimated, true], along, net.supply(i));
@@ -4806,7 +4839,7 @@ fn other_sewers<'a>(doc: &CadDocument, ctx: &Ctx, nets: &'a [Gelezen], skip: &st
             out.push(AnderRiool { references: &g.net.references, label: format!("{} {}", g.net.naam, g.net.naam_leiding(i)), stelsel: Some(l.stelsel), raw: false, route: g.net.route(i), bobs: [l.bob_van, l.bob_naar], d: l.d(), t: l.t() });
         }
     }
-    let in_a_sewer: HashSet<uuid::Uuid> = nets.iter().flat_map(|g| g.leiding_handles.iter().flatten()).filter_map(|h| Some(identity_of(doc.get_entity(*h)?)?.0)).collect();
+    let in_a_sewer: HashSet<uuid::Uuid> = nets.iter().flat_map(|g| &g.net.leidingen).flat_map(Leiding::sources).collect();
     for e in doc.model_space_entities() {
         if data_value(e, "riool").is_some() || identity_of(e).is_some_and(|(id, _)| in_a_sewer.contains(&id)) {
             continue;
@@ -5972,6 +6005,36 @@ fn stated_otherwise(e: &EntityType, net: &Net, i: usize) -> Option<String> {
     Some(t!("{} getekend {} m, opgegeven {} m", "{} drawn {} m, stated {} m", net.naam_leiding(i), dec(drawn, 2), dec(stated, 2)))
 }
 
+fn between_the_same_manholes(ctx: &Ctx, a: &EntityType, b: &EntityType) -> bool {
+    let named = |e: &EntityType| data_value(e, "beginpunt").zip(data_value(e, "eindpunt"));
+    if let Some(((a, b), (c, d))) = named(a).zip(named(b)) {
+        return (a == c && b == d) || (a == d && b == c);
+    }
+    let (a, b) = (route_of(ctx, a), route_of(ctx, b));
+    let near = |p: Metric, q: Metric| p.distance(q) < 1.0;
+    (near(a.start(), b.start()) && near(a.end(), b.end())) || (near(a.start(), b.end()) && near(a.end(), b.start()))
+}
+
+fn part_that_ends_loose(net: &Net, ends: [usize; 2], pipes: &[usize]) -> Option<usize> {
+    let inserted = |p: usize| net.putten[p].identity.as_ref().is_none_or(|(_, source)| source.is_none());
+    let beyond = |k: usize, p: usize| Some(&net.leidingen[k]).and_then(|l| if l.van == p { Some(l.naar) } else { (l.naar == p).then_some(l.van) });
+    let ends_loose = |first: usize, end: usize| {
+        let (mut seen, mut ahead) = (HashSet::from([first]), vec![beyond(first, end)]);
+        while let Some(Some(p)) = ahead.pop() {
+            if !inserted(p) {
+                return false;
+            }
+            for &k in pipes {
+                if beyond(k, p).is_some() && seen.insert(k) {
+                    ahead.push(beyond(k, p));
+                }
+            }
+        }
+        true
+    };
+    ends.into_iter().flat_map(|end| pipes.iter().map(move |&k| (k, end))).find(|&(k, end)| beyond(k, end).is_some() && ends_loose(k, end)).map(|(k, _)| k)
+}
+
 fn lies_elsewhere(net: &Net, [from, to]: [usize; 2], line: &Route) -> bool {
     net.putten[from].xy.distance(line.start()) > 1.0 && net.putten[to].xy.distance(line.end()) > 1.0
 }
@@ -6007,11 +6070,11 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
     let _turn = Turn::wait(tr("GWSW overnemen", "Take over GWSW"));
     let doc = super::document(&["riool", "rioolprofiel", "riooltoets", "tin"], &[])?;
     let sel: HashSet<Handle> = bridge::selection()?.into_iter().collect();
-    let mut pipe_ents: Vec<&EntityType> = doc
+    let in_the_drawing: Vec<&EntityType> = doc
         .model_space_entities()
         .filter(|e| gwsw_entity(e) && vertices(e).len() >= 2 && (data_value(e, "beginpunt").is_some() || data_value(e, "bob_beginpunt_leiding").is_some() || data_value(e, "lengte_leiding").is_some() || e.common().layer.contains("LEIDING")))
-        .filter(|e| sel.is_empty() || sel.contains(&e.common().handle))
         .collect();
+    let mut pipe_ents: Vec<&EntityType> = in_the_drawing.iter().copied().filter(|e| sel.is_empty() || sel.contains(&e.common().handle)).collect();
     if pipe_ents.is_empty() {
         return Err(tr("geen GWSW-leidingen in de tekening (of de selectie): haal ze op met GIS_Q_GWSW of CIV_SEWER_IMPORT", "no GWSW pipes in the drawing (or the selection): fetch them with GIS_Q_GWSW or CIV_SEWER_IMPORT").into());
     }
@@ -6339,45 +6402,122 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
         }
         met.push((e, line, ends, (system, origin.network.or(origin.namespace).map(str::to_string))));
     }
-    let mut stands_for: HashMap<(usize, usize), Who> = HashMap::new();
+    let mut same_pipe: HashMap<(usize, usize), Who> = HashMap::new();
     let mut given_away: HashSet<(usize, usize)> = HashSet::new();
-    let in_parts = |(e, line, ends, _): &(&EntityType, Route, [End; 2], _), settled: &HashSet<Handle>, given_away: &HashSet<(usize, usize)>| -> Option<(f64, [usize; 3], Vec<usize>)> {
+    let without_their_source = |e: &EntityType, ends: &[End; 2], settled: &HashSet<Handle>, given_away: &HashSet<(usize, usize)>| -> Option<(usize, [usize; 2], Vec<usize>)> {
         let [End::Old(n, from), End::Old(m, to)] = *ends else { return None };
         let h = e.common().handle;
         if n != m || from == to || settled.contains(&h) || ids.source(h).is_none() || taken_before.contains_key(&ids.get(h).object) {
             return None;
         }
         let net = &existing[n].net;
-        let free: Vec<usize> = without_source[n].iter().copied().filter(|&k| net.leidingen[k].stelsel_iri.is_some() && !given_away.contains(&(n, k))).collect();
-        let (away, parts) = nearest_way_through_own_manholes(net, [from, to], &free, line)?;
-        Some((away, [n, from, to], parts))
+        let free: Vec<usize> = without_source[n].iter().copied().filter(|&k| net.leidingen[k].stelsel_iri.is_some() && net.leidingen[k].stands_for.is_empty() && !given_away.contains(&(n, k))).collect();
+        Some((n, [from, to], free))
     };
+    let in_parts = |(e, line, ends, _): &(&EntityType, Route, [End; 2], _), settled: &HashSet<Handle>, given_away: &HashSet<(usize, usize)>| -> Option<(f64, Vec<(usize, usize)>)> {
+        let (n, between, free) = without_their_source(e, ends, settled, given_away)?;
+        let (away, parts) = nearest_way_through_own_manholes(&existing[n].net, between, &free, line)?;
+        Some((away, parts.into_iter().map(|k| (n, k)).collect()))
+    };
+    let mut stand_for: HashMap<uuid::Uuid, Vec<(usize, usize)>> = HashMap::new();
+    for (n, g) in existing.iter().enumerate() {
+        for (k, l) in g.net.leidingen.iter().enumerate() {
+            for source in &l.stands_for {
+                stand_for.entry(*source).or_default().push((n, k));
+            }
+        }
+    }
+    let id_of = |e: &EntityType| ids.get(e.common().handle).object;
+    let mut found: Vec<(usize, Vec<(usize, usize)>)> = met.iter().enumerate().filter(|(_, (e, ..))| !taken_before.contains_key(&id_of(e))).filter_map(|(i, (e, ..))| Some((i, stand_for.get(&id_of(e))?.clone()))).collect();
+    let mut settled: HashSet<Handle> = found.iter().map(|(i, _)| met[*i].0.common().handle).collect();
+    let pending: Vec<&EntityType> = in_the_drawing.iter().copied().filter(|e| !taken_before.contains_key(&id_of(e)) && !stand_for.contains_key(&id_of(e))).collect();
+    let has_a_rival = |e: &EntityType| pending.iter().any(|other| id_of(other) != id_of(e) && between_the_same_manholes(&ctx, e, other));
+    let undecided: Vec<&EntityType> = met.iter().filter(|one| in_parts(one, &settled, &given_away).is_some() && has_a_rival(one.0)).map(|(e, ..)| *e).collect();
+    settled.extend(undecided.iter().map(|e| e.common().handle));
+    while let Some((i, (_, parts))) = met.iter().enumerate().filter_map(|(i, one)| Some((i, in_parts(one, &settled, &given_away)?))).min_by(|(_, a), (_, b)| a.0.total_cmp(&b.0)) {
+        given_away.extend(parts.iter().copied());
+        settled.insert(met[i].0.common().handle);
+        found.push((i, parts));
+    }
     let mut joined_by_you = Vec::new();
-    let mut settled = HashSet::new();
-    while let Some((i, (_, [n, from, to], parts))) = met.iter().enumerate().filter_map(|(i, one)| Some((i, in_parts(one, &settled, &given_away)?))).min_by(|(_, a), (_, b)| a.0.total_cmp(&b.0)) {
-        given_away.extend(parts.iter().map(|&k| (n, k)));
-        let net = &existing[n].net;
-        let (e, line, ..) = &met[i];
-        let h = e.common().handle;
-        settled.insert(h);
-        if let [only] = parts[..] {
-            stands_for.insert((n, only), who(e));
-            if net.leidingen[only].bends.is_empty() && !lies_elsewhere(net, [from, to], line) {
-                continue;
+    let mut incomplete = Vec::new();
+    let told = |e: &EntityType, ends: &[End; 2], parts: &[(usize, usize)]| {
+        let names = parts.iter().map(|&(n, k)| existing[n].net.naam_leiding(k)).collect::<Vec<_>>().join(" + ");
+        let mut open_at: Vec<String> = ends.iter().zip(["beginpunt", "eindpunt"]).map(|(end, key)| if let End::Old(n, p) = *end { existing[n].net.putten[p].naam.clone() } else { data_value(e, key).unwrap_or_default() }).collect();
+        for &(n, k) in parts {
+            let (net, l) = (&existing[n].net, &existing[n].net.leidingen[k]);
+            for name in [l.van, l.naar].map(|p| net.putten[p].naam.clone()) {
+                match open_at.iter().position(|open| *open == name) {
+                    Some(i) => drop(open_at.remove(i)),
+                    None => open_at.push(name),
+                }
+            }
+        }
+        t!("van {} alleen {}, het stuk tussen {} ontbreekt", "of {} only {}, the piece between {} is missing", data_value(e, "naam").unwrap_or_default(), names, open_at.join(tr(" en ", " and ")))
+    };
+    let mut half_there = HashSet::new();
+    for (e, _, ends, _) in &met {
+        let Some((n, between, free)) = without_their_source(e, ends, &settled, &given_away) else { continue };
+        if let Some(part) = part_that_ends_loose(&existing[n].net, between, &free) {
+            incomplete.push(told(e, ends, &[(n, part)]));
+            half_there.insert(e.common().handle);
+        }
+    }
+    for (i, parts) in found {
+        let (e, line, ends, _) = &met[i];
+        let whole = match *ends {
+            [End::Old(n, from), End::Old(m, to)] if n == m => {
+                let here: Vec<usize> = parts.iter().filter(|(at, _)| *at == n).map(|&(_, k)| k).collect();
+                let joined_to_another = here.iter().any(|&k| existing[n].net.leidingen[k].stands_for.len() > 1);
+                joined_to_another || nearest_way_through_own_manholes(&existing[n].net, [from, to], &here, line).is_some()
+            }
+            _ => parts.iter().any(|&(n, k)| existing[n].net.leidingen[k].stands_for.len() > 1),
+        };
+        if !whole {
+            incomplete.push(told(e, ends, &parts));
+            superseded.push(e.common().handle);
+            continue;
+        }
+        if let [(n, only)] = parts[..] {
+            let (net, l) = (&existing[n].net, &existing[n].net.leidingen[only]);
+            let (van, naar) = (End::Old(n, l.van), End::Old(n, l.naar));
+            let start_to_end = if *ends == [van, naar] { Some([l.van, l.naar]) } else { (*ends == [naar, van]).then_some([l.naar, l.van]) };
+            if let Some(start_to_end) = start_to_end.filter(|_| l.stands_for.len() < 2) {
+                same_pipe.insert((n, only), who(e));
+                if l.bends.is_empty() && !lies_elsewhere(net, start_to_end, line) {
+                    continue;
+                }
             }
             changed_since.push(net.naam_leiding(only));
         } else {
-            joined_by_you.push(parts.iter().map(|&k| net.naam_leiding(k)).collect::<Vec<_>>().join(" + "));
+            joined_by_you.push(parts.iter().map(|&(n, k)| existing[n].net.naam_leiding(k)).collect::<Vec<_>>().join(" + "));
         }
-        superseded.push(h);
+        superseded.push(e.common().handle);
     }
-    met.retain(|(e, ..)| !superseded.contains(&e.common().handle));
+    met.retain(|(e, ..)| !superseded.contains(&e.common().handle) && !half_there.contains(&e.common().handle) && !undecided.iter().any(|one| one.common().handle == e.common().handle));
     let mut stayed = String::new();
     if !changed_since.is_empty() {
         stayed.push_str(&t!("; {} leiding(en) stonden al in de tekening en bleven zoals ze zijn: {}", "; {} pipe(s) were in the drawing already and stay as they are: {}", changed_since.len(), first_few(&changed_since)));
     }
     if !joined_by_you.is_empty() {
         stayed.push_str(&t!("; {} leiding(en) lopen in de tekening via een put die u hebt ingevoegd en bleven zo: {}", "; {} pipe(s) run through a manhole you inserted and stay that way: {}", joined_by_you.len(), first_few(&joined_by_you)));
+    }
+    if !incomplete.is_empty() {
+        stayed.push_str(&t!(
+            "; {} leiding(en) staan maar voor een deel in de tekening en bleven zo: {}. Wilt u de hele leiding terug, wis dan ook dat deel, met de put die u hebt ingevoegd (ontgrendel zo nodig de laag), en lees GWSW opnieuw in",
+            "; {} pipe(s) are only partly in the drawing and stay that way: {}. To get the whole pipe back, erase that part too, with the manhole you inserted (unlock its layer if needed), and read GWSW again",
+            incomplete.len(), first_few(&incomplete)
+        ));
+        api::note("deels_aanwezig", incomplete);
+    }
+    if !undecided.is_empty() {
+        let names: Vec<String> = undecided.iter().map(|e| data_value(e, "naam").unwrap_or_default()).collect();
+        stayed.push_str(&t!(
+            "; {} leiding(en) uit de bron zijn niet overgenomen en blijven als bronlijn staan: {}. De bron heeft meer dan één leiding tussen die putten, en in de tekening staat er een die een eerdere versie heeft opgedeeld of samengevoegd zonder vast te leggen welke. Ontgrendel zo nodig de laag, wis die leiding met haar delen, voer CIV_SEWER_GWSW opnieuw uit en voeg de put daarna weer in met INVOEGEN=",
+            "; {} pipe(s) of the source were not taken over and stay as source lines: {}. The source has more than one pipe between those manholes, and the drawing has one that an earlier version divided or joined without recording which. Unlock its layer if needed, erase that pipe with its parts, run CIV_SEWER_GWSW again and then insert the manhole again with INVOEGEN=",
+            names.len(), first_few(&names)
+        ));
+        api::note("onbeslist", names);
     }
     let mut taking = Vec::new();
     for (e, _, ends, group) in met {
@@ -6460,6 +6600,9 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
                     }
                     for (k, l) in g.net.leidingen.iter().enumerate() {
                         let mut l = l.clone();
+                        if same_pipe.contains_key(&(n, k)) {
+                            l.stands_for.clear();
+                        }
                         l.van += offset;
                         l.naar += offset;
                         if l.bestaand {
@@ -6470,7 +6613,7 @@ pub fn van_gwsw(opt: &super::CivielOptions, naam: Option<String>, exaggeration: 
                             t.given.push(t.net.leidingen.len());
                         }
                         t.net.leidingen.push(l);
-                        t.pipes.push(stands_for.get(&(n, k)).cloned().or_else(|| who_of(g.leiding_handles[k])));
+                        t.pipes.push(same_pipe.get(&(n, k)).cloned().or_else(|| who_of(g.leiding_handles[k])));
                         t.auto.push(g.verhang_auto[k]);
                     }
                     t.earlier.push(n);
