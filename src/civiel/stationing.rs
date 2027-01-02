@@ -301,7 +301,10 @@ impl Stationing {
         for (i, region) in regions.iter().enumerate() {
             let (from, number) = (region.s0 * unit, region.number * unit);
             let end = if i + 1 == regions.len() { self.drawn_length - from + 1e-9 } else { (region.s1 - region.s0) * unit - 1e-6 * unit };
-            let mut along = if region.down { number - (number / step).floor() * step } else { (number / step).ceil() * step - number };
+            let steps = number / step;
+            let whole = Some(steps.round()).filter(|whole| (steps - whole).abs() < 1e-6);
+            let first = whole.unwrap_or(if region.down { steps.floor() } else { steps.ceil() }) * step;
+            let mut along = (first - number).abs();
             while along <= end {
                 found.push((from + along, if region.down { number - along } else { number + along } / unit));
                 along += step;

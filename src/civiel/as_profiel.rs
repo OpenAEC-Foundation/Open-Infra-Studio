@@ -3098,7 +3098,7 @@ fn draw_design(ctx: &Ctx, doc: &CadDocument, (place, stations): (&Graph, &Statio
         }
         Ok(earlier)
     };
-    let replaced: Vec<(Handle, Option<Vec<Pvi>>)> = doc.model_space_entities().filter(|e| ours(e)).map(|e| (e.common().handle, design_of(e).ok())).collect();
+    let replaced: Vec<Handle> = doc.model_space_entities().filter(|e| ours(e)).map(|e| e.common().handle).collect();
     crate::bridge::with_import_undo("Ontwerpprofiel", || {
         let (handles, _, _) = super::rerun::replace("Ontwerpprofiel", Some(&run), earlier, || {
             let handles = out.write_handles(tr("Ontwerpprofiel", "Design profile"))?;

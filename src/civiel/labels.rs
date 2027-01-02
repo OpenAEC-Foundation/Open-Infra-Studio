@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::f64::consts::FRAC_PI_2;
 
 use ocs_plugin_api::host::codec::entities::{TextHorizontalAlignment, TextVerticalAlignment};
-use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
+use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle, Vector3};
 use ocs_plugin_api::host::{ExtendedDataRecord, XDataValue};
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +14,7 @@ use crate::bridge;
 use crate::gis::crs::XY;
 use crate::lang::{tr, DecimalMark};
 use crate::nlcs::{Element, LayerSpec};
+use crate::object_data::value;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -500,7 +501,7 @@ impl Painter<'_> {
         Ok(out)
     }
 
-    fn pvis(&self, map: &ProfileMap, d: &ExtendedDataRecord) -> Result<Vec<(LayerSpec, EntityType)>, String> {
+    fn pvis(&self, map: &ProfileMap, base: &[(&str, String)]) -> Result<Vec<(LayerSpec, EntityType)>, String> {
         let k = self.ctx.k;
         let ps = &self.style.pvi;
         let dec = &self.style.decimalen;
@@ -511,25 +512,28 @@ impl Painter<'_> {
         for (j, q) in p.iter().enumerate() {
             let tip = map.to(q.s, q.z);
             let on = map.to(q.s, design_z(p, q.s));
-            out.extend(crate::emit::markers(&[tip], &g.name, 0.8 * k, Some(d)).into_iter().map(|e| (g.clone(), e)));
+            let placed = |part: &str, at: XY| placed(base, map, part, &[q.s], at);
+            out.extend(crate::emit::markers(&[tip], &g.name, 0.8 * k, Some(&placed(POINT, tip))).into_iter().map(|e| (g.clone(), e)));
             let top = [tip[0], tip[1].max(on[1]) + 4.0 * k];
-            out.push((g.clone(), self.line([on[0], on[1].min(tip[1])], top, &g, d)));
+            out.push((g.clone(), self.line([on[0], on[1].min(tip[1])], top, &g, &record(base))));
             let label = format!("{}{} {}", ps.voorvoegsel, station_label(&map.stations, q.s, map.start + q.s, &self.style.stationering, dec.station), height(q.z, dec.hoogte));
-            out.push((t.clone(), self.text([top[0] - 1.2 * k, top[1] + 1.0 * k], &label, FRAC_PI_2, &t, d, TextHorizontalAlignment::Left)));
+            let at = [top[0] - 1.2 * k, top[1] + 1.0 * k];
+            out.push((t.clone(), self.text(at, &label, FRAC_PI_2, &t, &placed("height", at), TextHorizontalAlignment::Left)));
             if q.l > 0.0 && j > 0 && j + 1 < p.len() {
                 let (g1, g2) = (grade(&p[j - 1], q), grade(q, &p[j + 1]));
                 let dg = (g2 - g1).abs();
                 if dg > 1e-9 {
                     let kind = if g2 < g1 { tr("topboog", "crest curve") } else { tr("voetboog", "sag curve") };
                     let curve = format!("{kind} R {} L {}", num(q.l / dg, 0), num(q.l, dec.lengte.min(1)));
-                    out.push((t.clone(), self.text([top[0] + 1.6 * k, top[1] + 1.0 * k], &curve, FRAC_PI_2, &t, d, TextHorizontalAlignment::Left)));
+                    let at = [top[0] + 1.6 * k, top[1] + 1.0 * k];
+                    out.push((t.clone(), self.text(at, &curve, FRAC_PI_2, &t, &placed("curve", at), TextHorizontalAlignment::Left)));
                 }
             }
         }
         Ok(out)
     }
 
-    fn grades(&self, map: &ProfileMap, d: &ExtendedDataRecord) -> Result<Vec<(LayerSpec, EntityType)>, String> {
+    fn grades(&self, map: &ProfileMap, base: &[(&str, String)]) -> Result<Vec<(LayerSpec, EntityType)>, String> {
         let k = self.ctx.k;
         let t = layer(self.ctx, &self.style.hellingen.laag, Element::T)?;
         let p = &map.pvis;
@@ -541,7 +545,7 @@ impl Painter<'_> {
             let ang = (gr * map.v).atan();
             let q = map.to(mid, design_z(p, mid));
             let at = [q[0] - ang.sin() * 2.5 * k, q[1] + ang.cos() * 2.5 * k];
-            out.push((t.clone(), self.text(at, &format!("{} %", height(gr * 100.0, self.style.decimalen.helling)), ang, &t, d, TextHorizontalAlignment::Center)));
+            out.push((t.clone(), self.text(at, &format!("{} %", height(gr * 100.0, self.style.decimalen.helling)), ang, &t, &placed(base, map, "grade", &[w[0].s, w[1].s], at), TextHorizontalAlignment::Center)));
         }
         Ok(out)
     }
@@ -627,6 +631,10 @@ struct ProfileMap {
 impl ProfileMap {
     fn to(&self, s: f64, z: f64) -> XY {
         [self.x_nul + s * self.f + self.shift[0], self.y_basis + (z - self.basis) * self.v * self.f + self.shift[1]]
+    }
+
+    fn origin(&self) -> XY {
+        [self.x_nul + self.shift[0], self.y_basis + self.shift[1]]
     }
 
     fn from(&self, at: XY) -> (f64, f64) {
@@ -736,7 +744,8 @@ fn tin_groups(p: &Painter, kind: Kind, status: char, tin: &super::terrein::Tin, 
 
 fn entity_group(p: &Painter, doc: &CadDocument, kind: Kind, e: &EntityType) -> Result<Group, String> {
     let bron = hex(e.common().handle);
-    let d = record(&[("label", kind.code().to_string()), ("bron", bron.clone()), ("vingerafdruk", source_fingerprint(doc, kind, e))]);
+    let base = [("label", kind.code().to_string()), ("bron", bron.clone()), ("vingerafdruk", source_fingerprint(doc, kind, e))];
+    let d = record(&base);
     let ents = match kind {
         Kind::Stationering | Kind::Bogen => {
             let al = Alignment::from_entity(e).ok_or(tr("de bron is geen as", "the source is no alignment"))?;
@@ -749,9 +758,9 @@ fn entity_group(p: &Painter, doc: &CadDocument, kind: Kind, e: &EntityType) -> R
         Kind::Pvi | Kind::Hellingen => {
             let map = profile_map(doc, e)?;
             if kind == Kind::Pvi {
-                p.pvis(&map, &d)?
+                p.pvis(&map, &base)?
             } else {
-                p.grades(&map, &d)?
+                p.grades(&map, &base)?
             }
         }
         Kind::Punten => p.point(e, &d)?,
@@ -797,113 +806,175 @@ fn points_labelled(map: &ProfileMap, labels: &[EntityType]) -> Vec<Pvi> {
     points
 }
 
-fn points_before(map: &ProfileMap, replaced: Option<&[Pvi]>, labels_at_points: Option<&[EntityType]>, near: f64) -> Option<Vec<Pvi>> {
-    let circles: Vec<XY> = labels_at_points.unwrap_or_default().iter().filter_map(circle).collect();
-    let as_drawn = |points: &[Pvi]| circles.is_empty() || points.iter().any(|q| circles.iter().any(|at| distance(*at, map.to(q.s, q.z)) < near));
-    match replaced.filter(|points| as_drawn(points)) {
-        Some(points) => Some(points.to_vec()),
-        None => Some(points_labelled(map, labels_at_points?)).filter(|points| points.len() > 1),
+const PART: &str = "oi.label.v1.part";
+const STATIONS: &str = "oi.label.v1.stations";
+const PUT_AT: &str = "oi.label.v1.at";
+const FRAME_AT: &str = "oi.label.v1.frame";
+const POINT: &str = "point";
+
+fn placed(base: &[(&str, String)], map: &ProfileMap, part: &str, stations: &[f64], at: XY) -> ExtendedDataRecord {
+    let numbers = |values: &[f64]| values.iter().map(f64::to_string).collect::<Vec<_>>().join(" ");
+    let mut pairs = base.to_vec();
+    pairs.extend([(PART, part.to_owned()), (STATIONS, numbers(stations)), (PUT_AT, numbers(&at)), (FRAME_AT, numbers(&map.origin()))]);
+    record(&pairs)
+}
+
+#[derive(Clone)]
+struct Placed<'a> {
+    part: String,
+    stations: Vec<f64>,
+    put: XY,
+    frame: XY,
+    label: &'a EntityType,
+}
+
+impl<'a> Placed<'a> {
+    fn read(label: &'a EntityType) -> Option<Self> {
+        let numbers = |key: &str| -> Option<Vec<f64>> { value(label, key)?.split(' ').map(|v| v.parse().ok()).collect() };
+        let place = |key: &str| numbers(key).and_then(|at| <[f64; 2]>::try_from(at).ok());
+        Some(Placed { part: value(label, PART)?.to_owned(), stations: numbers(STATIONS)?, put: place(PUT_AT)?, frame: place(FRAME_AT)?, label })
+    }
+
+    fn stands_at(&self) -> Option<XY> {
+        circle(self.label).or_else(|| words(self.label).map(|(_, at)| at))
+    }
+
+    fn away(&self) -> Option<XY> {
+        self.stands_at().map(|at| [at[0] - self.put[0], at[1] - self.put[1]])
     }
 }
 
-fn same_points(old: &[Pvi], new: &[Pvi]) -> Vec<Option<usize>> {
-    type Fit = (usize, usize, f64);
-    let better = |a: Fit, b: Fit| a.partial_cmp(&b) == Some(std::cmp::Ordering::Greater);
-    let mut best: Vec<Vec<(Fit, bool)>> = vec![vec![((0, 0, 0.0), false); new.len() + 1]; old.len() + 1];
-    for (i, was) in old.iter().enumerate() {
-        for (j, is) in new.iter().enumerate() {
-            let apart = (was.s - is.s).abs();
-            let (at_its_place, paired, total) = best[i][j].0;
-            let together = (at_its_place + usize::from(apart < 0.005), paired + 1, total - apart);
-            let (without_old, without_new) = (best[i][j + 1].0, best[i + 1][j].0);
-            let alone = if better(without_old, without_new) { without_old } else { without_new };
-            best[i + 1][j + 1] = if better(alone, together) { (alone, false) } else { (together, true) };
-        }
+#[derive(Default)]
+struct Earlier<'a> {
+    placed: Vec<Placed<'a>>,
+    points: Vec<Placed<'a>>,
+    stations: Vec<f64>,
+    not_told: usize,
+}
+
+fn same_place(a: XY, b: XY, k: f64) -> bool {
+    distance(a, b) <= 0.1 * k
+}
+
+fn earlier<'a>(p: &Painter, map: &ProfileMap, kind: Kind, labels: &'a [EntityType], at_points: &'a [EntityType]) -> Result<Earlier<'a>, String> {
+    let texts: Vec<&EntityType> = labels.iter().filter(|e| words(e).is_some()).collect();
+    let points: Vec<Placed> = at_points.iter().filter_map(Placed::read).filter(|placed| placed.part == POINT).collect();
+    let recorded: Vec<Placed> = texts.iter().filter_map(|e| Placed::read(e)).collect();
+    if recorded.len() == texts.len() {
+        let mut stations: Vec<f64> = recorded.iter().chain(&points).flat_map(|placed| placed.stations.iter().copied()).collect();
+        stations.sort_by(f64::total_cmp);
+        stations.dedup();
+        return Ok(Earlier { placed: recorded, points, stations, not_told: 0 });
     }
-    let mut found = vec![None; new.len()];
-    let (mut i, mut j) = (old.len(), new.len());
-    while i > 0 && j > 0 {
-        if best[i][j].1 {
-            (i, j) = (i - 1, j - 1);
-            found[j] = Some(i);
-        } else if best[i - 1][j].0 == best[i][j].0 {
-            i -= 1;
-        } else {
-            j -= 1;
+    let was = ProfileMap { pvis: points_labelled(map, at_points), ..map.clone() };
+    let painted = match kind {
+        _ if was.pvis.len() < 2 => Vec::new(),
+        Kind::Pvi => p.pvis(&was, &[])?,
+        _ => p.grades(&was, &[])?,
+    };
+    let mut belongs: Vec<&EntityType> = painted.iter().map(|(_, e)| e).filter(|e| words(e).is_some()).collect();
+    let mut left = texts;
+    let before = left.len();
+    left.retain(|label| match belongs.iter().position(|put| stands_as_put(label, put, p.ctx.k)) {
+        Some(at) => {
+            belongs.remove(at);
+            false
         }
+        None => true,
+    });
+    if left.len() == before {
+        return Ok(Earlier { not_told: before, ..Earlier::default() });
+    }
+    let said = |e: &EntityType| words(e).map(|(text, _)| text.to_owned());
+    let only = |among: &[&EntityType], text: &Option<String>| among.iter().filter(|e| said(e) == *text).count() == 1;
+    let placed: Vec<Placed> = left
+        .iter()
+        .filter_map(|label| {
+            let text = said(label);
+            let put = belongs.iter().find(|put| said(put) == text).filter(|_| only(&left, &text) && only(&belongs, &text))?;
+            let Placed { part, stations, put, frame, .. } = Placed::read(put)?;
+            Some(Placed { part, stations, put, frame, label })
+        })
+        .collect();
+    Ok(Earlier { not_told: left.len() - placed.len(), placed, points, stations: was.pvis.iter().map(|q| q.s).collect() })
+}
+
+fn stands_as_put(label: &EntityType, put: &EntityType, k: f64) -> bool {
+    let (EntityType::Text(a), EntityType::Text(b), Some((said, at)), Some((text, there))) = (label, put, words(label), words(put)) else { return false };
+    said == text && same_place(at, there, k) && (a.rotation - b.rotation).abs() < 1e-3
+}
+
+fn where_points_went(old: &[f64], new: &[f64]) -> Vec<(f64, f64)> {
+    const AT_ITS_PLACE: f64 = 0.005;
+    let stayed: Vec<(usize, usize)> = old.iter().enumerate().filter_map(|(i, was)| Some((i, new.iter().position(|is| (is - was).abs() < AT_ITS_PLACE)?))).collect();
+    let mut found: Vec<(f64, f64)> = stayed.iter().map(|(i, j)| (old[*i], new[*j])).collect();
+    let (mut i, mut j) = (0, 0);
+    for (next_i, next_j) in stayed.into_iter().chain([(old.len(), new.len())]) {
+        if next_i == i + 1 && next_j == j + 1 {
+            found.push((old[i], new[j]));
+        }
+        (i, j) = (next_i + 1, next_j + 1);
     }
     found
 }
 
-fn texts_by_place(ents: &[(LayerSpec, EntityType)]) -> Vec<((usize, usize), usize)> {
-    let (mut point, mut row) = (0, 0);
-    let mut found = Vec::new();
-    for (at, (_, e)) in ents.iter().enumerate() {
-        if circle(e).is_some() {
-            (point, row) = (point + 1, 0);
-        } else if words(e).is_some() {
-            found.push(((point, row), at));
-            row += 1;
-        }
-    }
-    found
-}
-
-fn keep_texts_moved_by_hand(p: &Painter, map: &ProfileMap, kind: Kind, before: Vec<Pvi>, labels: &[EntityType], group: &mut Group) -> Result<usize, String> {
-    let same = same_points(&before, &map.pvis);
-    let was = ProfileMap { pvis: before, ..map.clone() };
-    let painted = if kind == Kind::Pvi { p.pvis(&was, &record(&[]))? } else { p.grades(&was, &record(&[]))? };
-    let mut drawn: Vec<&EntityType> = labels.iter().filter(|e| words(e).is_some()).collect();
-    let mut stood: HashMap<(usize, usize), (XY, &EntityType)> = HashMap::new();
-    let same_text = |a: &str, b: &str| a == b;
-    let same_station = |a: &str, b: &str| a.rsplit_once(' ').zip(b.rsplit_once(' ')).is_some_and(|((a, _), (b, _))| a == b);
-    let same_kind = |a: &str, b: &str| a.split(' ').count() == b.split(' ').count();
-    for alike in [&same_text as &dyn Fn(&str, &str) -> bool, &same_station, &same_kind] {
-        for (place, at) in texts_by_place(&painted) {
-            let Some((text, put)) = words(&painted[at].1).filter(|_| !stood.contains_key(&place)) else { continue };
-            let found = drawn.iter().enumerate().filter_map(|(i, e)| Some((i, words(e)?))).filter(|(_, (said, _))| alike(said, text)).min_by(|(_, (_, a)), (_, (_, b))| distance(*a, put).total_cmp(&distance(*b, put))).map(|(i, _)| i);
-            if let Some(i) = found {
-                stood.insert(place, (put, drawn.remove(i)));
-            }
-        }
-    }
+fn keep_texts_moved_by_hand(p: &Painter, map: &ProfileMap, earlier: &Earlier, group: &mut Group) -> usize {
+    let k = p.ctx.k;
+    let went = where_points_went(&earlier.stations, &map.pvis.iter().map(|q| q.s).collect::<Vec<_>>());
+    let now = |was: &f64| went.iter().find(|(old, _)| old == was).map(|(_, new)| *new);
     let mut kept = 0;
-    for ((point, row), at) in texts_by_place(&group.ents) {
-        let earlier = if kind == Kind::Pvi {
-            same[point - 1].map(|old| (old + 1, row))
-        } else {
-            same[row].filter(|old| same[row + 1] == Some(old + 1)).map(|old| (0, old))
-        };
-        let Some((put, label)) = earlier.and_then(|place| stood.get(&place)) else { continue };
-        let moved = words(label).is_some_and(|(_, at)| distance(at, *put) > 0.1 * p.ctx.k);
-        if let (true, EntityType::Text(stands), EntityType::Text(text)) = (moved, label, &mut group.ents[at].1) {
-            (text.insertion_point, text.alignment_point, text.rotation) = (stands.insertion_point, stands.alignment_point, stands.rotation);
+    for placed in &earlier.placed {
+        let (Some(away), Some(stations)) = (placed.away(), placed.stations.iter().map(now).collect::<Option<Vec<f64>>>()) else { continue };
+        let origin = map.origin();
+        let redrawn_elsewhere = [origin[0] - placed.frame[0], origin[1] - placed.frame[1]];
+        let along = earlier
+            .points
+            .iter()
+            .find(|point| placed.stations.contains(&point.stations[0]))
+            .and_then(Placed::away)
+            .unwrap_or(if earlier.placed.iter().filter_map(Placed::away).any(|other| same_place(other, redrawn_elsewhere, k)) { redrawn_elsewhere } else { [0.0, 0.0] });
+        if same_place(away, along, k) {
+            continue;
+        }
+        let by = Vector3::new(redrawn_elsewhere[0] - along[0], redrawn_elsewhere[1] - along[1], 0.0);
+        let same_part = |e: &EntityType| Placed::read(e).is_some_and(|new| new.part == placed.part && new.stations == stations);
+        if let (EntityType::Text(stands), Some(EntityType::Text(text))) = (placed.label, group.ents.iter_mut().map(|(_, e)| e).find(|e| same_part(e))) {
+            (text.insertion_point, text.alignment_point, text.rotation) = (stands.insertion_point + by, stands.alignment_point.map(|at| at + by), stands.rotation);
             (text.horizontal_alignment, text.vertical_alignment) = (stands.horizontal_alignment, stands.vertical_alignment);
             kept += 1;
         }
     }
-    Ok(kept)
+    kept
 }
 
-fn design_under<'a>(doc: &'a CadDocument, labels: &[EntityType]) -> Option<&'a EntityType> {
+enum Under<'a> {
+    NoProfile,
+    Profile(&'a EntityType),
+    OneOfSeveral,
+}
+
+fn design_under<'a>(doc: &'a CadDocument, labels: &[&EntityType]) -> Under<'a> {
     let at: Vec<XY> = labels.iter().filter_map(|e| circle(e).or_else(|| words(e).map(|(_, at)| at))).collect();
-    let around = |design: &EntityType| -> Option<[f64; 4]> {
+    let lying_in = |area: [f64; 4]| at.iter().filter(|at| super::as_profiel::lies_in(&[**at], area)).count();
+    let votes = |design: &EntityType| -> Option<(usize, usize)> {
         let [left, bottom, right, top] = profile_map(doc, design).ok()?.frame?;
         let line = design.as_entity().bounding_box();
         let (bottom, top) = (bottom.min(line.min.y), top.max(line.max.y));
         let beyond = (top - bottom) / 2.0;
-        Some([left, bottom - beyond, right, top + beyond])
+        Some((lying_in([left, bottom, right, top]), lying_in([left, bottom - beyond, right, top + beyond])))
     };
-    let mut found: Vec<(usize, &EntityType)> = doc
+    let mut found: Vec<((usize, usize), &EntityType)> = doc
         .model_space_entities()
         .filter(|e| data_value(e, "ontwerpprofiel").is_some())
-        .filter_map(|design| around(design).map(|area| (at.iter().filter(|at| super::as_profiel::lies_in(&[**at], area)).count(), design)))
-        .filter(|(labels, _)| *labels > 0)
+        .filter_map(|design| Some((votes(design)?, design)))
+        .filter(|((_, near), _)| *near > 0)
         .collect();
-    found.sort_by_key(|(labels, _)| std::cmp::Reverse(*labels));
+    found.sort_by_key(|(votes, _)| std::cmp::Reverse(*votes));
     match found.as_slice() {
-        [(most, _), (next, _), ..] if most == next => None,
-        found => found.first().map(|(_, design)| *design),
+        [] => Under::NoProfile,
+        [(_, design)] => Under::Profile(design),
+        [((inside, _), design), ((next, _), _), ..] if inside > next && *inside > 1 => Under::Profile(design),
+        _ => Under::OneOfSeveral,
     }
 }
 
@@ -913,13 +984,13 @@ fn left_at_replaced_profiles(listed: &[(String, Vec<Handle>)]) -> Result<Vec<(St
     }
     let doc = bridge::snapshot()?;
     let listed: HashSet<Handle> = listed.iter().flat_map(|(_, handles)| handles).copied().collect();
-    let mut left: std::collections::BTreeMap<String, Vec<EntityType>> = std::collections::BTreeMap::new();
+    let mut left: std::collections::BTreeMap<String, Vec<&EntityType>> = std::collections::BTreeMap::new();
     for e in doc.model_space_entities().filter(|e| !listed.contains(&e.common().handle)) {
         let Some(kind) = data_value(e, "label").and_then(|kind| Kind::parse(&kind)).filter(|kind| matches!(kind, Kind::Pvi | Kind::Hellingen)) else { continue };
         let Some(source) = data_value(e, "bron").and_then(|source| api::parse_handle(&source).ok()).filter(|source| doc.get_entity(*source).is_none()) else { continue };
-        left.entry(key(kind, &hex(source), "")).or_default().push(e.clone());
+        left.entry(key(kind, &hex(source), "")).or_default().push(e);
     }
-    Ok(left.into_iter().filter(|(_, labels)| design_under(&doc, labels).is_some()).map(|(key, labels)| (key, labels.iter().map(|e| e.common().handle).collect())).collect())
+    Ok(left.into_iter().filter(|(_, labels)| !matches!(design_under(&doc, labels), Under::NoProfile)).map(|(key, labels)| (key, labels.iter().map(|e| e.common().handle).collect())).collect())
 }
 
 fn write(label: &str, groups: Vec<Group>) -> Result<Vec<(String, Vec<Handle>)>, String> {
@@ -1079,13 +1150,13 @@ fn on_layers(labels: &[EntityType]) -> Vec<(Handle, String)> {
     labels.iter().map(|e| (e.common().handle, e.common().layer.clone())).collect()
 }
 
-pub(super) fn follow(opt: &CivielOptions, replaced: &[(Handle, Option<Vec<Pvi>>)], by: Handle) -> Result<(), String> {
+pub(super) fn follow(opt: &CivielOptions, replaced: &[Handle], by: Handle) -> Result<(), String> {
     let moved: Vec<(String, String, Vec<Handle>)> = bridge::index_read()
         .into_iter()
         .filter(|(k, _, _)| k == "labels")
         .filter_map(|(_, old, handles)| {
             let (kind, source, variant) = parse_key(&old)?;
-            let follows = api::parse_handle(&source).is_ok_and(|source| replaced.iter().any(|(line, _)| *line == source));
+            let follows = api::parse_handle(&source).is_ok_and(|source| replaced.contains(&source));
             follows.then(|| (key(kind, &hex(by), &variant), old, handles))
         })
         .collect();
@@ -1094,11 +1165,10 @@ pub(super) fn follow(opt: &CivielOptions, replaced: &[(Handle, Option<Vec<Pvi>>)
     }
     let (new_keys, old_keys): (Vec<_>, Vec<_>) = moved.into_iter().map(|(new, old, handles)| ((new, handles), (old, Vec::new()))).unzip();
     bridge::index_set_many("labels", &old_keys.into_iter().chain(new_keys.iter().cloned()).collect::<Vec<_>>());
-    let before = replaced.iter().find_map(|(_, points)| points.as_deref());
-    let Redrawn { locked, .. } = redraw_changed(opt, new_keys, before, &|_| {})?;
-    if !locked.is_empty() {
-        bridge::push_info(locked.trim());
-        api::note("labels_op_vergrendelde_laag", locked.trim());
+    let Redrawn { attention, .. } = redraw_changed(opt, new_keys, &|_| {})?;
+    if !attention.is_empty() {
+        bridge::push_info(attention.trim());
+        api::note("labels_vragen_aandacht", attention.trim());
     }
     Ok(())
 }
@@ -1117,12 +1187,12 @@ pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, 
         api::note("ongewijzigd", 0);
         return Ok(tr("Geen labels om bij te werken (CIV_LABELS).", "No labels to update (CIV_LABELS).").into());
     }
-    let Redrawn { updated, gone, same, kept, locked, unusable } = redraw_changed(opt, groups, None, progress)?;
+    let Redrawn { updated, gone, same, kept, attention, unusable } = redraw_changed(opt, groups, progress)?;
     api::note("bijgewerkt", updated);
     api::note("verwijderd", gone);
     api::note("ongewijzigd", same);
     let kept = if kept == 0 { String::new() } else { crate::lang::tr_format!(" {kept} met de hand verplaatste tekst(en) bijgewerkt op hun plaats.", " {kept} text(s) moved by hand updated where they stand.") };
-    Ok(crate::lang::tr_format!("Labels bijgewerkt: {updated} bron(nen) opnieuw gelabeld, {gone} verwijderd (bron weg), {same} ongewijzigd.{kept}{locked}{unusable}", "Labels updated: {updated} source(s) labelled again, {gone} removed (source gone), {same} unchanged.{kept}{locked}{unusable}"))
+    Ok(crate::lang::tr_format!("Labels bijgewerkt: {updated} bron(nen) opnieuw gelabeld, {gone} verwijderd (bron weg), {same} ongewijzigd.{kept}{attention}{unusable}", "Labels updated: {updated} source(s) labelled again, {gone} removed (source gone), {same} unchanged.{kept}{attention}{unusable}"))
 }
 
 struct Redrawn {
@@ -1130,7 +1200,7 @@ struct Redrawn {
     gone: usize,
     same: usize,
     kept: usize,
-    locked: String,
+    attention: String,
     unusable: String,
 }
 
@@ -1139,6 +1209,7 @@ struct Renewed {
     old: Vec<(Handle, String)>,
     new: Option<Group>,
     kept: usize,
+    not_told: usize,
 }
 
 impl Renewed {
@@ -1147,7 +1218,7 @@ impl Renewed {
     }
 }
 
-fn redraw_changed(opt: &CivielOptions, groups: Vec<(String, Vec<Handle>)>, replaced: Option<&[Pvi]>, progress: &dyn Fn(String)) -> Result<Redrawn, String> {
+fn redraw_changed(opt: &CivielOptions, groups: Vec<(String, Vec<Handle>)>, progress: &dyn Fn(String)) -> Result<Redrawn, String> {
     let style = style()?;
     let ctx = Ctx::new(opt)?;
     let painter = Painter { ctx: &ctx, style: &style };
@@ -1164,6 +1235,13 @@ fn redraw_changed(opt: &CivielOptions, groups: Vec<(String, Vec<Handle>)>, repla
     let groups: Vec<_> = groups.into_iter().map(|(key, parts, handles)| (key, parts, drawn.by_ref().take(handles.len()).flatten().collect::<Vec<EntityType>>())).collect();
     let standing: HashMap<&str, &[EntityType]> = groups.iter().filter(|(_, _, labels)| !labels.is_empty()).map(|(key, _, labels)| (key.as_str(), labels.as_slice())).collect();
     let mut labelled: HashSet<String> = HashSet::new();
+    let mut of_source: HashMap<&str, Vec<&EntityType>> = HashMap::new();
+    for (_, (kind, source, _), labels) in &groups {
+        if matches!(kind, Kind::Pvi | Kind::Hellingen) {
+            of_source.entry(source).or_default().extend(labels);
+        }
+    }
+    let (mut at_several, mut failed) = (0, Vec::new());
     for (key, (kind, bron, variant), labels) in &groups {
         let (key, kind) = (key.clone(), *kind);
         if labels.is_empty() {
@@ -1189,7 +1267,7 @@ fn redraw_changed(opt: &CivielOptions, groups: Vec<(String, Vec<Handle>)>, repla
             let tin = tin_cache.entry(cache_key).or_insert_with(|| surface_of(&doc, status, &scope));
             let tin = tin.as_ref().map_err(Clone::clone)?;
             let Some(tin) = tin.as_ref() else {
-                renewed.push(Renewed { key, old: on_layers(labels), new: None, kept: 0 });
+                renewed.push(Renewed { key, old: on_layers(labels), new: None, kept: 0, not_told: 0 });
                 continue;
             };
             if tin_fingerprint(tin) == stored {
@@ -1198,17 +1276,25 @@ fn redraw_changed(opt: &CivielOptions, groups: Vec<(String, Vec<Handle>)>, repla
                 continue;
             }
             let new = tin_groups(&painter, kind, status, tin, &TinParams { spots, raster }, variant)?;
-            renewed.push(Renewed { key, old: on_layers(labels), new: Some(new), kept: 0 });
+            renewed.push(Renewed { key, old: on_layers(labels), new: Some(new), kept: 0, not_told: 0 });
             continue;
         }
         let own = api::parse_handle(bron).ok().and_then(|h| doc.get_entity(h));
         let of_a_profile = matches!(kind, Kind::Pvi | Kind::Hellingen);
-        let mut taken_over = || design_under(&doc, labels).filter(|design| {
-            let its_labels = self::key(kind, &hex(design.common().handle), "");
-            !standing.contains_key(its_labels.as_str()) && labelled.insert(its_labels)
-        });
-        let Some(src) = own.or_else(|| of_a_profile.then(&mut taken_over).flatten()) else {
-            renewed.push(Renewed { key, old: on_layers(labels), new: None, kept: 0 });
+        let under = if own.is_none() && of_a_profile { design_under(&doc, &of_source[bron.as_str()]) } else { Under::NoProfile };
+        let taken_over = match under {
+            Under::OneOfSeveral => {
+                at_several += labels.len();
+                continue;
+            }
+            Under::Profile(design) => {
+                let its_labels = self::key(kind, &hex(design.common().handle), "");
+                (!standing.contains_key(its_labels.as_str()) && labelled.insert(its_labels)).then_some(design)
+            }
+            Under::NoProfile => None,
+        };
+        let Some(src) = own.or(taken_over) else {
+            renewed.push(Renewed { key, old: on_layers(labels), new: None, kept: 0, not_told: 0 });
             continue;
         };
         if own.is_some() && source_fingerprint(&doc, kind, src) == stored {
@@ -1217,29 +1303,26 @@ fn redraw_changed(opt: &CivielOptions, groups: Vec<(String, Vec<Handle>)>, repla
             continue;
         }
         let drawn_again = entity_group(&painter, &doc, kind, src).and_then(|mut group| {
-            let mut kept = 0;
+            let (mut kept, mut not_told) = (0, 0);
             if of_a_profile {
                 let map = profile_map(&doc, src)?;
-                let at_points = standing.get(self::key(Kind::Pvi, bron, "").as_str()).copied();
-                if let Some(before) = points_before(&map, replaced, at_points, 0.1 * ctx.k) {
-                    kept = keep_texts_moved_by_hand(&painter, &map, kind, before, labels, &mut group)?;
-                }
+                let at_points = standing.get(self::key(Kind::Pvi, bron, "").as_str()).copied().unwrap_or_default();
+                let earlier = earlier(&painter, &map, kind, labels, at_points)?;
+                not_told = earlier.not_told;
+                kept = keep_texts_moved_by_hand(&painter, &map, &earlier, &mut group);
             }
-            Ok((group, kept))
+            Ok((group, kept, not_told))
         });
         match drawn_again {
-            Ok((new, kept)) => renewed.push(Renewed { key, old: on_layers(labels), new: Some(new), kept }),
-            Err(why) => {
-                bridge::push_info(&format!("Labels {key}: {why}"));
-                renewed.push(Renewed { key, old: on_layers(labels), new: None, kept: 0 });
-            }
+            Ok((new, kept, not_told)) => renewed.push(Renewed { key, old: on_layers(labels), new: Some(new), kept, not_told }),
+            Err(why) => failed.push(why),
         }
     }
     let label = tr("Labels bijwerken", "Update labels");
     let layers: Vec<String> = renewed.iter().flat_map(Renewed::layers).map(str::to_owned).collect();
     let locked_layers = bridge::locked_by_hand(label, &layers)?;
     let (waiting, renewed): (Vec<Renewed>, Vec<Renewed>) = renewed.into_iter().partition(|group| group.layers().any(|layer| locked_layers.iter().any(|locked| locked == layer)));
-    let locked = if waiting.is_empty() {
+    let mut attention = if waiting.is_empty() {
         String::new()
     } else {
         crate::lang::tr_format!(
@@ -1249,6 +1332,29 @@ fn redraw_changed(opt: &CivielOptions, groups: Vec<(String, Vec<Handle>)>, repla
             waiting.len()
         )
     };
+    if !failed.is_empty() {
+        let sources = failed.len();
+        failed.sort();
+        failed.dedup();
+        attention += &crate::lang::tr_format!(
+            " De labels van {sources} bron(nen) staan er nog zoals ze waren, want ze zijn niet opnieuw te tekenen: {}. Herstel dat en geef CIV_LABELS_UPDATE.",
+            " The labels of {sources} source(s) still stand as they were, because they could not be drawn again: {}. Put that right and give CIV_LABELS_UPDATE.",
+            failed.join("; ")
+        );
+    }
+    if at_several > 0 {
+        attention += &crate::lang::tr_format!(
+            " {at_several} labelelement(en) staan er nog zoals ze waren: ze liggen bij meer dan één lengteprofiel, en de tekening zegt niet bij welk ze horen. Wis ze en label het goede profiel met CIV_LABELS AS=<as>.",
+            " {at_several} label element(s) still stand as they were: they lie at more than one long section, and the drawing does not say to which they belong. Erase them and label the right profile with CIV_LABELS AS=<alignment>."
+        );
+    }
+    let not_told: usize = renewed.iter().map(|group| group.not_told).sum();
+    if not_told > 0 {
+        attention += &crate::lang::tr_format!(
+            " {not_told} tekst(en) uit een oudere versie staan op hun standaardplaats: of je ze had verplaatst is niet te zeggen.",
+            " {not_told} text(s) from an older version stand in their standard place: whether you had moved them cannot be told."
+        );
+    }
     changes.extend(waiting.into_iter().map(|group| (group.key, group.old.into_iter().map(|(h, _)| h).collect())));
     let updated = renewed.iter().filter(|group| group.new.is_some()).count();
     let (gone, kept) = (renewed.len() - updated, renewed.iter().map(|group| group.kept).sum());
@@ -1267,7 +1373,7 @@ fn redraw_changed(opt: &CivielOptions, groups: Vec<(String, Vec<Handle>)>, repla
         Ok(())
     })?;
     let unusable = super::as_profiel::unusable_designs(sources.iter().filter_map(|h| doc.get_entity(*h)));
-    Ok(Redrawn { updated, gone, same, kept, locked, unusable })
+    Ok(Redrawn { updated, gone, same, kept, attention, unusable })
 }
 
 #[cfg(test)]
