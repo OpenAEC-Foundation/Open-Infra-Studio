@@ -2632,10 +2632,11 @@ pub(crate) fn heights_of_design(line: &EntityType) -> super::heights::HeightRefe
     if reference.known() { reference } else { super::heights::HeightReference::as_ground() }
 }
 
+const NEARLY_LEVEL_M: f64 = 0.05;
+
 fn changed_by_hand(line: &EntityType, pvis: &[Pvi], unit: f64, section_exaggeration: Option<f64>) -> bool {
     const SLACK_M: f64 = 0.005;
     const LEVEL_M: f64 = 1e-5;
-    const NEARLY_LEVEL_M: f64 = 0.05;
     let EntityType::LwPolyline(drawn) = line else { return true };
     let Some(first) = drawn.vertices.first().map(|v| v.location) else { return true };
     let along = |x: f64| pvis[0].s + (x - first.x) / unit;
@@ -2673,7 +2674,7 @@ fn kept_as_changed_by_hand(line: &EntityType, pvis: &[Pvi], section: Option<&Gra
     let axis = super::data_value(line, "as_handle").map(|h| format!(" AS={h}")).unwrap_or_default();
     let is_read_right = section.is_some_and(|section| section.still_reads(line, pvis)) && lies_in_its_long_section(line);
     let take_over = match (is_read_right, section.is_some()) {
-        (true, _) => format!("CIV_DESIGN_PROFILE{axis} LIJN={handle}"),
+        (true, _) => format!("CIV_DESIGN_PROFILE{axis} LIJN={handle} BOOG=0"),
         (false, true) => format!("CIV_DESIGN_PROFILE{axis} PVI=…"),
         (false, false) => tr_format!("CIV_LONG_PROFILE{axis} en daarna CIV_DESIGN_PROFILE{axis} PVI=…", "CIV_LONG_PROFILE{axis} and then CIV_DESIGN_PROFILE{axis} PVI=…"),
     };
@@ -3057,6 +3058,14 @@ impl Graph {
         !strays(line, pvis, self, STORED_TO_M, STORED_TO_M * self.v)
     }
 
+    fn draws_this_shape(&self, line: &EntityType, pvis: &[Pvi]) -> bool {
+        let EntityType::LwPolyline(drawn) = line else { return false };
+        let Some(first) = drawn.vertices.first().map(|v| v.location) else { return false };
+        let shows_its_exaggeration = pvis.iter().any(|p| (p.z - pvis[0].z).abs() > NEARLY_LEVEL_M);
+        let shifted = Graph { x_nul: first.x - pvis[0].s * self.f, y_basis: first.y, basis: pvis[0].z, ..*self };
+        shows_its_exaggeration && shifted.holds_all_of(line, pvis)
+    }
+
     fn still_reads(&self, line: &EntityType, pvis: &[Pvi]) -> bool {
         let EntityType::LwPolyline(line) = line else { return false };
         let drawn: Vec<XY> = line.vertices.iter().map(|v| [v.location.x, v.location.y]).collect();
@@ -3149,20 +3158,20 @@ fn design_stands<'a>(doc: &'a CadDocument, axis: Handle, name: &str, edited: boo
         DesignStands::Unusable(kept_as_changed_by_hand(line, &pvis, Some(&place)))
     } else {
         let left_behind = Graph::as_drawn(frame).is_ok_and(|was| was.holds_all_of(line, &pvis));
-        let moved_itself = (!left_behind).then(|| how_to_go_on_with(line, name, frame, &place));
+        let moved_itself = (!left_behind).then(|| how_to_go_on_with((line, &pvis), name, frame, &place));
         DesignStands::Outside { line, pvis, place, moved_itself }
     })
 }
 
-fn how_to_go_on_with(line: &EntityType, name: &str, frame: &EntityType, place: &Graph) -> String {
+fn how_to_go_on_with((line, pvis): (&EntityType, &[Pvi]), name: &str, frame: &EntityType, place: &Graph) -> String {
     let handle = super::api::handle_text(line.common().handle);
     let axis = super::data_value(line, "as_handle").map(|h| format!(" AS={h}")).unwrap_or_default();
     let points: Vec<XY> = match line {
         EntityType::LwPolyline(drawn) => drawn.vertices.iter().map(|v| [v.location.x, v.location.y]).collect(),
         _ => Vec::new(),
     };
-    let take_over = if lies_in_its_long_section(line) && !is_out_of_place(line, &points, frame, place) {
-        tr_format!("CIV_DESIGN_PROFILE{axis} LIJN={handle} (neemt de punten over van de lijn zoals hij nu staat)", "CIV_DESIGN_PROFILE{axis} LIJN={handle} (takes the points from the line as it stands now)")
+    let take_over = if place.draws_this_shape(line, pvis) && lies_in_its_long_section(line) && !is_out_of_place(line, &points, frame, place) {
+        tr_format!("CIV_DESIGN_PROFILE{axis} LIJN={handle} BOOG=0 (neemt de punten over van de lijn zoals hij nu staat)", "CIV_DESIGN_PROFILE{axis} LIJN={handle} BOOG=0 (takes the points from the line as it stands now)")
     } else {
         tr_format!("CIV_DESIGN_PROFILE{axis} PVI=… (tekent hem op de punten die je opgeeft)", "CIV_DESIGN_PROFILE{axis} PVI=… (draws it at the points you give)")
     };
