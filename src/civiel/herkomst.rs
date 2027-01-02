@@ -634,9 +634,9 @@ fn named<'a>(parts: impl IntoIterator<Item = &'a Supplied>) -> String {
 fn way_back(parts: &[&Supplied]) -> String {
     let (local, mapped): (Vec<&Supplied>, Vec<&Supplied>) = parts.iter().partition(|part| super::landxml::local_name(&part.system));
     let again = (!mapped.is_empty()).then(|| if mapped.iter().any(|part| part.holds_more_than_points_and_surfaces_to_erase()) {
-        trf!("Wis deze onderdelen, lees hun bestanden opnieuw in nu de projectlocatie is ingesteld, en maak opnieuw wat ervan is gemaakt", "Erase these parts, import their files again now that the project location is set, and make again what was made from them")
+        trf!("Ontgrendel hun lagen, wis deze onderdelen en wat ervan is gemaakt, lees hun bestanden opnieuw in nu de projectlocatie is ingesteld, en maak het opnieuw", "Unlock their layers, erase these parts and what was made from them, import their files again now that the project location is set, and make it again")
     } else if mapped.iter().any(|part| part.stays_when_read_again()) {
-        trf!("Wis deze punten en oppervlakken, lees hun bestanden opnieuw in nu de projectlocatie is ingesteld, en maak opnieuw wat ervan is gemaakt", "Erase these points and surfaces, import their files again now that the project location is set, and make again what was made from them")
+        trf!("Ontgrendel hun lagen, wis deze punten en oppervlakken en wat ervan is gemaakt, lees hun bestanden opnieuw in nu de projectlocatie is ingesteld, en maak het opnieuw", "Unlock their layers, erase these points and surfaces and what was made from them, import their files again now that the project location is set, and make it again")
     } else {
         trf!("Lees hun bestanden opnieuw in, nu de projectlocatie is ingesteld", "Import their files again, now that the project location is set")
     });
