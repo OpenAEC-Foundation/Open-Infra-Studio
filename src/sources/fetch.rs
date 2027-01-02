@@ -2174,7 +2174,12 @@ impl Run<'_> {
             }
             None => {
                 if self.conflicts.insert(number.clone()) {
-                    self.short.push(Short::Conflict { id: number.trim_start_matches(WITHOUT_ITS_NUMBER).replace('\u{1f}', "/") });
+                    let (form, layer) = (self.server.form, self.server.layer.name.as_str());
+                    let id = match meaning::identifier_of(form, layer, &feature) {
+                        Some(_) => meaning::named_or_row(meaning::shown_name(form, layer, &feature).as_deref(), first),
+                        None => number.trim_start_matches(WITHOUT_ITS_NUMBER).replace('\u{1f}', "/"),
+                    };
+                    self.short.push(Short::Conflict { id });
                 }
                 format!("{UNDER_A_USED_NUMBER}{feature}")
             }

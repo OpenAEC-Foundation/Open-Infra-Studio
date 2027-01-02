@@ -292,15 +292,15 @@ struct Earlier {
 #[derive(Default)]
 struct Here {
     kinds: HashMap<Saved, String>,
-    ids: HashMap<(String, String, String), Saved>,
+    ids: HashMap<(String, String, String), Vec<Saved>>,
     numbers: HashMap<(String, String), Vec<Saved>>,
-    contents: HashMap<(String, String, u64), Saved>,
+    contents: HashMap<(String, String, u64), Vec<Saved>>,
     of_other_revisions: HashMap<KindAndLayer, Vec<Earlier>>,
 }
 
 impl Here {
     fn delivered(&self, coming: &[&Ready]) -> HashMap<Uuid, Saved> {
-        let mut found: HashMap<Uuid, Saved> = coming.iter().filter_map(|t| Some((t.id, self.of_this_revision(t)?))).collect();
+        let mut found = self.of_this_revision(coming);
         let used: HashSet<Saved> = found.values().copied().collect();
         let mut left: HashMap<KindAndLayer, Vec<&Ready>> = HashMap::new();
         for t in coming.iter().filter(|t| !found.contains_key(&t.id)) {
@@ -337,15 +337,42 @@ impl Here {
         joined
     }
 
-    fn of_this_revision(&self, t: &Ready) -> Option<Saved> {
-        let o = t.record.origin.as_ref()?;
-        let (kind, layer) = t.kind_and_layer();
-        match &o.source {
-            Some(number) if t.stable => self.ids.get(&(kind, layer, number.clone())),
-            _ => [o.content, t.whole_row].into_iter().find_map(|content| self.contents.get(&(kind.clone(), layer.clone(), content))),
+    fn of_this_revision(&self, coming: &[&Ready]) -> HashMap<Uuid, Saved> {
+        let mut found = HashMap::new();
+        let mut used: HashSet<Saved> = HashSet::new();
+        for same in Same::FROM_THE_SUREST_ON {
+            for t in coming {
+                if found.contains_key(&t.id) {
+                    continue;
+                }
+                if let Some(saved) = self.saved_as(same, t).into_iter().flatten().find(|saved| !used.contains(*saved)) {
+                    used.insert(*saved);
+                    found.insert(t.id, *saved);
+                }
+            }
         }
-        .copied()
+        found
     }
+
+    fn saved_as(&self, same: Same, t: &Ready) -> Option<&Vec<Saved>> {
+        let (kind, layer) = t.kind_and_layer();
+        match same {
+            Same::Row => self.contents.get(&(kind, layer, t.whole_row)),
+            Same::WhereItIsRead => self.contents.get(&(kind, layer, t.record.origin.as_ref()?.content)),
+            Same::Number => self.ids.get(&(kind, layer, t.number().filter(|_| t.stable)?.to_owned())),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Same {
+    Row,
+    WhereItIsRead,
+    Number,
+}
+
+impl Same {
+    const FROM_THE_SUREST_ON: [Same; 3] = [Same::Row, Same::WhereItIsRead, Same::Number];
 }
 
 #[derive(Clone, Copy)]
@@ -971,12 +998,12 @@ fn here(doc: &CadDocument, form: &Form, other_revisions: &[Form], earlier: &Hash
             if let Some(o) = r.origin.filter(same) {
                 let saved = (o.delivery, o.row);
                 found.kinds.insert(saved, kind.clone());
-                found.contents.insert((kind.clone(), o.layer.clone(), o.content), saved);
+                found.contents.entry((kind.clone(), o.layer.clone(), o.content)).or_default().push(saved);
                 if another_revision(&o.form, form) {
                     by_another_revision.entry(o.delivery).or_default().insert(((kind, o.layer), o.row), o.form);
                 } else if let Some(source) = o.source {
                     found.numbers.entry((o.layer.clone(), source.clone())).or_default().push(saved);
-                    found.ids.insert((kind, o.layer, source), saved);
+                    found.ids.entry((kind, o.layer, source)).or_default().push(saved);
                 }
             }
         }
