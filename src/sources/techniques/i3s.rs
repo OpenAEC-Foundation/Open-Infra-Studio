@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -16,6 +16,7 @@ use crate::sources::fetch::{self, Answer, Area, End, Fault, Field, Offered, Part
 pub struct Reader;
 
 const MAX_NODES: usize = 2048;
+const MAX_REFERENCES: usize = 65_536;
 const MAX_BYTES: u64 = 128 << 20;
 const MAX_FACES: usize = 400_000;
 const MAX_REQUESTS: usize = 4096;
@@ -310,6 +311,22 @@ struct Layer {
     oid: Option<String>,
 }
 
+fn inherit_component(info: &mut Json, parent: &Json, parent_crs: &str) -> Result<String> {
+    for key in ["spatialReference", "heightModelInfo", "elevationInfo"] {
+        if info[key].is_null() {
+            info[key] = parent[key].clone();
+        }
+    }
+    let crs = system(info)?;
+    if !same_system(&crs, parent_crs) {
+        return Err(invalid("spatialReference"));
+    }
+    if crs::vertical_part(&crs).is_none() && crs::vertical_part(parent_crs).is_some() {
+        return Ok(parent_crs.to_owned());
+    }
+    Ok(crs)
+}
+
 fn skip_sublayer(layer: &Json, omissions: &mut Omissions) {
     let name = layer["name"].as_str().unwrap_or_default();
     omissions.add(
@@ -349,6 +366,8 @@ struct Scene<'a> {
     reading: Reading<'a>,
     offered: Offered,
     layers: Vec<Layer>,
+    counts: Vec<fetch::FilterCount>,
+    rejected: HashSet<String>,
 }
 
 impl<'a> Scene<'a> {
@@ -359,9 +378,14 @@ impl<'a> Scene<'a> {
         let base = server.form.url.trim_end_matches('/');
         let key = layer_key(id).ok_or_else(|| invalid("layer id"))?;
         let url = format!("{base}/layers/{key}");
-        let main = reading.json(&format!("{url}?f=json"))?;
+        let mut main = reading.json(&format!("{url}?f=json"))?;
         supported(&main)?;
-        let crs = system(&main)?;
+        let crs = if let Some((id, _)) = key.split_once("/sublayers/") {
+            let parent = reading.json(&format!("{base}/layers/{id}?f=json"))?;
+            inherit_component(&mut main, &parent, &system(&parent)?)?
+        } else {
+            system(&main)?
+        };
         if server.form.crs.as_ref().is_some_and(|s| !same_system(s, &crs)) {
             return Err(invalid("spatialReference"));
         }
@@ -391,15 +415,8 @@ impl<'a> Scene<'a> {
                     skip_sublayer(&info, &mut reading.omissions);
                     continue;
                 }
-                for key in ["spatialReference", "heightModelInfo", "elevationInfo"] {
-                    if info[key].is_null() {
-                        info[key] = main[key].clone();
-                    }
-                }
-                if !same_system(&system(&info)?, &crs) {
-                    return Err(invalid("spatialReference"));
-                }
-                layers.push(Layer { oid: None, url, prefix: format!("{sub}/"), heights: Heights::of(&info, &crs)?, info });
+                let component_crs = inherit_component(&mut info, &main, &crs)?;
+                layers.push(Layer { oid: None, url, prefix: format!("{sub}/"), heights: Heights::of(&info, &component_crs)?, info });
             }
         } else {
             layers.push(Layer { oid: None, url, prefix: String::new(), heights: Heights::of(&main, &crs)?, info: main });
@@ -461,7 +478,8 @@ impl<'a> Scene<'a> {
         for name in [city::LOWEST, city::HIGHEST] {
             offered.fields.push(Field { name: name.into(), number: true, description: Some("[m]".into()), ..Default::default() });
         }
-        Ok(Self { reading, offered, layers })
+        let counts = server.filters().iter().map(|_| fetch::FilterCount::default()).collect();
+        Ok(Self { reading, offered, layers, counts, rejected: HashSet::new() })
     }
 }
 
@@ -714,7 +732,7 @@ struct Selection {
     objects: BTreeMap<String, Object>,
     wanted: HashSet<u64>,
     meshes: Vec<Mesh>,
-    incomplete: BTreeSet<String>,
+    incomplete: BTreeMap<String, Option<u64>>,
     uncertain: Vec<(Json, usize)>,
 }
 
@@ -858,7 +876,7 @@ impl Selection {
                             Some(id) => format!("{}{id}", layer.prefix),
                             None => format!("{}{}/{}", layer.prefix, mesh.node, f.id),
                         };
-                        self.incomplete.insert(key);
+                        self.incomplete.insert(key, object_id);
                         return None;
                     }
                     if !f.touches && !(across && self.wanted.contains(&f.id)) {
@@ -878,7 +896,15 @@ impl Selection {
                 }
             }
             for (key, across, f) in targets {
-                let object = self.objects.entry(key.clone()).or_default();
+                let object = self.objects.entry(key.clone()).or_insert_with(|| {
+                    let mut object = Object::default();
+                    if let Some(datum) = layer.heights.datum.as_deref().filter(|code| crs::is_vertical(code)) {
+                        for level in [city::LOWEST, city::HIGHEST] {
+                            object.attributes.insert(format!("{level}_datum"), Json::from(datum));
+                        }
+                    }
+                    object
+                });
                 for (name, value) in std::mem::take(&mut rows[f.row]) {
                     let stored = object.attributes.entry(name).or_insert_with(|| value.clone());
                     if *stored != value {
@@ -1064,8 +1090,8 @@ impl Selection {
                     };
                     for child in children {
                         let key = if paged { child.as_u64().ok_or_else(|| invalid("index"))?.to_string() } else { segment(&child["id"])? };
-                        if seen.len() >= MAX_NODES {
-                            return Err(reading.limit(format!("{MAX_NODES} {}", tr("knopen", "nodes"))));
+                        if seen.len() >= MAX_REFERENCES {
+                            return Err(reading.limit(format!("{MAX_REFERENCES} {}", tr("verwijzingen naar knopen", "node references"))));
                         }
                         if !seen.insert(key.clone()) {
                             return Err(invalid("children"));
@@ -1127,7 +1153,7 @@ impl Selection {
                 let Some(bounds) = object.search_bounds(self.margin) else { continue };
                 for (node, _) in &self.uncertain {
                     if self.center(node, bounds)?.is_some() {
-                        self.incomplete.insert(key.clone());
+                        self.incomplete.entry(key.clone()).or_insert(None);
                         break;
                     }
                 }
@@ -1137,8 +1163,15 @@ impl Selection {
         }
         if !self.incomplete.is_empty() {
             let count = self.incomplete.len();
-            reading.nowhere.unread(count as u64);
-            let examples = self.incomplete.iter().take(crate::sources::meaning::NAMED_AT_MOST).cloned().collect::<Vec<_>>();
+            for id in self.incomplete.values() {
+                if let (Some(name), Some(id)) = (&layer.oid, id) {
+                    let feature = serde_json::json!({"properties": {(name): id}});
+                    reading.nowhere.see(reading.server, &feature, None);
+                } else {
+                    reading.nowhere.unread(1);
+                }
+            }
+            let examples = self.incomplete.keys().take(crate::sources::meaning::NAMED_AT_MOST).cloned().collect::<Vec<_>>();
             let names = crate::sources::meaning::some_of(&examples, count);
             reading.omissions.add(format!("{} · {names}", tr("Onvolledige objecten in hun geheel overgeslagen", "Incomplete objects skipped in full")), count);
             self.objects.retain(|key, object| {
@@ -1146,7 +1179,7 @@ impl Selection {
                     return true;
                 }
                 let id = layer.oid.as_ref().and_then(|name| object.attributes.get(name)).and_then(Json::as_u64);
-                !self.incomplete.contains(key) && !id.is_some_and(|id| self.incomplete.contains(&format!("{}{id}", layer.prefix)))
+                !self.incomplete.contains_key(key) && !id.is_some_and(|id| self.incomplete.contains_key(&format!("{}{id}", layer.prefix)))
             });
             self.incomplete.clear();
         }
@@ -1155,11 +1188,6 @@ impl Selection {
 }
 
 impl Scene<'_> {
-    fn common_datum(&self) -> Option<&str> {
-        let datum = self.layers.first()?.heights.datum.as_deref()?;
-        (crs::is_vertical(datum) && self.layers.iter().all(|layer| layer.heights.datum.as_deref() == Some(datum))).then_some(datum)
-    }
-
     fn read(&mut self, area: [f64; 4], room: u64) -> Result<Part> {
         let global = crs::is_geographic(self.crs());
         let margin = if global { 0.0 } else { 0.01 / crs::metres_per_unit(self.crs()).ok_or_else(|| invalid("spatialReference"))? };
@@ -1168,18 +1196,33 @@ impl Scene<'_> {
             self.reading.server.tell(layer.heights.model.clone());
             selection.traverse(layer, &mut self.reading)?;
         }
-        let mut objects = Vec::new();
+        let server = self.reading.server;
+        let filters = server.filters();
+        let mut features = Vec::new();
         let mut matched = 0;
         for (id, object) in selection.objects {
             if self.reading.server.cancelled() {
                 return Err(Fault::Cancelled);
             }
-            if !object.touches {
+            if !object.touches || self.rejected.contains(&id) {
                 continue;
             }
-            matched += 1;
-            if matched <= room {
-                if object.conflicting {
+            if filters.is_empty() && matched >= room {
+                matched += 1;
+                continue;
+            }
+            let conflicting = object.conflicting;
+            let whole = Wholes { objects: vec![object.whole(id)], ..Default::default() };
+            for mut feature in city::features(whole, city::Axes { crs: Some(self.crs()), north_first: false }) {
+                if !fetch::FilterCount::keep_before_limit(server, &filters, &mut self.counts, &mut feature) {
+                    if let Some(id) = feature["id"].as_str() { self.rejected.insert(id.to_owned()); }
+                    continue;
+                }
+                matched += 1;
+                if matched > room {
+                    continue;
+                }
+                if conflicting {
                     self.reading.omissions.add(
                         tr(
                             "Objecten met tegenstrijdige kenmerken, die waarden zijn leeg gelaten",
@@ -1188,21 +1231,13 @@ impl Scene<'_> {
                         1,
                     );
                 }
-                objects.push(object.whole(id));
+                features.push(feature);
             }
         }
-        let mut features = city::features(Wholes { objects, ..Default::default() }, city::Axes { crs: Some(self.crs()), north_first: false });
         self.reading.omissions.add(
             tr("Objecten zonder omtrek, niet te tekenen", "Objects without an outline, cannot be drawn"),
             features.iter().filter(|f| f["geometry"].is_null()).count(),
         );
-        if let Some(datum) = self.common_datum() {
-            for f in &mut features {
-                for level in [city::LOWEST, city::HIGHEST] {
-                    f["properties"][format!("{level}_datum")] = Json::from(datum);
-                }
-            }
-        }
         self.reading.server.tell(format!("{} · {matched} {}", self.reading.count(), tr("objecten", "objects")));
         Ok(Part { features, matched: Some(matched), end: if matched > room { End::Capped } else { End::All } })
     }
@@ -1227,6 +1262,10 @@ impl Session for Scene<'_> {
 
     fn fetch(&mut self, bbox: [f64; 4], room: u64) -> Part {
         self.read(bbox, room).unwrap_or_else(|fault| Part { end: fault.into(), ..Default::default() })
+    }
+
+    fn take_filter_counts(&mut self) -> Vec<fetch::FilterCount> {
+        std::mem::take(&mut self.counts)
     }
 
     fn notes(&self) -> Vec<fetch::Note> {

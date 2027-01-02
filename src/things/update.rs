@@ -1180,6 +1180,22 @@ pub fn look(a: &Args, cancelled: &dyn Fn() -> bool, progress: &dyn Fn(String)) -
                     Moved::Reshaped(u) => Moved::Reshaped(u * metres_per_unit),
                 });
             }
+            if form.technique == "i3s" && (nameless_without_position || !without_position.is_empty()) {
+                let before = c.pairs.len();
+                c.pairs.retain(|(_, j, d)| {
+                    let incomplete = nameless_without_position || news[*j].identifier.as_ref().is_some_and(|id| without_position.contains(id));
+                    !incomplete || (d.moved.is_none() && !d.model)
+                });
+                let deferred = before - c.pairs.len();
+                if deferred > 0 {
+                    let reason = if nameless_without_position {
+                        tr("Niet alle delen zijn aan een gebouw toe te wijzen. Ook echte wijzigingen in deze laag kunnen daardoor wachten.", "Some parts cannot be assigned to a building. This may also delay genuine changes in this layer.")
+                    } else {
+                        tr("Van deze gebouwen ontbreken delen.", "Parts of these buildings are missing.")
+                    };
+                    notes.push(format!("{form_id} · {layer} · {} {deferred}. {reason} {}", tr("Aantal gebouwen waarvan vorm en kenmerken nog niet zijn bijgewerkt:", "Buildings with shape and attribute changes deferred:"), tr("Probeer het opnieuw met de volledige levering.", "Try again with the complete delivery.")));
+                }
+            }
             const TOO_FEW_TO_TELL: usize = 3;
             let is_far = |d: &Difference| matches!(d.moved, Some(Moved::By(m) | Moved::Reshaped(m)) if m > 100.0);
             let far: Vec<_> = c.pairs.iter().filter(|(_, _, d)| is_far(d)).map(|(i, j, _)| (compare::anchor(&old_list[*i].supplied.shape), compare::anchor(&news[*j].shape))).collect();
@@ -1577,9 +1593,12 @@ fn said(kind: Option<&Kind>, property: &str, v: Option<&Value>) -> String {
 
 fn said_in_its_reference(kind: Option<&Kind>, property: &str, v: Option<&Value>, beside: Option<&Value>) -> String {
     let said = said(kind, property, v);
-    match two_references(v, beside) {
-        Some((reference, _)) => format!("{said} {reference}"),
-        None => said,
+    match (v, beside) {
+        (Some(Value::Elevation(here)), Some(Value::Elevation(other))) if here.datum() != other.datum() => match here.datum() {
+            Some(reference) => format!("{said} {reference}"),
+            None => format!("{said} ({})", tr("referentievlak onbekend", "unknown datum")),
+        },
+        _ => said,
     }
 }
 
