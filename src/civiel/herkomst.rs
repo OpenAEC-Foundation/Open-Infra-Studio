@@ -43,8 +43,11 @@ fn came_in_one_system(e: &EntityType) -> bool {
 }
 
 pub(crate) fn came_in(e: &EntityType, system: &str) -> bool {
-    let plain = |code: &str| crs::without_height(code).to_uppercase();
-    value(e, SUPPLIED_IN).is_some_and(|stored| matches!(systems(stored).as_slice(), [one] if plain(one) == plain(system)))
+    value(e, SUPPLIED_IN).is_some_and(|stored| matches!(systems(stored).as_slice(), [one] if one_plane(one, system)))
+}
+
+fn one_plane(a: &str, b: &str) -> bool {
+    crs::without_height(a).eq_ignore_ascii_case(&crs::without_height(b))
 }
 
 pub(crate) fn now_in_the_project(e: &mut EntityType, project: &Site) {
@@ -326,6 +329,11 @@ fn terrain_named(word: &str) -> Option<Source> {
     }
 }
 
+fn made_for_spot(e: &EntityType) -> Option<[XY; 2]> {
+    let (x, y) = value(e, "plek")?.split_once(',')?;
+    Some([[x.parse().ok()?, y.parse().ok()?]; 2])
+}
+
 fn sources_in_data(e: &EntityType) -> Vec<Source> {
     let named = |key: &str| value(e, key).map(|name| Source::Alignment(name.to_owned()));
     let mut found = Vec::new();
@@ -413,7 +421,7 @@ impl<'a> Origins<'a> {
         if sources.is_empty() {
             sources = groups.iter().filter_map(|group| self.groups[*group].0.clone()).flatten().collect();
         }
-        let at = bounds(e);
+        let at = made_for_spot(e).unwrap_or_else(|| bounds(e));
         let recorded = !sources.is_empty() || groups.iter().any(|group| self.groups[*group].0.is_some());
         let mut owners: BTreeSet<Belongs> = sources.iter().flat_map(|source| self.owners(source, h, &at)).collect();
         if let (true, Some(file)) = (owners.is_empty(), of_a_file) {
@@ -436,7 +444,9 @@ impl<'a> Origins<'a> {
             }
             Source::Terrain(status) => {
                 let owners = self.terrain(*status);
-                if owners.len() < 2 { owners.into_keys().collect() } else { owners.into_iter().filter(|(_, ground)| overlap(ground, at)).map(|(owner, _)| owner).collect() }
+                let several = owners.len() > 1;
+                let under: Vec<Belongs> = owners.into_iter().filter(|(_, ground)| !several || overlap(ground, at)).map(|(owner, _)| owner).collect();
+                if several && under.is_empty() { vec![Belongs::Unclear] } else { under }
             }
         }
     }
@@ -626,7 +636,7 @@ pub(super) fn made_from(ctx: &Ctx, doc: &CadDocument, sources: &HashSet<Handle>,
     let parts = supplied_parts(doc, ctx.site.as_ref(), ctx.f, &|h| sources.contains(&h));
     let mut systems: Vec<String> = Vec::new();
     for part in &parts {
-        if !systems.contains(&part.system) {
+        if !systems.iter().any(|known| one_plane(known, &part.system)) {
             systems.push(part.system.clone());
         }
     }
@@ -634,7 +644,7 @@ pub(super) fn made_from(ctx: &Ctx, doc: &CadDocument, sources: &HashSet<Handle>,
         return Vec::new();
     }
     let of_the_project = |e: &EntityType| !states_its_system(e) && (DrawingPoint::is_survey(e) || data_value(e, "terrein").is_some() || matches!(e, EntityType::Line(_) | EntityType::LwPolyline(_) | EntityType::Polyline3D(_)));
-    if let Some(site) = ctx.site.as_ref().filter(|site| !systems.contains(&site.crs) && sources.iter().filter_map(|h| doc.get_entity(*h)).any(of_the_project)) {
+    if let Some(site) = ctx.site.as_ref().filter(|site| !systems.iter().any(|known| one_plane(known, &site.crs)) && sources.iter().filter_map(|h| doc.get_entity(*h)).any(of_the_project)) {
         systems.push(site.crs.clone());
     }
     let outside = outside_the_project(parts, ctx.site.as_ref());
