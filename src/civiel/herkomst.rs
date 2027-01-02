@@ -45,7 +45,7 @@ fn came_in_one_system(e: &EntityType) -> bool {
 pub(crate) fn now_in_the_project(e: &mut EntityType) {
     let Some(mut record) = e.common().extended_data.get_record(crate::bridge::XDATA_APP).cloned() else { return };
     record.values.retain(|value| !matches!(value, XDataValue::String(pair) if [SUPPLIED_IN, PUT_AT].iter().any(|key| pair.strip_prefix(key).is_some_and(|rest| rest.starts_with('=')))));
-    e.common_mut().extended_data.add_record(record);
+    e.common_mut().extended_data.upsert_record(record);
 }
 
 fn files_without_a_system(doc: &CadDocument, wanted: &dyn Fn(Handle) -> bool) -> Vec<String> {

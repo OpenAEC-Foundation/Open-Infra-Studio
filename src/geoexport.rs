@@ -1310,6 +1310,7 @@ mod tests {
         let by_proj = [836709.5672, 5712626.5568];
         assert!(lies_at(starts(axis), by_proj) && lies_at(starts(label), by_proj), "{:?} {:?}", starts(axis), starts(label));
         assert!(lies_at(starts(by_hand), [420000.0, 5700100.0]));
+        assert!(!exported.iter().any(|feature| feature.props.values().any(|told| told.contains("EPSG:25833"))));
         assert_eq!(starts(unknown), None);
         assert!(elsewhere.told(&doc, &site, 1.0, "GIS_EXPORT", &|_| true).contains("Site grid"));
     }
