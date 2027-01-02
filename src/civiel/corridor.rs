@@ -1010,40 +1010,167 @@ fn lane_slopes(asm: &Assembly, curve: Option<f64>, crown: [f64; 2]) -> [f64; 2] 
     }
 }
 
-fn curve_share(al: &Alignment, s_m: f64, f: f64, runoff: f64) -> Option<f64> {
-    let mut run = 0.0;
-    let mut best: Option<f64> = None;
-    for seg in &al.segs {
-        let l = seg.length() / f;
-        if let Seg::Spiral { k0, k1, .. } = seg {
-            let full = k0.abs().max(k1.abs());
-            if s_m >= run && s_m <= run + l && full > 0.0 {
-                let kappa = seg.curvature((s_m - run) * f);
-                let share = kappa / full;
-                if best.is_none_or(|v| share.abs() > v.abs()) {
-                    best = Some(share);
+const BEND_JOIN_M: f64 = 0.05;
+
+struct Bend {
+    start: f64,
+    full_from: f64,
+    full_to: f64,
+    end: f64,
+    turn: f64,
+    peak: f64,
+    entry: f64,
+    exit: f64,
+}
+
+impl Bend {
+    fn along(al: &Alignment, f: f64, runoff: f64) -> Vec<Self> {
+        let mut bends: Vec<Self> = Vec::new();
+        let mut add = |start: f64, end: f64, k0: f64, k1: f64, arc: bool| {
+            if end <= start || (k0 == 0.0 && k1 == 0.0) {
+                return;
+            }
+            let turn = (k0 + k1).signum();
+            let peak = if arc { f64::INFINITY } else { k0.abs().max(k1.abs()) };
+            let full_from = if k0.abs() >= k1.abs() { start } else { end };
+            let full_to = if k1.abs() >= k0.abs() { end } else { start };
+            if let Some(bend) = bends.last_mut().filter(|b| b.turn == turn && start - b.end <= BEND_JOIN_M) {
+                bend.end = end;
+                if peak > bend.peak {
+                    bend.full_from = full_from;
+                }
+                if peak >= bend.peak {
+                    bend.full_to = full_to;
+                    bend.peak = peak;
+                }
+            } else {
+                bends.push(Self { start, full_from, full_to, end, turn, peak, entry: runoff, exit: runoff });
+            }
+        };
+        let mut start = 0.0;
+        for seg in &al.segs {
+            let end = start + seg.length() / f;
+            match *seg {
+                Seg::Line { .. } => {}
+                Seg::Arc { sweep, .. } => add(start, end, sweep, sweep, true),
+                Seg::Spiral { k0, k1, .. } if k0 * k1 < 0.0 => {
+                    let zero = start + (end - start) * k0 / (k0 - k1);
+                    add(start, zero, k0, 0.0, false);
+                    add(zero, end, 0.0, k1, false);
+                }
+                Seg::Spiral { k0, k1, .. } => add(start, end, k0, k1, false),
+            }
+            start = end;
+        }
+        for bend in &mut bends {
+            bend.entry = runoff.max(bend.full_from - bend.start);
+            bend.exit = runoff.max(bend.end - bend.full_to);
+        }
+        bends
+    }
+
+    fn share(&self, s: f64) -> f64 {
+        let fraction = if s < self.full_from {
+            (self.full_from - s) / self.entry
+        } else if s > self.full_to {
+            (s - self.full_to) / self.exit
+        } else {
+            0.0
+        };
+        self.turn * (1.0 - fraction).max(0.0)
+    }
+}
+
+#[derive(Default)]
+struct Crossfall {
+    bends: Vec<Bend>,
+    breaks: Vec<f64>,
+    warnings: String,
+}
+
+impl Crossfall {
+    fn along(al: &Alignment, f: f64, runoff: f64, stations: &Stationing, limit: (f64, f64)) -> Self {
+        let mut diagram = Self { bends: Bend::along(al, f, runoff), ..Self::default() };
+        let Some(first) = diagram.bends.first() else { return diagram };
+        diagram.breaks.push(first.full_from - first.entry);
+        for i in 0..diagram.bends.len() {
+            let (before, after) = diagram.bends.split_at_mut(i + 1);
+            let bend = &mut before[i];
+            diagram.breaks.extend([bend.full_from, bend.full_to]);
+            let Some(next) = after.first_mut() else {
+                diagram.breaks.push(bend.full_to + bend.exit);
+                break;
+            };
+            let gap = next.full_from - bend.full_to;
+            let requested = bend.exit + next.entry;
+            if gap + 1e-7 >= requested {
+                diagram.breaks.extend([bend.full_to + bend.exit, next.full_from - next.entry]);
+                continue;
+            }
+            let join = if bend.turn == next.turn {
+                bend.full_to + gap * (bend.exit / requested)
+            } else {
+                let s = (bend.full_to + gap / 2.0).clamp(bend.end, next.start);
+                bend.exit = s - bend.full_to;
+                next.entry = next.full_from - s;
+                s
+            };
+            diagram.breaks.push(join);
+            if bend.full_to <= limit.1 && next.full_from >= limit.0 {
+                diagram.warnings.push_str(&trf!(
+                    " Verkanting bij {}: er is {} m voor de overgang, gevraagd is {} m.",
+                    " Superelevation at {}: {} m available for the transition, {} m requested.",
+                    stations.shown(join), num(gap, 2), num(requested, 2)
+                ));
+                if gap == 0.0 {
+                    diagram.warnings.push_str(crate::lang::tr(
+                        " De tegengestelde bogen raken elkaar. Een doorlopende overgang past niet. Op het raakpunt geldt de verkanting van de eerste boog en direct erna die van de tweede.",
+                        " The opposite arcs touch. No continuous transition fits. The first arc’s tilt applies at the join and the second arc’s tilt immediately after it.",
+                    ));
+                } else if bend.turn != next.turn && bend.exit.min(next.entry) <= BEND_JOIN_M {
+                    diagram.warnings.push_str(crate::lang::tr(
+                        " De tegengestelde bochten raken elkaar of liggen bijna tegen elkaar. Aan één kant of beide kanten is er hooguit 5 cm voor de overgang. De verkanting verandert daar abrupt.",
+                        " The opposite bends touch or nearly touch. One or both sides have at most 5 cm for the transition. The crossfall changes abruptly there.",
+                    ));
                 }
             }
         }
-        if let Seg::Arc { sweep, .. } = seg {
-            let sign = sweep.signum();
-            let (a, b) = (run, run + l);
-            let share = if s_m >= a && s_m <= b {
-                1.0
-            } else if s_m < a && a - s_m < runoff {
-                1.0 - (a - s_m) / runoff
-            } else if s_m > b && s_m - b < runoff {
-                1.0 - (s_m - b) / runoff
-            } else {
-                0.0
-            };
-            if share > 0.0 && best.is_none_or(|v| share > v.abs()) {
-                best = Some(sign * share);
+        diagram
+    }
+
+    fn at(&self, al: &Alignment, s: f64, f: f64) -> Option<f64> {
+        let i = self.bends.partition_point(|b| b.full_to < s);
+        let incoming = self.bends.get(i).map_or(0.0, |b| b.share(s));
+        let outgoing = i.checked_sub(1).map_or(0.0, |j| self.bends[j].share(s));
+        let share = if incoming.abs() > outgoing.abs() { incoming } else { outgoing };
+        if share == 0.0 {
+            return None;
+        }
+        let (index, along) = al.seg_at(s * f);
+        if let seg @ Seg::Spiral { k0, k1, .. } = &al.segs[index] {
+            let by_curvature = seg.curvature(along) / k0.abs().max(k1.abs());
+            if (share - by_curvature).abs() <= 1e-14 {
+                return Some(by_curvature);
             }
         }
-        run += l;
+        Some(share)
     }
-    best
+
+    fn add_sections(&self, stations: &mut Vec<f64>, (lo, hi): (f64, f64)) {
+        let original = stations.len();
+        for &s in &self.breaks {
+            if s > lo && s < hi {
+                let i = stations[..original].partition_point(|x| *x < s - 1e-7);
+                if i == original || stations[i] > s + 1e-7 {
+                    stations.push(s);
+                }
+            }
+        }
+        if stations.len() > original {
+            stations.sort_by(f64::total_cmp);
+            stations.dedup_by(|a, b| (*a - *b).abs() < 1e-7);
+        }
+    }
 }
 
 fn interp(pts: &[(f64, f64)], o: f64) -> Option<f64> {
@@ -1580,6 +1707,13 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         stations.insert(0, lo);
         stations.push(hi);
     }
+    let crossfall = if asm.superelevation > 0.0 && asm.sides.iter().flatten().any(|p| p.kind == PartKind::Lane) {
+        Crossfall::along(&al, f, asm.runoff, &stationing, (lo, hi))
+    } else {
+        Crossfall::default()
+    };
+    let grade_stations = stations.clone();
+    crossfall.add_sections(&mut stations, (lo, hi));
     if stations.len() > 3000 {
         return Err(trf!("{} dwarsprofielen is te veel: kies een grotere afstand", "{} cross sections is too many: choose a larger distance", stations.len()));
     }
@@ -1587,14 +1721,24 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         let (p, dir) = al.at(s * f);
         [-asm.half_width(), 0.0, asm.half_width()].map(|o| [p[0] + dir.sin() * o * f, p[1] - dir.cos() * o * f])
     }));
-    let axis_ground: Vec<Option<f64>> = stations.iter().map(|s| ground.height(al.at(s * f).0, f)).collect();
+    let axis_ground: Vec<Option<f64>> = grade_stations.iter().map(|s| ground.height(al.at(s * f).0, f)).collect();
     let design_at = |s: f64| -> Option<f64> {
         match &grade {
             Grade::Profile(p) => Some(as_profiel::design_z(p, s)),
             Grade::Level(z) => Some(*z),
             Grade::AboveGround(dz) => {
-                let near: Vec<f64> = stations.iter().zip(&axis_ground).filter(|(t, _)| (*t - s).abs() <= 50.0).filter_map(|(_, g)| *g).collect();
-                (!near.is_empty()).then(|| near.iter().sum::<f64>() / near.len() as f64 + dz)
+                let above = |at: f64| {
+                    let near: Vec<f64> = grade_stations.iter().zip(&axis_ground).filter(|(t, _)| (*t - at).abs() <= 50.0).filter_map(|(_, g)| *g).collect();
+                    (!near.is_empty()).then(|| near.iter().sum::<f64>() / near.len() as f64 + dz)
+                };
+                match grade_stations.binary_search_by(|t| t.total_cmp(&s)) {
+                    Err(i) if i > 0 && i < grade_stations.len() => {
+                        let (a, b) = (grade_stations[i - 1], grade_stations[i]);
+                        let z = above(a)?;
+                        Some(z + (above(b)? - z) * ((s - a) / (b - a)))
+                    }
+                    _ => above(s),
+                }
             }
         }
     };
@@ -1621,7 +1765,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
             }
         }
         let mut g = |o: f64| ground.height([p[0] + rn[0] * o * f, p[1] + rn[1] * o * f], f);
-        let curve = curve_share(&al, *s, f, asm.runoff);
+        let curve = crossfall.at(&al, *s, f);
         sections.push(section_with(&asm, *s, z0, curve, &mut g, &targets));
     }
     ground.confirm()?;
@@ -2050,6 +2194,7 @@ pub fn corridor(opt: &super::CivielOptions, req: Request, progress: &dyn Fn(Stri
         super::api::note("maaiveld_leveringen", g.name_list());
     }
     let mut overlap_t = told_from_the_drawing([&req.found]);
+    overlap_t.push_str(&crossfall.warnings);
     if cut_short {
         overlap_t.push_str(&trf!(" {profile_runs}; de corridor en zijn hoeveelheden gaan niet verder.", " {profile_runs}; the corridor and its quantities go no further."));
     }
@@ -2216,9 +2361,10 @@ mod tests {
         assert!((sl[1] - (-0.025 + (-0.04 + 0.025) * 0.5)).abs() < 1e-12);
         assert!((sl[0] - (-0.025 + (0.04 + 0.025) * 0.5)).abs() < 1e-12);
         let al = Alignment::from_pis(&[[0.0, 0.0], [200.0, 0.0], [200.0, 200.0]], &[100.0]).unwrap();
-        assert_eq!(curve_share(&al, 150.0, 1.0, 30.0), Some(1.0));
-        assert!((curve_share(&al, 85.0, 1.0, 30.0).unwrap() - 0.5).abs() < 1e-9);
-        assert_eq!(curve_share(&al, 10.0, 1.0, 30.0), None);
+        let crossfall = Crossfall::along(&al, 1.0, 30.0, &al.stationing(1.0), (0.0, al.length()));
+        assert_eq!(crossfall.at(&al, 150.0, 1.0), Some(1.0));
+        assert!((crossfall.at(&al, 85.0, 1.0).unwrap() - 0.5).abs() < 1e-9);
+        assert_eq!(crossfall.at(&al, 10.0, 1.0), None);
     }
 
     #[test]
