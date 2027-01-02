@@ -686,18 +686,13 @@ pub(crate) fn file_key(name: &str) -> String {
         .collect::<String>().to_ascii_uppercase()
 }
 
-pub(crate) fn codes_for_name(name: &str) -> Vec<&'static str> {
-    let name = name.trim();
-    if let Some((label, id)) = name.strip_suffix(')').and_then(|n| n.rsplit_once('(')).filter(|(_, id)| is_code(id.trim())) {
-        let Some((code, _)) = explicit_code(id.trim()).as_deref().and_then(find) else { return Vec::new() };
-        let named = codes_for_name(label);
-        return if named.is_empty() || named.contains(&code) { vec![code] } else { Vec::new() };
-    }
-    type Entry = (&'static str, &'static str);
-    static INDEX: OnceLock<HashMap<String, Vec<Entry>>> = OnceLock::new();
+type NameEntry = (&'static str, &'static str);
+
+fn name_entries(name: &str) -> &'static [NameEntry] {
+    static INDEX: OnceLock<HashMap<String, Vec<NameEntry>>> = OnceLock::new();
     let t = table();
     let index = INDEX.get_or_init(|| {
-        let mut index: HashMap<String, Vec<Entry>> = HashMap::new();
+        let mut index: HashMap<String, Vec<NameEntry>> = HashMap::new();
         let names = t.crs.iter().map(|(code, crs)| (crs.name, *code));
         for (name, code) in names.chain(t.aliases.iter().copied()) {
             if !t.crs.contains_key(code) { continue; }
@@ -710,18 +705,29 @@ pub(crate) fn codes_for_name(name: &str) -> Vec<&'static str> {
     });
     let key = name_key(name);
     let lookup = |key: &str| index.get(key).or_else(|| index.get(key.strip_prefix("GCS_")?));
-    let entries = lookup(&key).or_else(|| {
+    lookup(&key).or_else(|| {
         (key.starts_with("NAD83_") && key.contains("_STATE_PLANE_")).then(|| lookup(&key.replace("_ZONE_", "_"))).flatten()
-    });
-    static SPELLINGS: OnceLock<HashMap<String, Entry>> = OnceLock::new();
+    }).map_or(&[], Vec::as_slice)
+}
+
+pub(crate) fn codes_for_name(name: &str) -> Vec<&'static str> {
+    let name = name.trim();
+    if let Some((label, id)) = name.strip_suffix(')').and_then(|n| n.rsplit_once('(')).filter(|(_, id)| is_code(id.trim())) {
+        let Some((code, _)) = explicit_code(id.trim()).as_deref().and_then(find) else { return Vec::new() };
+        let named = codes_for_name(label);
+        return if named.is_empty() || named.contains(&code) { vec![code] } else { Vec::new() };
+    }
+    let t = table();
+    let entries = name_entries(name);
+    static SPELLINGS: OnceLock<HashMap<String, NameEntry>> = OnceLock::new();
     let spellings = SPELLINGS.get_or_init(|| FILE_NAMES.iter().map(|&(alias, code)| (file_key(alias), (alias, code))).collect());
     if let Some(&(alias, code)) = spellings.get(&file_key(name)) {
-        if alias.eq_ignore_ascii_case(name) || !entries.is_some_and(|list| list.iter().any(|(s, _)| s.eq_ignore_ascii_case(name))) {
+        if alias.eq_ignore_ascii_case(name) || !entries.iter().any(|(s, _)| s.eq_ignore_ascii_case(name)) {
             return vec![code];
         }
     }
-    let Some(entries) = entries else { return Vec::new() };
-    let rank = |&(spelling, code): &Entry| {
+    if entries.is_empty() { return Vec::new(); }
+    let rank = |&(spelling, code): &NameEntry| {
         let c = &t.crs[code];
         (c.kind == Kind::Vertical, !spelling.eq_ignore_ascii_case(name), c.deprecated, c.three || c.kind == Kind::Geocentric, !c.name.eq_ignore_ascii_case(name))
     };
@@ -753,6 +759,52 @@ pub fn code_for_name(name: &str) -> Option<String> {
         [one] => Some(one.to_string()),
         _ => None,
     }
+}
+
+pub(super) fn matching_projection(name: &str, preferred: String, wkt: &str, unit: Option<f64>) -> Option<String> {
+    let stated = super::wkt::projection_for_comparison(wkt, &preferred);
+    let Some(written) = stated.and_then(|terms| Projection::from_proj4(&terms, 1.0).ok()) else { return Some(preferred) };
+    if displacement_in_metres(&preferred, &written, &preferred).is_none_or(|m| m <= 1.0) {
+        return Some(preferred);
+    }
+    let (_, first) = find(&preferred)?;
+    let t = table();
+    let mut codes = name_entries(name.trim()).iter().chain(name_entries(first.name))
+        .map(|&(_, code)| code)
+        .filter(|&code| code != preferred && t.crs[code].kind == Kind::Projected)
+        .collect::<Vec<_>>();
+    codes.sort_unstable_by_key(|code| (t.crs[code].deprecated, t.crs[code].axes != first.axes, *code));
+    codes.dedup();
+    codes.into_iter().find(|&code| {
+        unit.is_none_or(|m| counts_in(code, m))
+            && displacement_in_metres(code, &written, &preferred).is_some_and(|m| m <= 0.01)
+            && (t.crs[code].datum == first.datum || Transformer::build(code, "EPSG:4326").is_ok_and(|t| t.planned() != Accuracy::Unknown))
+    }).map(str::to_owned)
+}
+
+fn displacement_in_metres(code: &str, written: &Projection, fallback_area: &str) -> Option<f64> {
+    let named = Projection::from_proj4(&known(code)?.proj4, 1.0).ok()?;
+    let region = if areas_of(code).next().is_some() { code } else { fallback_area };
+    let mut largest = None;
+    for area in areas_of(region) {
+        for (x, y) in [(0.5, 0.5), (0.25, 0.25), (0.75, 0.75), (0.25, 0.75), (0.75, 0.25)] {
+            let lon = (area.w + x * area.width() + 180.0).rem_euclid(360.0) - 180.0;
+            let grid = named.forward([lon, area.s + y * (area.n - area.s)]).ok()?;
+            let a = named.inverse(grid).ok()?;
+            let distance = match written.inverse(grid) {
+                Ok(b) if b.iter().all(|v| v.is_finite()) => metres_apart(a, super::globe::beside(a, b)),
+                _ => {
+                    let [x, y] = written.forward(a).ok()?;
+                    (grid[0] - x).hypot(grid[1] - y) * metres_per_unit(code)?
+                }
+            };
+            if !distance.is_finite() {
+                return None;
+            }
+            largest = Some(distance.max(largest.unwrap_or_default()));
+        }
+    }
+    largest
 }
 
 pub(crate) fn same_plane(a: &str, b: &str, points: impl Iterator<Item = XY>) -> bool {

@@ -295,8 +295,7 @@ impl Probe<'_> {
         classify(args, form, &offered, pixels.as_ref())?;
         form.attribution = ["copyrightText", "accessInformation"].iter().filter_map(|k| json[*k].as_str()).map(str::trim).find(|t| !t.is_empty()).unwrap_or_default().to_owned();
         terms(form, http::with_params(&server.form.url, &[("f", "json".into())]), json["licenseInfo"].as_str().unwrap_or_default());
-        let sr = &json["spatialReference"];
-        let own = offered.storage.clone().or_else(|| sr["latestWkid"].as_u64().or_else(|| sr["wkid"].as_u64()).map(arcgis::wkid_crs)).unwrap_or_else(|| self.preferred.clone());
+        let own = offered.storage.clone().or_else(|| arcgis::service_system(&json).map(|(code, _)| code)).unwrap_or_else(|| self.preferred.clone());
         form.crs = Some(own.clone());
         let sample = if form.delivery == Delivery::Heights {
             None
@@ -305,7 +304,7 @@ impl Probe<'_> {
         } else {
             let size = arcgis_map::limits(&json).map(|n| n.min(96));
             let shown = if image || offered.name == arcgis_map::WHOLE { "" } else { &offered.name };
-            let url = arcgis_map::export_url(&form.url, own.rsplit(':').next().unwrap_or_default(), self.area(&offered)?.within(&own)?, size, shown, &json);
+            let url = arcgis_map::export_url(&form.url, &own, self.area(&offered)?.within(&own)?, size, shown, &json)?;
             let img = image::load_from_memory(&server.get(&url)?.body).map_err(|e| e.to_string())?;
             form.tiles = Some(Tiles { format: Some(arcgis_map::format(&json)), ..Tiles::default() });
             Some(format!("{}×{} {:?}", img.width(), img.height(), img.color()))

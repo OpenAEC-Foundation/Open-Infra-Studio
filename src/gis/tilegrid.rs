@@ -52,16 +52,20 @@ impl Level {
         [self.tile[0] as f64 * self.resolution, self.tile[1] as f64 * self.resolution]
     }
 
-    fn range(&self, b: [f64; 4]) -> Option<TileWindow> {
+    pub(crate) fn tile_range(&self, b: [f64; 4]) -> TileRange {
         let [tw, th] = self.span();
         let indices = |min: f64, max: f64| {
             let from = min.floor() as i64;
             [from, ((max.ceil() - 1.0) as i64).max(from)]
         };
-        let request = TileRange {
+        TileRange {
             columns: indices((b[0] - self.origin[0]) / tw, (b[2] - self.origin[0]) / tw),
             rows: indices((self.origin[1] - b[3]) / th, (self.origin[1] - b[1]) / th),
-        };
+        }
+    }
+
+    fn range(&self, b: [f64; 4]) -> Option<TileWindow> {
+        let request = self.tile_range(b);
         Some(match self.matrix {
             Some(m) => TileWindow { extent: request.intersection(&m.extent)?, available: request.intersection(&m.available)? },
             None => TileWindow { extent: request, available: request },

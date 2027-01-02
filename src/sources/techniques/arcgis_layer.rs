@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Value as Json};
 
-use crate::gis::{crs, globe, http};
+use crate::gis::{arcgis, crs, globe, http};
 use crate::lang::tr;
 use crate::sources::fetch::{Answer, Area, End, Fault, Field, Offered, OwnerSays, Part, Server, Session, Tally, Technique, askable, condition, may_be_cut_off};
 use crate::sources::form::{self, Filter};
@@ -150,24 +150,19 @@ fn numeric(kind: &str) -> bool {
     matches!(kind, "esriFieldTypeDouble" | "esriFieldTypeSingle" | "esriFieldTypeInteger" | "esriFieldTypeSmallInteger" | "esriFieldTypeBigInteger" | "esriFieldTypeOID")
 }
 
-pub(crate) fn wkid_of(layer: &Json) -> Option<u32> {
-    let wkid = [&layer["sourceSpatialReference"], &layer["extent"]["spatialReference"], &layer["spatialReference"]].into_iter()
-        .find_map(|sr| sr["latestWkid"].as_u64().or_else(|| sr["wkid"].as_u64()))?;
-    match wkid {
-        102100 | 102113 => Some(3857),
-        other => u32::try_from(other).ok(),
-    }
+fn references(layer: &Json) -> [&Json; 3] {
+    [&layer["sourceSpatialReference"], &layer["extent"]["spatialReference"], &layer["spatialReference"]]
 }
 
-const LONLAT: u64 = 4326;
+pub(crate) fn wkid_of(layer: &Json) -> Option<u32> {
+    references(layer).into_iter().find_map(arcgis::number_of)
+}
 
 pub fn lonlat_extent(service: &Json, named: &str) -> Option<[f64; 4]> {
     let e = &service[named];
     let b = [e["xmin"].as_f64()?, e["ymin"].as_f64()?, e["xmax"].as_f64()?, e["ymax"].as_f64()?];
-    let wkid = [&e["spatialReference"], &service["spatialReference"]].into_iter()
-        .find_map(|sr| sr["latestWkid"].as_u64().or_else(|| sr["wkid"].as_u64()))
-        .map(|w| if matches!(w, 102100 | 102113) { 3857 } else { w })?;
-    lonlat(b, &format!("EPSG:{wkid}"))
+    let code = arcgis::system_of(&e["spatialReference"]).or_else(|| arcgis::system_of(&service["spatialReference"]))?;
+    lonlat(b, &code)
 }
 
 fn lonlat(b: [f64; 4], from: &str) -> Option<[f64; 4]> {
@@ -232,7 +227,7 @@ impl Technique for Reader {
     fn describe(&self, server: &Server) -> Result<Offered, Fault> {
         let at = format!("{}/{}", server.form.url.trim_end_matches('/'), server.layer.name);
         let layer = super::arcgis::described(server, &at, answer)?;
-        let storage = wkid_of(&layer).map(|w| format!("EPSG:{w}"));
+        let storage = references(&layer).into_iter().find_map(arcgis::system_of);
         let domains = Domains::of(&layer);
         let mut fields: Vec<Field> = layer["fields"].as_array().into_iter().flatten()
             .filter(|f| f["type"] != "esriFieldTypeGeometry")
@@ -290,14 +285,9 @@ impl Technique for Reader {
         if let Some(unknown) = filters.iter().find(|f| !names.contains(&f.field.as_str())) {
             return Err(format!("{} · {} {}", unknown.field, tr("is geen veld van deze laag; velden:", "is not a field of this layer; fields:"), names.join(", ")).into());
         }
-        let references = [&layer["sourceSpatialReference"], &layer["extent"]["spatialReference"], &layer["spatialReference"]];
-        let numbered = references.into_iter().find_map(|sr| sr["latestWkid"].as_u64().or_else(|| sr["wkid"].as_u64()));
-        let only_described = references.into_iter().any(|sr| sr["wkt"].is_string() || sr["wkt2"].is_string());
-        let area_wkid = match numbered.or(only_described.then_some(LONLAT)) {
-            Some(102100 | 102113) => 3857,
-            Some(wkid) => u32::try_from(wkid).map_err(|e| e.to_string())?,
-            None => return Err(format!("{} · {}", server.layer.name, tr("de laag noemt geen coördinatenstelsel", "the layer names no coordinate reference system")).into()),
-        };
+        let only_described = references(&layer).into_iter().any(|sr| sr["wkt"].is_string() || sr["wkt2"].is_string());
+        let area_wkid = wkid_of(&layer).or(only_described.then_some(4326))
+            .ok_or_else(|| format!("{} · {}", server.layer.name, tr("de laag noemt geen coördinatenstelsel", "the layer names no coordinate reference system")))?;
         let wkid = match &server.form.request_crs {
             Some(want) => form::epsg(want).ok_or_else(|| format!("{want} · EPSG:nnnn"))?,
             None => area_wkid,
