@@ -14,7 +14,7 @@ use std::cell::{Cell, OnceCell, Ref, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
-use ocs_plugin_api::host::codec::EntityType;
+use ocs_plugin_api::host::codec::{EntityType, Handle};
 
 use self::boundary::{Boundary, Cut};
 use self::dunnen::{CellGrid, P3};
@@ -447,70 +447,112 @@ fn transformer(from: &str, to: &str) -> Result<Option<crs::Transformer>, String>
 }
 
 pub fn area(ctx: &Ctx, gebied: &Option<Vec<XY>>) -> Result<Option<Vec<XY>>, String> {
-    area_with(ctx, gebied, closed_ring)
+    Ok(boundary(ctx, gebied, None, None)?.map(|b| b.ring))
 }
 
-fn area_with(ctx: &Ctx, gebied: &Option<Vec<XY>>, outline: impl Fn(&EntityType) -> Option<Vec<XY>>) -> Result<Option<Vec<XY>>, String> {
+fn boundary(ctx: &Ctx, gebied: &Option<Vec<XY>>, picked: Option<Handle>, limit: Option<usize>) -> Result<Option<Boundary>, String> {
     if let Some(g) = gebied {
         let d: Vec<XY> = g.iter().map(|p| ctx.to_drawing(*p)).collect();
-        return match d.len() {
+        let ring = match d.len() {
             2 => {
                 let (x0, x1) = (d[0][0].min(d[1][0]), d[0][0].max(d[1][0]));
                 let (y0, y1) = (d[0][1].min(d[1][1]), d[0][1].max(d[1][1]));
-                Ok(Some(corners([x0, y0, x1, y1]).to_vec()))
+                corners([x0, y0, x1, y1]).to_vec()
             }
-            n if n >= 3 => Ok(Some(d)),
-            _ => Err(tr("GEBIED: twee hoeken x,y;x,y of een veelhoek x,y;x,y;x,y;…", "GEBIED: two corners x,y;x,y or a polygon x,y;x,y;x,y;…").into()),
+            n if n >= 3 => d,
+            _ => return Err(tr("GEBIED: twee hoeken x,y;x,y of een veelhoek x,y;x,y;x,y;…", "GEBIED: two corners x,y;x,y or a polygon x,y;x,y;x,y;…").into()),
         };
+        return Boundary::new(ring, ctx.f, |p| ctx.from_drawing(p)).map(Some).map_err(|why| format!("GEBIED: {why}"));
     }
-    let sel = bridge::selection()?;
-    if sel.is_empty() {
-        return Ok(None);
-    }
-    for e in bridge::entities(&sel[..sel.len().min(50)])?.into_iter().flatten() {
-        if let Some(r) = outline(&e) {
-            return Ok(Some(r));
-        }
-    }
-    Ok(None)
-}
-
-pub fn closed_ring(e: &EntityType) -> Option<Vec<XY>> {
-    match e {
-        EntityType::LwPolyline(l) if l.is_closed && l.vertices.len() >= 3 => Some(l.vertices.iter().map(|v| [v.location.x, v.location.y]).collect()),
-        EntityType::Polyline3D(p) if p.flags.closed && p.vertices.len() >= 3 => Some(p.vertices.iter().map(|v| [v.position.x, v.position.y]).collect()),
-        EntityType::Circle(c) => Some((0..48).map(|i| {
-            let a = i as f64 / 48.0 * std::f64::consts::TAU;
-            [c.center.x + c.radius * a.cos(), c.center.y + c.radius * a.sin()]
-        }).collect()),
-        _ => None,
-    }
-}
-
-fn terrain_ring(e: &EntityType, f: f64, limit: usize) -> Option<Vec<XY>> {
-    use super::as_profiel::Seg;
-    let mut ring = Vec::new();
-    let mut add = |segment: Seg| {
-        let steps = match segment {
-            Seg::Arc { r, sweep, .. } => {
-                let step = (0.0008 * f / r).sqrt().min(0.01).max(std::f64::consts::TAU / (limit / 3) as f64);
-                (sweep.abs() / step).ceil().clamp(1.0, 8192.0) as usize
-            }
-            _ => 1,
-        };
-        let steps = steps.next_multiple_of(if matches!(e, EntityType::Circle(_)) { 4 } else { 1 });
-        ring.extend((0..steps).map(|i| segment.at(segment.length() * i as f64 / steps as f64).0));
+    let sel = match picked {
+        Some(h) => vec![h],
+        None => bridge::selection()?,
     };
-    match e {
-        EntityType::Circle(c) => add(Seg::Arc { c: [c.center.x, c.center.y], r: c.radius, a0: 0.0, sweep: std::f64::consts::TAU }),
-        EntityType::LwPolyline(l) if l.is_closed && l.vertices.len() >= 2 => {
-            for (p, q) in l.vertices.iter().zip(l.vertices.iter().cycle().skip(1)) {
-                add(Seg::from_bulge([p.location.x, p.location.y], [q.location.x, q.location.y], p.bulge));
+    let clear = if limit.is_some() {
+        tr(" Wis de selectie voor het hele bestand of projectgebied.", " Clear the selection for the entire file or project area.")
+    } else { "" };
+    let Some(h) = outline_handle(&sel, clear)? else { return Ok(None) };
+    let limit = limit.unwrap_or_else(|| TinVraag::default().max_driehoeken);
+    let entity = bridge::entities(&[h])?.pop().flatten();
+    drawn_boundary(entity.as_ref(), ctx.f, |r, sweep| {
+        let step = (0.0008 * ctx.f / r).sqrt().min(0.01).max(std::f64::consts::TAU / (limit / 3) as f64);
+        let n = (sweep / step).ceil().clamp(1.0, 8192.0) as usize;
+        if sweep == std::f64::consts::TAU { n.next_multiple_of(4) } else { n }
+    }).map(Some)
+}
+
+pub(crate) fn outline_handle(sel: &[Handle], clear: &str) -> Result<Option<Handle>, String> {
+    match sel {
+        [] => Ok(None),
+        [h] => Ok(Some(*h)),
+        _ => {
+            let n = sel.len();
+            Err(trf!("{n} objecten geselecteerd. Selecteer alleen de omtrek (één gesloten polylijn of cirkel).{clear}",
+                "{n} objects selected. Select only the outline (one closed polyline or circle).{clear}"))
+        }
+    }
+}
+
+pub(crate) fn request_ring(e: Option<&EntityType>, f: f64) -> Result<(Vec<XY>, f64), String> {
+    use crate::gis::klic_aanvraag::MAX_POINTS;
+    use std::f64::consts::PI;
+    let mut arcs = Vec::new();
+    let poly = e.and_then(|e| super::grading::polyline(e, |r, sweep| {
+        arcs.push((r, sweep));
+        1
+    }));
+    let lines = poly.as_ref().map_or(0, |(pts, _)| pts.len() - arcs.len());
+    let steps = |r: f64, sweep: f64, tolerance: f64| (sweep / super::grading::arc_step(r, tolerance).min(PI)).ceil() as usize;
+    let mut high = arcs.iter().map(|&(r, _)| r).fold(0.0, f64::max);
+    if high > 0.0 && lines + arcs.len() < MAX_POINTS {
+        let mut low = 0.0;
+        for _ in 0..52 {
+            let mid = (low + high) / 2.0;
+            let chords: usize = arcs.iter().map(|&(r, sweep)| steps(r, sweep, mid).min(MAX_POINTS)).sum();
+            if lines + chords < MAX_POINTS {
+                high = mid;
+            } else {
+                low = mid;
             }
         }
-        _ => return closed_ring(e),
     }
-    Some(ring)
+    let mut inset = 0.0_f64;
+    let boundary = drawn_boundary(e, f, |r, sweep| {
+        let n = if sweep == 2.0 * PI { MAX_POINTS - 1 } else { steps(r, sweep, high) };
+        inset = inset.max(r * (1.0 - (sweep / (2.0 * n as f64)).cos()));
+        n
+    })?;
+    Ok((boundary.ring, inset))
+}
+
+fn drawn_boundary(e: Option<&EntityType>, f: f64, mut steps: impl FnMut(f64, f64) -> usize) -> Result<Boundary, String> {
+    use std::f64::consts::TAU;
+    let e = e.ok_or(tr("De gekozen omtrek ontbreekt. Selecteer hem opnieuw.", "The selected outline is missing. Select it again."))?;
+    let kind = match e {
+        EntityType::Polyline2D(_) => "2D POLYLINE",
+        EntityType::Polyline3D(_) => "3D POLYLINE",
+        _ => e.as_entity().entity_type(),
+    };
+    let layer = &e.common().layer;
+    let label = trf!("{kind} op laag {layer}", "{kind} on layer {layer}");
+    let points = match e {
+        EntityType::Circle(c) if c.radius > 0.0 => {
+            let count = steps(c.radius, TAU);
+            let pts = (0..count).map(|i| {
+                let a = TAU * i as f64 / count as f64;
+                [c.center.x + c.radius * a.cos(), c.center.y + c.radius * a.sin(), c.center.z]
+            }).collect();
+            crate::geoexport::to_world(c.normal, pts)
+        }
+        _ => {
+            let Some((pts, true)) = super::grading::polyline(e, steps) else {
+                return Err(trf!("{label}: kies één gesloten polylijn of cirkel.", "{label}: choose one closed polyline or circle."));
+            };
+            pts
+        }
+    };
+    let ring = points.into_iter().map(|[x, y, _]| [x, y]).collect();
+    Boundary::new(ring, f, |p| p).map_err(|why| format!("{label}: {why}"))
 }
 
 pub fn crs_source(from: &str) -> &'static str {
@@ -723,15 +765,10 @@ impl Samples {
     pub fn read(opt: &CivielOptions, v: &TinVraag, picked: Option<ocs_plugin_api::host::codec::Handle>, cancelled: &dyn Fn() -> bool, counted: &dyn Fn(&ClassCounts), progress: &dyn Fn(String)) -> Result<Self, String> {
         let ctx = Ctx::new(opt)?;
         let f = ctx.f;
+        let mut boundary = boundary(&ctx, &v.gebied, picked, Some(v.max_driehoeken))?;
         let bron = Bron::open(&ctx, &v.invoer)?;
-        let outline = |e: &EntityType| terrain_ring(e, f, v.max_driehoeken);
-        let polygon = match picked {
-            Some(handle) => Some(bridge::entities(&[handle])?.into_iter().next().flatten().as_ref().and_then(outline)
-                .ok_or(tr("Kies één gesloten polylijn of cirkel.", "Choose one closed polyline or circle."))?),
-            None => area_with(&ctx, &v.gebied, outline)?,
-        };
-        let rect = match (&polygon, &v.invoer) {
-            (Some(p), _) => Some(bounds(p)),
+        let rect = match (&boundary, &v.invoer) {
+            (Some(b), _) => Some(bounds(&b.ring)),
             (None, Invoer::Ahn(_)) => ctx.site.as_ref().map(|s| s.drawing_rect(f)),
             (None, Invoer::Bestand(_)) => None,
         };
@@ -740,24 +777,24 @@ impl Samples {
             None => v.cel,
         };
         let margin = v.gat.unwrap_or(TinVraag::MIN_GAP).max(3.0 * cel);
-        let read = |margin: f64| {
+        let read = |margin: f64, boundary: &mut Option<Boundary>| {
             let margin = margin * f;
-            let coordinates = |p| if v.gebied.is_some() { ctx.from_drawing(p) } else { p };
-            let boundary = polygon.clone().map(|ring| Boundary::new(ring, margin, f, coordinates)).transpose()?;
-            let read_rect = match (rect, &boundary) {
+            if let Some(b) = boundary.as_mut() {
+                b.margin = margin;
+            }
+            let read_rect = match (rect, boundary.as_ref()) {
                 (Some([x, y, u, v]), Some(_)) => Some([x - margin, y - margin, u + margin, v + margin]),
                 _ => rect,
             };
             progress(trf!("{} lezen…", "Reading {}…", bron.label()));
-            let g = ground_points(&bron, read_rect, polygon.as_deref(), boundary.as_ref(), &v.klassen, cel, &v.smrf, 64, true, cancelled, counted, progress)?;
-            Ok::<_, String>((boundary, g))
+            ground_points(&bron, read_rect, boundary.as_ref().map(|b| b.ring.as_slice()), boundary.as_ref(), &v.klassen, cel, &v.smrf, 64, true, cancelled, counted, progress)
         };
-        let (mut boundary, mut g) = read(margin)?;
+        let mut g = read(margin, &mut boundary)?;
         let mut gap = v.gat.unwrap_or_else(|| survey_gap(&g.points, f));
         if gap > 0.0 { gap = gap.max(3.0 * g.cell); }
         if gap > margin && boundary.is_some() && matches!(v.invoer, Invoer::Bestand(_)) {
             drop(g);
-            (boundary, g) = read(gap)?;
+            g = read(gap, &mut boundary)?;
             gap = gap.max(3.0 * g.cell);
         }
         bron.use_points_of(g.points.iter().filter_map(|p| p.1));

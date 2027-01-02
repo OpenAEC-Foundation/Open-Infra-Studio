@@ -402,7 +402,7 @@ pub fn update(opt: &CivielOptions, given: &[String], only_check: bool, progress:
             ));
         }
         let prepared = match p.soort.as_str() {
-            "lengteprofiel" => super::as_profiel::prepare_length_profile(opt, &drawing, &terrains, line, p.plaats, progress),
+            "lengteprofiel" => super::as_profiel::prepare_length_profile(opt, &drawing, &terrains, line, None, progress),
             _ => super::as_profiel::prepare_cross_sections(opt, &drawing, &terrains, line, p.plaats, progress),
         }?;
         replacements.push((i, prepared));

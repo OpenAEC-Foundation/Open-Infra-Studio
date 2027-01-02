@@ -437,6 +437,38 @@ fn recorded_zero_contour(e: &EntityType) -> bool {
         .find_map(|key| crate::object_data::value(e, key)).and_then(|v| v.parse::<f64>().ok()) == Some(0.0)
 }
 
+fn is_symbol(e: &EntityType) -> bool {
+    use crate::object_data::{fields, value, Part, PointRecord};
+    let layer = &e.common().layer;
+    matches!(layer.as_str(), "OI-WATERDRUPPEL" | "OI-STROOMGEBIED-AFVOERPUNT" | "MEETPUNT" | "HOOGTEPUNT")
+        || Part::of(e) == Some(Part::Symbol)
+        || crate::nlcs::parse_layer(layer).is_ok_and(|p| p.element == "S")
+        || PointRecord::read(layer, fields(e)).is_survey()
+        || value(e, "puntnummer").is_some()
+        || value(e, "rol") == Some("put")
+        || super::riool::is_manhole(e)
+        || crate::basisdata::active_bgt(e)
+        || crate::nlcs::is_klic_detail(layer, &crate::object_data::data(e))
+}
+
+fn round_contour(e: &EntityType, tolerance: f64) -> Option<Vec<P3>> {
+    use std::f64::consts::{FRAC_PI_2, TAU};
+    let (c, r, start, end, normal) = match e {
+        EntityType::Arc(a) => (a.center, a.radius, a.start_angle, a.end_angle, a.normal),
+        EntityType::Circle(c) => (c.center, c.radius, 0.0, TAU, c.normal),
+        _ => return None,
+    };
+    let step = super::grading::arc_step(r, tolerance).min(FRAC_PI_2);
+    if !r.is_finite() || r <= 0.0 || !start.is_finite() || !end.is_finite() || (end - start).abs().max(TAU) / step > MAX_TRIANGLES as f64 {
+        return None;
+    }
+    let mut pts = crate::geoexport::arc_points_in_steps([c.x, c.y, c.z], r, start, end, step);
+    if matches!(e, EntityType::Circle(_)) {
+        pts.pop();
+    }
+    Some(super::grading::world_vertices(normal, pts))
+}
+
 type Counts = HashMap<Option<GroundClaim>, HashSet<[i64; 2]>>;
 
 #[derive(Default)]
@@ -444,8 +476,22 @@ struct Selected<'a> {
     points: Vec<P3>,
     shots: observations::Shots<'a>,
     counted: Counts,
-    zeros: std::collections::BTreeMap<&'a str, usize>,
+    zeros: LayerCounts<'a>,
+    symbols: LayerCounts<'a>,
+    contours: LayerCounts<'a>,
+    invalid_arcs: LayerCounts<'a>,
     invalid: usize,
+}
+
+type LayerCounts<'a> = std::collections::BTreeMap<&'a str, usize>;
+
+fn layer_counts(counts: &LayerCounts<'_>) -> (usize, String) {
+    let mut layers = counts.iter().take(3).map(|(layer, n)| format!("{layer} ({n})")).collect::<Vec<_>>().join(", ");
+    if counts.len() > 3 {
+        let more = counts.len() - 3;
+        layers += &tr_format!(" en nog {more}", " and {more} more");
+    }
+    (counts.values().sum(), layers)
 }
 
 impl Selected<'_> {
@@ -454,13 +500,20 @@ impl Selected<'_> {
         if self.invalid > 0 {
             report += &tr_format!(" Onleesbare splines overgeslagen: {}.", " Skipped unreadable splines: {}.", self.invalid);
         }
+        if !self.contours.is_empty() {
+            let (count, layers) = layer_counts(&self.contours);
+            report += &tr_format!(" Losse bogen en cirkels als hoogtelijn gebruikt: {count}. Lagen: {layers}.", " Used {count} separate arcs and circles as contours. Layers: {layers}.");
+        }
+        if !self.symbols.is_empty() {
+            let (count, layers) = layer_counts(&self.symbols);
+            report += &tr_format!(" Bogen en cirkels van symbolen overgeslagen: {count}. Lagen: {layers}.", " Skipped {count} symbol arcs and circles. Layers: {layers}.");
+        }
+        if !self.invalid_arcs.is_empty() {
+            let (count, layers) = layer_counts(&self.invalid_arcs);
+            report += &tr_format!(" Onleesbare bogen en cirkels overgeslagen: {count}. Lagen: {layers}.", " Skipped {count} unreadable arcs and circles. Layers: {layers}.");
+        }
         if !self.zeros.is_empty() {
-            let count = self.zeros.values().sum::<usize>();
-            let mut layers = self.zeros.iter().take(3).map(|(layer, n)| format!("{layer} ({n})")).collect::<Vec<_>>().join(", ");
-            if self.zeros.len() > 3 {
-                let more = self.zeros.len() - 3;
-                layers += &tr_format!(" en nog {more}", " and {more} more");
-            }
+            let (count, layers) = layer_counts(&self.zeros);
             report += &if zero {
                 tr_format!(" Lijnen op Z=0 zonder vastgelegde hoogte meegenomen: {count}. Lagen: {layers}.", " Included {count} lines at Z=0 without a recorded height. Layers: {layers}.")
             } else {
@@ -474,6 +527,7 @@ impl Selected<'_> {
 
 fn selected_heights<'a>(doc: &'a CadDocument, selection: &HashSet<Handle>, f: f64, options: &HeightOptions, references: &mut HeightReferences) -> Selected<'a> {
     let mut out = Selected::default();
+    let tolerance = 0.01 * f;
     let mut entities: Vec<_> = doc.model_space_entities().filter(|e| selection.contains(&e.common().handle)).collect();
     if options.survey_first() {
         entities.sort_by_cached_key(|e| !crate::object_data::DrawingPoint::is_survey(e));
@@ -495,22 +549,36 @@ fn selected_heights<'a>(doc: &'a CadDocument, selection: &HashSet<Handle>, f: f6
                     continue;
                 }
             },
+            EntityType::Arc(_) | EntityType::Circle(_) => {
+                if is_symbol(e) {
+                    *out.symbols.entry(&e.common().layer).or_default() += 1;
+                    continue;
+                }
+                let Some(points) = round_contour(e, tolerance) else {
+                    *out.invalid_arcs.entry(&e.common().layer).or_default() += 1;
+                    continue;
+                };
+                points
+            }
             EntityType::Line(l) if !super::landmeten::is_cross(e) => [l.start, l.end].map(|v| [v.x, v.y, v.z]).into(),
             EntityType::Face3D(f) => [f.first_corner, f.second_corner, f.third_corner, f.fourth_corner].map(|v| [v.x, v.y, v.z]).into(),
             _ => {
-                let Some((points, _)) = super::grading::polyline(e, super::grading::PolylineUse::Terrain(0.01 * f)) else { continue };
+                let Some((points, _)) = super::grading::polyline(e, |r, sweep| (sweep / super::grading::arc_step(r, tolerance)).ceil() as usize) else { continue };
                 points
             }
         };
         if points.is_empty() {
             continue;
         }
-        if matches!(e, EntityType::LwPolyline(_) | EntityType::Polyline2D(_) | EntityType::Line(_) | EntityType::Spline(_))
+        if matches!(e, EntityType::LwPolyline(_) | EntityType::Polyline2D(_) | EntityType::Line(_) | EntityType::Spline(_) | EntityType::Arc(_) | EntityType::Circle(_))
             && points.iter().all(|p| p[2] == 0.0) && !recorded_zero_contour(e) {
             *out.zeros.entry(&e.common().layer).or_default() += 1;
             if !options.zero {
                 continue;
             }
+        }
+        if matches!(e, EntityType::Arc(_) | EntityType::Circle(_)) {
+            *out.contours.entry(&e.common().layer).or_default() += 1;
         }
         references.include(e);
         let middle = [0, 1].map(|i| (points.iter().map(|p| p[i]).sum::<f64>() / points.len() as f64 / f * 1000.0).round() as i64);

@@ -1321,6 +1321,11 @@ pub struct AxisDrawing {
 }
 
 pub fn draw_axis(ctx: &Ctx, al: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec, drawn: bool, data: &[(String, String)], out: &mut Out) -> Result<AxisDrawing, String> {
+    draw_axis_with_ticks(ctx, al, axis, axis_t, drawn, data, Stationing::rounds, out)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_axis_with_ticks(ctx: &Ctx, al: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec, drawn: bool, data: &[(String, String)], ticks: fn(&Stationing, f64) -> Vec<(f64, f64)>, out: &mut Out) -> Result<AxisDrawing, String> {
     let opt = &ctx.opt;
     let (f, k) = (ctx.f, ctx.k);
     let len = al.length();
@@ -1343,17 +1348,7 @@ pub fn draw_axis(ctx: &Ctx, al: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec
     let tick = opt.tick.max(1.0) * f;
     let label_every = opt.label_every.max(opt.tick) * f;
     let stations = al.stationing(f);
-    let equation = stations.first_equation().map_or(f64::INFINITY, |s| s * f - 1e-6 * f);
-    let mut ticks: Vec<(f64, f64)> = Vec::new();
-    let mut s = 0.0;
-    while s <= len + 1e-9 && s < equation {
-        ticks.push((s, al.start + s / f));
-        s += tick;
-    }
-    if equation.is_finite() {
-        ticks.extend(stations.rounds(tick).into_iter().filter(|(s, _)| *s >= equation));
-    }
-    for (s, st) in ticks {
+    for (s, st) in ticks(&stations, tick) {
         let (p, dir) = al.at(s);
         let n = normal(dir);
         let big = ((st * f / label_every).round() * label_every - st * f).abs() < 1e-6 * f.max(1.0);
@@ -1780,8 +1775,20 @@ fn lines_on(doc: &CadDocument, object: &str, wanted: impl Fn(&EntityType) -> boo
 }
 
 fn drawn_beside(ctx: &Ctx, h: Handle, old: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec) -> Result<(Vec<Handle>, usize), String> {
-    let mut expected = Out::default();
-    draw_axis(ctx, old, axis, axis_t, false, &[], &mut expected)?;
+    let standing = |ticks| {
+        let mut expected = Out::default();
+        draw_axis_with_ticks(ctx, old, axis, axis_t, false, &[], ticks, &mut expected)?;
+        Ok::<_, String>(standing_as(ctx, h, old, &expected))
+    };
+    let at_rounds = standing(Stationing::rounds)?;
+    if at_rounds.1 == 0 {
+        return Ok(at_rounds);
+    }
+    let stepped_from_the_start = standing(Stationing::steps_from_the_start)?;
+    Ok(if stepped_from_the_start.1 < at_rounds.1 { stepped_from_the_start } else { at_rounds })
+}
+
+fn standing_as(ctx: &Ctx, h: Handle, old: &Alignment, expected: &Out) -> (Vec<Handle>, usize) {
     let b = old.bbox();
     let m = 20.0 * ctx.k;
     let area = [b[0] - m, b[1] - m, b[2] + m, b[3] + m];
@@ -1821,7 +1828,7 @@ fn drawn_beside(ctx: &Ctx, h: Handle, old: &Alignment, axis: &LayerSpec, axis_t:
             }
         }
     }
-    Ok((found, missing))
+    (found, missing)
 }
 
 fn guideline_of(line: &EntityType) -> Option<(String, String)> {
@@ -2062,11 +2069,15 @@ fn read_around(drawing: &super::Drawing, area: [f64; 4]) -> Result<CadDocument, 
     drawing.missing_in(area).map_err(|e| format!("{} ({e})", crate::lang::tr("profielen niet gemaakt: de objecten en meetpunten langs de as zijn niet te lezen", "profiles not made: the objects and survey points along the axis cannot be read")))
 }
 
-fn levels_of_the_frame(axis: Handle, place: XY, v: f64, f: f64) -> Result<Option<f64>, String> {
+fn drawn_section(axis: Handle) -> Result<Option<EntityType>, String> {
     let made = crate::bridge::entities(&super::graaf::made("lengteprofiel", axis))?;
-    let Some(frame) = made.iter().flatten().find(|e| super::data_value(e, "lengteprofiel").is_some()) else { return Ok(None) };
-    let same = |key: &str, now: f64| data_f64(frame, key).is_some_and(|then| (then - now).abs() < 1e-6);
-    let level_zero = data_f64(frame, "y_basis").zip(data_f64(frame, "basis")).map(|(y, basis)| y - basis * v * f);
+    Ok(made.into_iter().flatten().find(|e| super::data_value(e, "lengteprofiel").is_some()))
+}
+
+fn levels_of_the_frame(axis: Handle, place: XY, v: f64, f: f64) -> Result<Option<f64>, String> {
+    let Some(frame) = drawn_section(axis)? else { return Ok(None) };
+    let same = |key: &str, now: f64| data_f64(&frame, key).is_some_and(|then| (then - now).abs() < 1e-6);
+    let level_zero = data_f64(&frame, "y_basis").zip(data_f64(&frame, "basis")).map(|(y, basis)| y - basis * v * f);
     Ok(level_zero.filter(|_| same("x_nul", place[0]) && same("overhoging", v) && same("eenheid", f)))
 }
 
@@ -2074,7 +2085,11 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: &super
     let opt = opt.clone();
     let ctx = Ctx::new(&opt)?;
     let placed = super::graaf::placed("lengteprofiel", axis_h);
-    let wanted = at.or(placed);
+    let moved = match (at, placed, drawn_section(axis_h)?) {
+        (None, Some(_), Some(frame)) => section_moved(&frame)?,
+        _ => [0.0, 0.0],
+    };
+    let wanted = at.or(placed.map(|at| [at[0] + moved[0], at[1] + moved[1]]));
     let was = super::graaf::laid_on("lengteprofiel", axis_h)?;
     let mut ground = Maaiveld::find_again(&ctx, terrains, &was.or(super::graaf::laid_along(axis_h)?))?;
     let (f, k) = (ctx.f, ctx.k);
@@ -2116,7 +2131,7 @@ pub(super) fn prepare_length_profile(opt: &super::CivielOptions, drawing: &super
     let notes = sewers.note().into_iter().chain(missing.iter().cloned());
     let (low, high) = traces.iter().flat_map(|t| t.lines.iter().flatten()).chain(named.iter().map(|l| &l.at)).fold((zmin, zmax), |(a, b), p| (a.min(p[1]), b.max(p[1])));
     let kept = match wanted {
-        Some(place) if placed == wanted => levels_of_the_frame(axis_h, place, v, f)?,
+        Some(place) if placed == at.or(placed) => levels_of_the_frame(axis_h, [place[0] - moved[0], place[1]], v, f)?.map(|zero| zero + moved[1]),
         _ => None,
     };
     let designed = super::corridor::profile_of(&drawing.doc, axis_h, &al.name).ok().flatten().unwrap_or_default();
@@ -2697,14 +2712,56 @@ fn as_supplied(e: &EntityType) -> bool {
     crate::object_data::value(e, AS_SUPPLIED).is_some_and(|print| print == design_print(crate::object_data::fields(e)))
 }
 
-fn long_section(e: &EntityType) -> Option<[f64; 4]> {
+pub(super) fn moved_since_drawn<'a>(frame: &EntityType, parts: impl Iterator<Item = &'a EntityType>) -> Result<XY, XY> {
+    const NOT: XY = [0.0, 0.0];
+    let (EntityType::LwPolyline(outline), Some(x_nul), Some(y_basis), Some(f), Some(length)) = (frame, data_f64(frame, "x_nul"), data_f64(frame, "y_basis"), data_f64(frame, "eenheid"), data_f64(frame, "lengte_m")) else { return Ok(NOT) };
+    let [left, bottom, right, top] = bounds(outline.vertices.iter().map(|v| [v.location.x, v.location.y]));
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-3 * f;
+    let start = right - length * f;
+    let rows_as_high_as_the_margin_is_wide = start - left;
+    let rows = data_f64(frame, "plaats_y").map_or(rows_as_high_as_the_margin_is_wide, |y| y_basis - y);
+    let moved = [start - x_nul, bottom + rows - y_basis].map(|by| if near(by, 0.0) { 0.0 } else { by });
+    let stands_at_the_start = |e: &EntityType| match e {
+        EntityType::LwPolyline(l) if l.vertices.len() == 2 => {
+            let [x0, y0, x1, y1] = bounds(l.vertices.iter().map(|v| [v.location.x, v.location.y]));
+            near(x0, start) && near(x1, start) && near(y0, bottom) && near(y1, top)
+        }
+        _ => false,
+    };
+    let mut parts = parts.peekable();
+    if moved == NOT || parts.peek().is_none() || parts.any(stands_at_the_start) { Ok(moved) } else { Err([start, bottom]) }
+}
+
+fn section_moved(frame: &EntityType) -> Result<XY, String> {
+    let drawn: Vec<EntityType> = match super::data_value(frame, "as_handle").and_then(|h| super::api::parse_handle(&h).ok()).map(|axis| super::graaf::made("lengteprofiel", axis)) {
+        Some(made) if made.contains(&frame.common().handle) => crate::bridge::entities(&made)?.into_iter().flatten().collect(),
+        _ => Vec::new(),
+    };
+    moved_since_drawn(frame, drawn.iter()).map_err(|place| {
+        let [x, y] = crate::bridge::from_drawing(place);
+        let axis = super::data_value(frame, "as_handle").map(|h| format!(" AS={h}")).unwrap_or_default();
+        tr_format!(
+            "het kader van het lengteprofiel van {} is verplaatst, maar de lijnen erin niet. Teken het lengteprofiel eerst opnieuw op de goede plaats: CIV_LONG_PROFILE{axis} PLAATS={x:.3},{y:.3}",
+            "the frame of the long section of {} was moved, but the lines in it were not. First draw the long section again at the right place: CIV_LONG_PROFILE{axis} PLAATS={x:.3},{y:.3}",
+            super::data_value(frame, "as").unwrap_or_default()
+        )
+    })
+}
+
+pub(super) fn section_of<'a>(doc: &'a CadDocument, axis: Handle, name: &str) -> Option<&'a EntityType> {
+    let drawn = super::graaf::made("lengteprofiel", axis);
+    let frames: Vec<&EntityType> = doc.model_space_entities().filter(|e| super::data_value(e, "lengteprofiel").is_some() && made_for(e, axis, name)).collect();
+    frames.iter().rev().find(|frame| drawn.contains(&frame.common().handle)).or(frames.last()).copied()
+}
+
+pub(super) fn long_section(e: &EntityType) -> Option<[f64; 4]> {
     match e {
         EntityType::LwPolyline(l) if super::data_value(e, "lengteprofiel").is_some() => Some(bounds(l.vertices.iter().map(|v| [v.location.x, v.location.y]))),
         _ => None,
     }
 }
 
-fn lies_in(points: &[XY], [left, bottom, right, top]: [f64; 4]) -> bool {
+pub(super) fn lies_in(points: &[XY], [left, bottom, right, top]: [f64; 4]) -> bool {
     const EDGE: f64 = 1e-6;
     points.iter().all(|p| p[0] >= left - EDGE && p[0] <= right + EDGE && p[1] >= bottom - EDGE && p[1] <= top + EDGE)
 }
@@ -2828,15 +2885,13 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
         .model_space_entities()
         .filter_map(|e| Some((e, long_section(e)?)))
         .collect();
+    let mut from = None;
     let (frame, drawn): (&EntityType, Result<Vec<(Typed, f64)>, Vec<XY>>) = match pvi {
         Some(list) => {
             let (al, h, _) = axis(&doc, axis_h)?;
-            let (frame, _) = frames
-                .iter()
-                .rev()
-                .find(|(e, _)| made_for(e, h, &al.name))
+            let frame = section_of(&doc, h, &al.name)
                 .ok_or_else(|| tr_format!("maak eerst een lengteprofiel van {} (CIV_LONG_PROFILE)", "make a long section of {} first (CIV_LONG_PROFILE)", if al.name.is_empty() { tr("deze as", "this alignment") } else { &al.name }))?;
-            (*frame, Ok(list))
+            (frame, Ok(list))
         }
         None => {
             let sel: HashSet<Handle> = match drawn_line {
@@ -2869,7 +2924,8 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
             }).collect::<Vec<_>>().join(" | ");
             let frame = if let Some(h) = axis_h {
                 let (al, h, _) = axis(&doc, Some(h))?;
-                containing.iter().rev().copied().find(|frame| made_for(frame, h, &al.name)).ok_or_else(|| tr_format!(
+                let own = section_of(&doc, h, &al.name).map(|own| own.common().handle);
+                containing.iter().copied().find(|frame| Some(frame.common().handle) == own).or_else(|| containing.iter().rev().copied().find(|frame| made_for(frame, h, &al.name))).ok_or_else(|| tr_format!(
                     "lijn {line} ligt niet in het lengteprofiel van {} (AS={}). Voor de as waar de lijn wel ligt: {}",
                     "line {line} is outside the long section of {} (AS={}). For the alignment containing the line, use {}",
                     al.name, super::api::handle_text(h), choices()
@@ -2879,10 +2935,18 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
             } else {
                 return Err(tr_format!("lijn {line} ligt in meer lengteprofielen. Kies de as met AS=: {}", "line {line} lies in several long sections. Choose the alignment with AS=: {}", choices()));
             };
+            from = doc.get_entity(super::api::parse_handle(&line)?);
             (frame, Err(pts))
         }
     };
     let place = Graph::of(frame)?;
+    if let Some(line) = from.zip(drawn.as_ref().err()).filter(|(line, points)| is_out_of_place(line, points, frame, &place)).map(|(line, _)| line) {
+        return Err(tr_format!(
+            "ontwerplijn {} en dit lengteprofiel passen niet bij elkaar, dus haar stations en hoogten zijn er niet uit af te lezen. Geef de punten met PVI=, of teken een nieuwe lijn in het lengteprofiel en kies die",
+            "design line {} and this long section do not fit together, so its stations and levels cannot be read. Give the points with PVI=, or draw a new line in the long section and choose that one",
+            super::api::handle_text(line.common().handle)
+        ));
+    }
     let length = data_f64(frame, "lengte_m").ok_or_else(|| lacks("lengte_m"))?;
     let stations = Stationing::of_section(&doc, frame, place.f, place.start);
     let mut pts: Vec<(f64, f64)> = match drawn {
@@ -2917,12 +2981,30 @@ pub fn design_profile(opt: &super::CivielOptions, drawn_line: Option<Handle>, ax
     Ok(tr_format!("Ontwerpprofiel {as_name}: {} PVI's, hellingen {} — {n} elementen.", "Design profile {as_name}: {} PVIs, grades {} — {n} elements.", pvis.len(), grades.join(" / ")))
 }
 
+fn is_out_of_place(line: &EntityType, drawn: &[XY], frame: &EntityType, place: &Graph) -> bool {
+    const STORED_TO_M: f64 = 1e-3;
+    let of_the_section = ["as_handle", "as"].iter().any(|key| super::data_value(line, key).is_some_and(|own| super::data_value(frame, key) == Some(own)));
+    let section_moved = Graph::as_drawn(frame).is_ok_and(|was| [was.x_nul, was.y_basis] != [place.x_nul, place.y_basis]);
+    if super::data_value(line, "ontwerpprofiel").is_none() || !of_the_section || !section_moved {
+        return false;
+    }
+    let stored = super::data_value(line, DESIGN_POINTS).or_else(|| super::data_value(line, POINTS_WITH_LENGTHS)).unwrap_or_default();
+    let point = |text: &str| {
+        let mut numbers = text.split(':').map(|number| number.parse::<f64>().ok());
+        Some(place.to(numbers.next()??, numbers.next()??))
+    };
+    let in_place = |end: Option<&XY>, belongs: Option<&str>| end.zip(belongs.and_then(point)).is_some_and(|(end, belongs)| {
+        (end[0] - belongs[0]).abs() <= STORED_TO_M * place.f && (end[1] - belongs[1]).abs() <= STORED_TO_M * place.v * place.f
+    });
+    !in_place(drawn.first(), stored.split(';').next()) && !in_place(drawn.last(), stored.split(';').next_back())
+}
+
 fn lacks(key: &str) -> String {
     tr_format!("het lengteprofiel mist '{key}'", "the long section lacks '{key}'")
 }
 
 #[derive(Clone, Copy)]
-struct Graph {
+pub(super) struct Graph {
     x_nul: f64,
     y_basis: f64,
     basis: f64,
@@ -2932,7 +3014,13 @@ struct Graph {
 }
 
 impl Graph {
-    fn of(frame: &EntityType) -> Result<Graph, String> {
+    pub(super) fn of(frame: &EntityType) -> Result<Graph, String> {
+        let drawn = Graph::as_drawn(frame)?;
+        let moved = section_moved(frame)?;
+        Ok(Graph { x_nul: drawn.x_nul + moved[0], y_basis: drawn.y_basis + moved[1], ..drawn })
+    }
+
+    fn as_drawn(frame: &EntityType) -> Result<Graph, String> {
         let get = |k: &str| data_f64(frame, k).ok_or_else(|| lacks(k));
         Ok(Graph { x_nul: get("x_nul")?, y_basis: get("y_basis")?, basis: get("basis")?, v: get("overhoging")?, f: get("eenheid")?, start: get("beginstation")? })
     }
@@ -2946,7 +3034,7 @@ impl Graph {
         Graph { x_nul: spot[0] - first * f, y_basis: spot[1] + 10.0 * k, basis: low, v, f, start: al.start }
     }
 
-    fn to(&self, s: f64, z: f64) -> XY {
+    pub(super) fn to(&self, s: f64, z: f64) -> XY {
         [self.x_nul + s * self.f, self.y_basis + (z - self.basis) * self.v * self.f]
     }
 
@@ -2978,7 +3066,7 @@ pub(super) fn supply_design(ctx: &Ctx, doc: &CadDocument, axis: Handle, (al, was
         Some((line, Ok(there))) => Some((line, there)),
         None => None,
     };
-    let frame = doc.model_space_entities().filter(|e| super::data_value(e, "lengteprofiel").is_some() && made_for(e, axis, &al.name)).last();
+    let frame = section_of(&doc, axis, &al.name);
     if let Some((line, there)) = &here {
         let came_from_a_file = as_supplied(line);
         if came_from_a_file && changed_by_hand(line, there, ctx.f) {
@@ -3023,7 +3111,7 @@ fn bring_design_into_section(opt: &super::CivielOptions, al: &Alignment, axis: H
         Ok(pvis) => pvis,
         Err(why) => return Ok(Brought::Unreadable(why)),
     };
-    let Some(frame) = doc.model_space_entities().filter(|e| super::data_value(e, "lengteprofiel").is_some() && made_for(e, axis, &al.name)).last() else { return Ok(Brought::Nothing) };
+    let Some(frame) = section_of(&doc, axis, &al.name) else { return Ok(Brought::Nothing) };
     let place = Graph::of(frame)?;
     if place.holds(line, &pvis) {
         return Ok(Brought::Nothing);

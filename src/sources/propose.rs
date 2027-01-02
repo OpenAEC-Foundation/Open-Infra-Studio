@@ -23,6 +23,22 @@ const IN_MORE_LANGUAGES: &[(&str, &[&str])] = &[
     ("name", &["naziv", "nazwa", "nazev", "nazov", "denumire", "tenduong", "nama", "namn", "navn", "nimi", "название", "наименование"]),
 ];
 
+const MATERIALS_IN_MORE_WORDS: &[(&str, &[&str])] = &[
+    ("concrete", &["non-reinforced concrete", "Staalvezelbeton"]),
+    ("reinforced_concrete", &["Stahlbeton", "béton armé"]),
+    ("vitrified_clay", &["stoneware", "Steinzeug", "grès"]),
+    ("pvc", &["UPVC", "polyvinyl chloride", "polyvinylchloride", "Polyvinylchlorid", "polychlorure de vinyle"]),
+    ("pe", &["polyethylene", "polyethyleen", "polyetheen", "Polyethylen", "Hartpolyethylen", "HDPE", "MDPE", "LDPE", "PEHD", "PEBD"]),
+    ("pp", &["polypropylene", "polypropyleen", "polypropeen", "Polypropylen"]),
+    ("grp", &["glass reinforced plastic", "glass fibre reinforced plastic", "fibreglass", "fiberglass", "glasvezelversterkt kunststof", "GFK", "glasfaserverstärkter Kunststoff", "PRV"]),
+    ("cast_iron", &["Guss", "Gusseisen", "Grauguss", "fonte"]),
+    ("ductile_iron", &["duktiles Gusseisen", "duktiler Guss", "Guss duktil", "Sphäroguss", "fonte ductile"]),
+    ("steel", &["Stahl", "Edelstahl", "acier", "Betonstahl", "Betonstaal"]),
+    ("asbestos_cement", &["asbest cement", "Asbestzement", "amiante-ciment"]),
+    ("resin_aggregate", &["polymer concrete", "polyester resin concrete", "Polymerbeton", "béton polymère"]),
+    ("masonry", &["brick", "brickwork", "baksteen", "Mauerwerk", "maçonné", "maçonnerie", "brique", "briquetage"]),
+];
+
 pub(super) fn in_every_language(group: &[String]) -> impl Iterator<Item = String> + '_ {
     let more = IN_MORE_LANGUAGES.iter().filter(|(word, _)| group.iter().any(|s| s == word)).flat_map(|(_, words)| words.iter().map(|word| word.to_string()));
     group.iter().cloned().chain(more)
@@ -303,7 +319,9 @@ pub fn words_naming(value: &str, property: &Property, term: &str, whole: bool) -
     let hit = |words: &[String]| !words.is_empty() && words.iter().all(|w| parts.iter().any(|p| p == w || (!whole && w.len() >= 4 && p.starts_with(w.as_str()))));
     let named = property.names.values().filter_map(|n| n.get(term)).map(|n| tokens(n));
     let spelled = std::iter::once(term.split('_').map(str::to_owned).collect::<Vec<_>>());
-    spelled.chain(named).filter(|w| hit(w)).map(|w| w.len()).max()
+    let in_more_words = MATERIALS_IN_MORE_WORDS.iter().filter(|(material, _)| *material == term).flat_map(|(_, names)| names.iter().map(|n| tokens(n)));
+    let side_by_side = |words: &Vec<String>| parts.windows(words.len()).any(|said| said == words.as_slice());
+    spelled.chain(named).filter(|w| hit(w)).chain(in_more_words.filter(side_by_side)).map(|w| w.len()).max()
 }
 
 pub fn term(value: &str, property: &Property) -> Option<String> {

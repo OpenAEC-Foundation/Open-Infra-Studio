@@ -747,17 +747,26 @@ fn klic_aanvraag_command(host: &mut dyn HostApi, cmd: &str) {
     let args = civiel::api::Args::parse(cmd.split_once(char::is_whitespace).map(|(_, a)| a).unwrap_or(""));
     let unit = bridge::target().map(|t| t.unit_factor).unwrap_or(1.0);
     let sel = host.selection();
-    let drawn = (sel.len() == 1).then(|| host.document().get_entity(sel[0]).and_then(civiel::puntenwolk::closed_ring)).flatten();
-    let ring: Vec<[f64; 2]> = match &drawn {
-        Some(r) => r.iter().map(|p| site.from_drawing(*p, unit)).collect(),
-        None => {
+    let request = || {
+        let clear = lang::tr(" Wis de selectie voor het hele projectgebied.", " Clear the selection for the whole project area.");
+        let handle = civiel::puntenwolk::outline_handle(&sel, clear)?;
+        let to_rd = |p| if site.crs.eq_ignore_ascii_case("EPSG:28992") { Ok(p) } else { gis::crs::transform(&site.crs, "EPSG:28992", p) };
+        let Some(h) = handle else {
             let [a, b, c, d] = site.bbox();
-            vec![[a, b], [c, b], [c, d], [a, d]]
-        }
+            let rd = [[a, b], [c, b], [c, d], [a, d]].into_iter().map(to_rd).collect::<Result<_, _>>()?;
+            return gis::klic_aanvraag::request_polygon(rd, 0.0);
+        };
+        let (pts, inset) = civiel::puntenwolk::request_ring(host.document().get_entity(h), unit)?;
+        let rd = pts.iter().map(|&p| to_rd(site.from_drawing(p, unit))).collect::<Result<Vec<_>, _>>()?;
+        let length = |p: &[[f64; 2]], i: usize| {
+            let (a, b) = (p[i], p[(i + 1) % p.len()]);
+            (a[0] - b[0]).hypot(a[1] - b[1])
+        };
+        let scale = (0..pts.len()).map(|i| length(&rd, i) / length(&pts, i)).fold(0.0, f64::max);
+        gis::klic_aanvraag::request_polygon(rd, inset * scale)
     };
-    let ring: Result<Vec<[f64; 2]>, String> = if site.crs.eq_ignore_ascii_case("EPSG:28992") { Ok(ring) } else { ring.iter().map(|p| gis::crs::transform(&site.crs, "EPSG:28992", *p)).collect() };
-    let ring = match ring {
-        Ok(r) => r,
+    let (ring, outside) = match request() {
+        Ok(ring) => ring,
         Err(e) => {
             bridge::warn(host, &format!("[Open Infra] GIS_KLIC_REQUEST: {e}"));
             bridge::reply(false, &e);
@@ -767,13 +776,13 @@ fn klic_aanvraag_command(host: &mut dyn HostApi, cmd: &str) {
     bridge::tell(host, &format!(
         "[Open Infra] {} ({}) …",
         lang::tr("KLIC-aanvraag voorbereiden", "Preparing KLIC request"),
-        if drawn.is_some() { lang::tr("geselecteerde polylijn", "selected polyline") } else { lang::tr("importgebied van het project", "project import extent") }
+        if !sel.is_empty() { lang::tr("geselecteerde omtrek", "selected outline") } else { lang::tr("importgebied van het project", "project import extent") }
     ));
     let path = args.str("PAD").map(std::path::PathBuf::from).unwrap_or_else(|| bridge::beside_drawing("klic-aanvraag.json"));
     let fallback = site.label.clone();
     bridge::spawn_command(move || {
         let a = gis::klic_aanvraag::from_args(&args, ring, &fallback);
-        match gis::klic_aanvraag::prepare(a, &path) {
+        match gis::klic_aanvraag::prepare(a, &path, outside) {
             Ok(m) => bridge::info(&m),
             Err(e) => bridge::error(&format!("GIS_KLIC_REQUEST: {e}")),
         }

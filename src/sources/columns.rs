@@ -616,6 +616,10 @@ impl form::DraftColumn {
         !self.private && !personal_details(name) && !self.alias.as_deref().is_some_and(personal_details)
     }
 
+    fn holds_only_zeros(&self) -> bool {
+        self.markers.is_empty() && self.range == Some([0., 0.])
+    }
+
     pub(super) fn sample_range(&self) -> Option<String> {
         let [mut lo, mut hi] = self.range?;
         for &(value, _) in &self.markers {
@@ -630,10 +634,13 @@ impl form::DraftColumn {
     }
 }
 
+fn measures_space(property: &Property) -> bool {
+    matches!(property.quantity, Some(Quantity::Elevation | Quantity::Length | Quantity::Area | Quantity::Volume))
+}
+
 fn measurements(answer: &mut AnswerChoice, name: &str, property: &Property, field: &str, info: &form::DraftColumn) {
     let claim = format!("properties.{name}");
-    let measures_space = matches!(property.quantity, Some(Quantity::Elevation | Quantity::Length | Quantity::Area | Quantity::Volume));
-    if measures_space && info.markers.is_empty() && info.range == Some([0., 0.]) {
+    if measures_space(property) && info.holds_only_zeros() {
         let title = crate::lang::tr_format!("Alle bekeken waarden in «{field}» zijn 0.", "All values seen in «{field}» are 0.");
         let mut q = super::personal::missing_question(&format!("{claim}.missing.0"), &title);
         q.seen.push(form::Evidence::words(format!("{} ({})", super::personal::field_name(field), tr("alleen nullen", "only zeros")), "sample"));
@@ -997,7 +1004,8 @@ pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], city: Opti
         if values.is_empty() {
             let n = sample.len();
             info.reason = Some(crate::lang::tr_format!("geen waarde in de eerste {n} rijen", "no value seen in the first {n} rows"));
-        } else if info.reason.is_some() && !info.sensitive { continue; }
+        } else if info.reason.is_some() && !info.sensitive && !info.holds_only_zeros() { continue; }
+        let only_zeros = !geometry && info.reason.is_some() && info.holds_only_zeros();
         let ranges = !geometry && !info.codes.is_empty() && values.iter().any(|v| v.contains(char::is_whitespace) || v.starts_with(['<', '>']));
         if let Some((bounds, stated)) = ranges.then(|| intervals(&info.codes)).flatten() {
             info.reason = Some(tr("bereiken", "ranges").into());
@@ -1061,6 +1069,7 @@ pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], city: Opti
         }
         let Some(best) = matches.iter().map(|(_, c)| (c.named, c.rank)).max() else { continue };
         matches.retain(|(_, c)| (c.named, c.rank) == best);
+        if only_zeros && !matches!(matches.as_slice(), [(name, c)] if c.named && kind.property(name).is_some_and(measures_space)) { continue; }
         for (name, c) in &mut matches {
             if kind.property(name).is_some_and(|p| p.value_type() == ValueType::Text) && all.len() > 1 && column.values.len() == 1 {
                 c.certain = false;
@@ -1126,6 +1135,7 @@ pub(super) fn propose(kind: &Kind, fields: &[Field], sample: &[Json], city: Opti
         .flat_map(|(_, fields)| fields.iter().filter(|c| c.named).filter_map(range))
         .filter(|[lo, hi]| lo != hi).collect();
     for (name, mut candidates) in by_property {
+        if candidates.iter().filter_map(range).any(|bounds| bounds != [0., 0.]) { candidates.retain(|c| range(c) != Some([0., 0.])); }
         if elevation(&name) {
             for c in &mut candidates {
                 let Some([lo, hi]) = range(c) else { continue };
