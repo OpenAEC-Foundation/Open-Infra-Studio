@@ -5,6 +5,7 @@ use crate::gis::crs::XY;
 use crate::lang::tr;
 
 pub const VALUES: &str = "http://definities.geostandaarden.nl/imkl2015/id/waarde";
+pub(crate) const MAX_POINTS: usize = 50;
 const NLD: &str = "http://publications.europa.eu/resource/authority/country/NLD";
 
 pub const WERKZAAMHEDEN: &[&str] = &[
@@ -276,7 +277,7 @@ pub fn check(a: &Aanvraag, who: &Aanvrager, today: &str) -> Vec<Melding> {
         out.push(fout("COR0818", tr("het adres van de locatie (BAG-id) ontbreekt", "the location's address (BAG id) is missing")));
     }
     let name = if soort == Soort::Orientatie { tr("oriëntatiepolygoon", "orientation polygon") } else { tr("graafpolygoon", "excavation polygon") };
-    out.extend(check_polygon(name, &a.polygoon, 50, soort.max_size()));
+    out.extend(check_polygon(name, &a.polygoon, MAX_POINTS, soort.max_size()));
     if let Some(info) = &a.informatiepolygoon {
         if soort == Soort::Orientatie {
             out.push(fout("COR1004", tr("een informatiepolygoon mag niet bij een oriëntatieverzoek", "an information polygon is not allowed with an orientatieverzoek")));
@@ -286,10 +287,62 @@ pub fn check(a: &Aanvraag, who: &Aanvrager, today: &str) -> Vec<Melding> {
     out
 }
 
+fn rounded(p: XY) -> XY {
+    p.map(|v| (v * 1000.0).round() / 1000.0)
+}
+
+pub(crate) fn request_polygon(ring: Vec<XY>, inset: f64) -> Result<(Vec<XY>, f64), String> {
+    use crate::gis::vector::{point_in_ring, segment_distance, signed_area};
+    let n = ring.len();
+    let points = n + 1;
+    if points > MAX_POINTS {
+        return Err(crate::lang::tr_format!(
+            "De omtrek vraagt {points} punten inclusief sluitpunt. Het maximum is {MAX_POINTS}. Kies een eenvoudiger omtrek die het hele gebied omvat.",
+            "The outline needs {points} points including closure. The maximum is {MAX_POINTS}. Choose a simpler outline enclosing the entire area."
+        ));
+    }
+    let invalid = tr("De omtrek past niet veilig in de aanvraag. Kies een ruimere, eenvoudiger omtrek.",
+        "The request cannot cover the outline reliably. Choose a wider, simpler outline.");
+    if n < 3 {
+        return Err(invalid.into());
+    }
+    if inset == 0.0 {
+        return Ok((ring.into_iter().map(rounded).collect(), 0.0));
+    }
+    let side = signed_area(&ring).signum();
+    let normal = |a: XY, b: XY| {
+        let (x, y) = (b[0] - a[0], b[1] - a[1]);
+        let k = side / x.hypot(y);
+        [y * k, -x * k]
+    };
+    let mut outer = Vec::with_capacity(n);
+    for (i, &p) in ring.iter().enumerate() {
+        let a = normal(ring[(i + n - 1) % n], p);
+        let b = normal(p, ring[(i + 1) % n]);
+        let scale = (inset + 0.001) / (1.0 + a[0] * b[0] + a[1] * b[1]);
+        outer.push(rounded([0, 1].map(|j| p[j] + scale * (a[j] + b[j]))));
+    }
+    for i in 0..n {
+        let (a, b) = (ring[i], ring[(i + 1) % n]);
+        if !point_in_ring(a, &outer) {
+            return Err(invalid.into());
+        }
+        for j in 0..n {
+            let (c, d) = (outer[j], outer[(j + 1) % n]);
+            if !c.iter().all(|v| v.is_finite()) || segments_cross(a, b, c, d)
+                || segment_distance(a, c, d) < inset || segment_distance(c, a, b) < inset
+                || i + 1 < j && !(i == 0 && j == n - 1) && segments_cross(outer[i], outer[(i + 1) % n], c, d) {
+                return Err(invalid.into());
+            }
+        }
+    }
+    let shift = outer.iter().zip(&ring).map(|(p, q)| (p[0] - q[0]).hypot(p[1] - q[1])).fold(0.0, f64::max);
+    Ok((outer, shift + inset))
+}
+
 fn ring_json(ring: &[XY]) -> Value {
-    let r = |v: f64| (v * 1000.0).round() / 1000.0;
-    let mut pts: Vec<Value> = ring.iter().map(|p| json!([r(p[0]), r(p[1])])).collect();
-    pts.push(json!([r(ring[0][0]), r(ring[0][1])]));
+    let mut pts: Vec<Value> = ring.iter().map(|&p| json!(rounded(p))).collect();
+    pts.push(json!(rounded(ring[0])));
     json!({"type": "Polygon", "crs": {"type": "name", "properties": {"name": "EPSG:28992"}}, "coordinates": [pts]})
 }
 
@@ -376,13 +429,22 @@ fn centroid(ring: &[XY]) -> XY {
     [ring.iter().map(|p| p[0]).sum::<f64>() / n, ring.iter().map(|p| p[1]).sum::<f64>() / n]
 }
 
-pub fn prepare(mut a: Aanvraag, path: &std::path::Path) -> Result<String, String> {
+pub fn prepare(mut a: Aanvraag, path: &std::path::Path, outside: f64) -> Result<String, String> {
     if a.polygoon.len() >= 3 && a.locatie.bag_id.is_empty() {
         match nearest_address(centroid(&a.polygoon)) {
             Ok(adr) => a.locatie = adr,
             Err(e) => crate::civiel::api::note("adres", e),
         }
     }
+    let area = super::vector::signed_area(&a.polygoon).abs();
+    let count = a.polygoon.len() + 1;
+    let mut extent = crate::lang::tr_format!("Aangevraagd gebied: {area:.3} m², {count} punten inclusief sluitpunt.", "Requested area: {area:.3} m², {count} points including closure.");
+    if outside > 0.0 {
+        let metres = (outside * 100.0).ceil() / 100.0;
+        extent += &crate::lang::tr_format!(" Hoogstens {metres:.2} m buiten de getekende omtrek.", " At most {metres:.2} m outside the drawn outline.");
+    }
+    crate::civiel::api::note("oppervlakte_m2", area);
+    crate::civiel::api::note("punten", count);
     let who = aanvrager();
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     let findings = check(&a, &who, &today);
@@ -392,6 +454,7 @@ pub fn prepare(mut a: Aanvraag, path: &std::path::Path) -> Result<String, String
     let path = written.as_path();
     let mut md = format!("# {}: {}\n\n", tr("KLIC-aanvraag", "KLIC request"), a.referentie);
     md.push_str(&format!("{}\n\n", tr("Voorbereid en lokaal getoetst aan de regels van het Kadaster (GIA-API); niet ingediend.", "Prepared and checked locally against the Kadaster's rules (GIA API); not submitted.")));
+    md.push_str(&format!("{extent}\n\n"));
     let l = &a.locatie;
     md.push_str(&format!("- {}: {} {}{}{}, {} {} (BAG {})\n", tr("locatie", "location"), l.straat, l.huisnummer, l.huisletter, if l.huisnummertoevoeging.is_empty() { String::new() } else { format!("-{}", l.huisnummertoevoeging) }, l.postcode, l.woonplaats, l.bag_id));
     md.push_str(&format!("- {}: {}\n\n", tr("aanvrager (lokaal)", "requester (local)"), aanvrager_file().display()));
@@ -408,11 +471,12 @@ pub fn prepare(mut a: Aanvraag, path: &std::path::Path) -> Result<String, String
     crate::civiel::api::note("bestand", path.to_string_lossy().into_owned());
     crate::civiel::api::note("fouten", errors);
     let first: Vec<String> = findings.iter().filter(|m| m.fout).take(3).map(|m| format!("{} {}", m.code, m.tekst)).collect();
-    Ok(if errors == 0 {
+    let status = if errors == 0 {
         format!("{}: {} ({})", tr("KLIC-aanvraag klaar om in te dienen, niet verzonden", "KLIC request ready to submit, not sent"), path.display(), report.display())
     } else {
         format!("{} {errors} {}: {}. {}: {}", tr("KLIC-aanvraag voorbereid met", "KLIC request prepared with"), tr("fout(en), nog niet indienbaar", "error(s), not yet submittable"), first.join("; "), tr("Bestand", "File"), report.display())
-    })
+    };
+    Ok(format!("{extent} {status}"))
 }
 
 #[cfg(test)]
