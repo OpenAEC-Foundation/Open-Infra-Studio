@@ -369,8 +369,16 @@ pub const OLDER_EDITION: &str = "ahn_editie_melding";
 pub const LEFT_EMPTY: &str = "ahn_leeg_melding";
 pub const WITHHELD: &str = "vervallen_punten_melding";
 
+fn notes_after_the_message(data: &Map<String, Value>) -> impl Iterator<Item = &str> {
+    ["hoogtereferentie_melding", HEIGHT_UNIT, LEFT_EMPTY, POINT_CLASSES, WITHHELD, super::stationing::NOT_USED].into_iter().filter_map(|k| data.get(k)?.as_str())
+}
+
+pub fn notes_in(data: &Map<String, Value>) -> impl Iterator<Item = &str> {
+    data.get(OLDER_EDITION).and_then(Value::as_str).into_iter().chain(notes_after_the_message(data))
+}
+
 fn with_notes_from(mut message: String, data: &Map<String, Value>) -> String {
-    for note in ["hoogtereferentie_melding", HEIGHT_UNIT, LEFT_EMPTY, POINT_CLASSES, WITHHELD, super::stationing::NOT_USED].iter().filter_map(|k| data.get(*k)?.as_str()) {
+    for note in notes_after_the_message(data) {
         if !message.contains(note) {
             message.push(' ');
             message.push_str(note);
@@ -395,6 +403,10 @@ pub fn add_note(key: &str, said: String) {
         Some(before) => note(key, format!("{before} {said}")),
         None => note(key, said),
     }
+}
+
+pub fn noted() -> Map<String, Value> {
+    DATA.with(|d| d.borrow().clone())
 }
 
 pub fn with_notes(message: String) -> String {

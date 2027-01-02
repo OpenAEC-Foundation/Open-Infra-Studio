@@ -97,8 +97,22 @@ The keys are:
 - `cv` in m²/s (0 means free draining);
 - `pop` in kPa.
 
+`gsat` cannot be below `g`, and `phi` stays below 90. Values that do not
+agree are refused.
+
 The report keeps the source of every value. Overridden values are marked as
 "own values".
+
+Slope stability also takes soils of your own, with a name you choose. Each
+one needs `g`, `gsat`, `c` and `phi` in `GROND=`; `c` or `phi` may be 0, not both:
+
+```
+CIV_SLOPE_STABILITY LIJN=2F1 LAGEN=6:Fill;1.5:U2 BASIS=-10
+                    GROND=Fill:g=18,gsat=19,c=5,phi=28;U2:g=14,gsat=15,c=4,phi=20
+```
+
+Values you have not checked yet go in `SCHATTING=name;name`. The drawing and
+the reply mark those soils as estimates.
 
 ## The soil model
 
@@ -204,9 +218,44 @@ CIV_SOIL_PROFILE [LIJN=<handle>|AS=<handle>] [BRON=sonderingen|boringen|alles]
 CIV_SLOPE_STABILITY [LIJN=<handle> | AS=<handle> STATION=<m> [LINKS=] [RECHTS=]]
                 [FREATISCH=<m NAP> | FREATISCH=x:z;x:z;…] [BELASTING=kPa:from:to]
                 [METHODE=bishop|fellenius] [OPPERVLAK=AUTO|B|N] [MINDIEPTE=0.5] [VERLENG=left:right]
-                [LAGEN=top:code;… [BASIS=]] [MODEL=] [GROND=] [BRON=] [STRAAL=]
-                [NAAM=] [PLAATS=x,y] [ID=]
+                [LAGEN=top:code;… [BASIS=]] [MODEL=] [GROND=] [SCHATTING=name;name]
+                [BRON=] [STRAAL=] [NAAM=] [PLAATS=x,y] [ID=]
 ```
+
+### The window
+
+Without options the command opens a window. It starts with the selected line
+or alignment, or asks you to pick one, and shows the ground there.
+
+- **Section.** Along the line, or square to an alignment at a station.
+- **Soil layers.** Each layer runs from its top down to the next top, the
+  first from the ground. Click a layer in the list to fill it in above the
+  list. **+ Layer** adds one below it. Type the values, or take typical values.
+  Those stay marked **≈ estimate** until you have changed all four or tick
+  **checked**.
+  **Saved layers** keeps a set for the next section, on this computer.
+- **Water.** Give the outside water on each side, empty for dry. Choose the
+  groundwater in the dike under **Water line**: a straight line from the
+  outside water to the low side, one level, or your own points.
+- **Calculate** is available once everything is filled in. Until then the
+  reason stands beside it. Changing an input clears the result. What makes the
+  factor unreliable stands below it in orange. A factor marked **may be lower**
+  belongs to a slip that reaches the end or the base of the section, or to a
+  section with a hole in its ground.
+  A result of 2026.52.3 or older that stays in the drawing is named there too.
+- **Draw section** puts the result in the drawing, with the inputs, the soil
+  table and the command that repeats the calculation. Soil from a stored model
+  or the BRO is available with the command only.
+
+The window builds that same command, so both give the same factors. They are
+rounded down to three decimals, so a factor never looks better than it is.
+
+The window keeps everything you filled in for each line, soil layers included,
+until you close Open CAD Studio. Another line in the same drawing starts with
+the soil layers and the base of the line you used last, and says so. Water, load
+and lengthening start empty, and the empty field says what it was there. Method,
+minimum depth and widths start at their defaults. To put other layers on a line
+that has its own, use **Saved layers**.
 
 ### The section
 
@@ -220,6 +269,11 @@ CIV_SLOPE_STABILITY [LIJN=<handle> | AS=<handle> STATION=<m> [LINKS=] [RECHTS=]]
 Where the section crosses a hole in the ground, it runs straight across. The
 reply starts with the distances and the drawn section repeats them, because F
 can be too high. A single missing sample of at most 0.25 m is left out.
+
+Where the ground covers only the middle or one end of the line, the section
+covers that part, and the reply and the drawing say so. Distances still count
+from the start of the line. A line with ground under less than half of it is
+refused.
 
 If the governing slip comes within 0.50 m of either end or the base of
 the last layer, the reply warns before giving F. A longer or deeper section
@@ -359,10 +413,11 @@ on the left and a low polder on the right, `FREATISCH=5` can put 5 m of
 water on the polder too. That water supports the inner slope. When water
 stands on both sides of the crest, the reply and the section label give
 both levels. The reported factor includes support on both sides. With
-water on only one side it can be much lower. If you specified a single
-level, run either command in the reply to try water on one side. Left is
-the start of the section line. On an alignment, look towards increasing
-station.
+water on only one side it can be much lower. The reply warns of this when
+the water on each side, at its deepest, is at least a tenth of the height of
+the crest above the ground there. If you specified a single level, run either
+command in the reply to try water on one side. Left is the start of the
+section line. On an alignment, look towards increasing station.
 
 On a section of a Waal dike with the river at +4.50 m NAP, the Bishop
 factor was 1.72 with water on both sides and 1.27 with water only on the
@@ -396,7 +451,10 @@ place, so that you can look at it and erase it yourself.
   - the load;
   - the **critical circle** with its slices, centre and radii;
   - the centre grid;
-  - F in the drawing (MO-BODEM-G/T).
+  - F in the drawing (MO-BODEM-G/T);
+  - a table of the soil layers with their values, and the lines with water,
+    load and method. The frame keeps the command that repeats the
+    calculation.
 - **The JSON report**:
   - `factor_of_safety`;
   - `critical_circle`: centre, radius, entry, exit, direction;

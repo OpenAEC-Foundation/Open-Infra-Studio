@@ -244,18 +244,24 @@ impl Water {
     pub fn banks(&self, surface: &[[f64; 2]]) -> Option<[Bank; 2]> {
         let start = self.faces.first()?.left[0];
         let end = self.faces.last()?.right[0];
-        let crest = surface.iter().filter(|p| start < p[0] && p[0] < end).max_by(|a, b| a[1].total_cmp(&b[1]))?[0];
+        let [crest, top] = *surface.iter().filter(|p| start < p[0] && p[0] < end).max_by(|a, b| a[1].total_cmp(&b[1]))?;
         let (left, right) = self.faces.split_at(self.faces.partition_point(|f| f.right[0] <= crest));
         let bank = |faces: &[WetFace], [x, z, depth]: [f64; 3]| {
             let mut range = [z, z];
+            let mut share = 0.0_f64;
             for face in faces {
                 for [_, ground, d] in [face.left, face.right] {
                     range = [range[0].min(ground + d), range[1].max(ground + d)];
+                    share = share.max(d / (top - ground));
                 }
             }
-            (depth == 0.0).then_some(Bank { shore: [x, z], range })
+            (depth == 0.0).then_some(Bank { shore: [x, z], range, share })
         };
         Some([bank(left, left.last()?.right)?, bank(right, right.first()?.left)?])
+    }
+
+    pub fn supporting_banks(&self, surface: &[[f64; 2]]) -> Option<[Bank; 2]> {
+        self.banks(surface).filter(|banks| banks.iter().all(|bank| bank.share >= SUPPORTING_SHARE - 1e-9))
     }
 
     pub fn new(surface: &[[f64; 2]], line: Vec<[f64; 2]>) -> Self {
@@ -296,9 +302,12 @@ impl Water {
     }
 }
 
+const SUPPORTING_SHARE: f64 = 0.1;
+
 pub struct Bank {
     pub shore: [f64; 2],
     pub range: [f64; 2],
+    share: f64,
 }
 
 #[derive(Clone, Debug, Serialize)]

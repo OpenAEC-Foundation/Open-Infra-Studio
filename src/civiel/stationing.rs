@@ -86,6 +86,15 @@ impl Typed {
     }
 }
 
+impl std::fmt::Display for Typed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.region {
+            Some(region) => write!(f, "{}R{region}", self.number),
+            None => write!(f, "{}", self.number),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum Spot {
     Typed(Typed),

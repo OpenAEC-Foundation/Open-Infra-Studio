@@ -378,35 +378,20 @@ fn refuse(host: &mut dyn HostApi, id: Option<api::Reply>, label: &str, e: String
 
 fn geotechnics_help() -> &'static str {
     tr("[Open Infra — Geotechniek] CIV_SOIL_PROFILE [LIJN=|AS=] [BRON=sonderingen|boringen|alles] [STRAAL=50] [MAX=30] [MINLAAG=0.3] [NAAM=] [GROND=] [PLAATS=x,y]; \
-     CIV_SLOPE_STABILITY [LIJN= | AS= STATION=] [LINKS=] [RECHTS=] [FREATISCH=<m NAP>|x:z;x:z] [BELASTING=kPa:van:tot] [METHODE=bishop|fellenius] [OPPERVLAK=AUTO|B|N] [MINDIEPTE=0.5] [VERLENG=links:rechts] [NAAM=] [PLAATS=]; \
+     CIV_SLOPE_STABILITY [LIJN= | AS= STATION=] [LINKS=] [RECHTS=] [FREATISCH=<m NAP>|x:z;x:z] [BELASTING=kPa:van:tot] [METHODE=bishop|fellenius] [OPPERVLAK=AUTO|B|N] [MINDIEPTE=0.5] [VERLENG=links:rechts] [SCHATTING=naam;naam] [NAAM=] [PLAATS=]; \
      CIV_SETTLEMENT [GEBIED=x,y;… HOOGTE=m | ONTWERP=ja [GEBIED=]] [GAMMA=18] [TIJD=30 (jaar)] [CEL=] [PUNT=x,y] [METHODE=koppejan|terzaghi] [FREATISCH=<m NAP>|GRONDWATER=<m onder maaiveld, 1>] [MARGE=5] [BANDEN=]; \
      grond: [LAGEN=bovenkant:code;… [BASIS=]] [MODEL=<grondmodel>] [GROND=code:g=,gsat=,c=,phi=,cp=,cs=,cr=,rr=,ca=,cc=,e0=,cv=,pop=;…] [BRON=] [STRAAL=]; CIV_SOIL_UNITS (NEN 9997-1 tabel 2.b). \
      Rekenhulpmiddel, geen gewaarmerkt ontwerp.", "[Open Infra — Geotechnics] CIV_SOIL_PROFILE [LIJN=|AS=] [BRON=sonderingen|boringen|alles] [STRAAL=50] [MAX=30] [MINLAAG=0.3] [NAAM=] [GROND=] [PLAATS=x,y]; \
-     CIV_SLOPE_STABILITY [LIJN= | AS= STATION=] [LINKS=] [RECHTS=] [FREATISCH=<m NAP>|x:z;x:z] [BELASTING=kPa:van:tot] [METHODE=bishop|fellenius] [OPPERVLAK=AUTO|B|N] [MINDIEPTE=0.5] [VERLENG=left:right] [NAAM=] [PLAATS=]; \
+     CIV_SLOPE_STABILITY [LIJN= | AS= STATION=] [LINKS=] [RECHTS=] [FREATISCH=<m NAP>|x:z;x:z] [BELASTING=kPa:van:tot] [METHODE=bishop|fellenius] [OPPERVLAK=AUTO|B|N] [MINDIEPTE=0.5] [VERLENG=left:right] [SCHATTING=name;name] [NAAM=] [PLAATS=]; \
      CIV_SETTLEMENT [GEBIED=x,y;… HOOGTE=m | ONTWERP=ja [GEBIED=]] [GAMMA=18] [TIJD=30 (years)] [CEL=] [PUNT=x,y] [METHODE=koppejan|terzaghi] [FREATISCH=<m NAP>|GRONDWATER=<m below ground, 1>] [MARGE=5] [BANDEN=]; \
      soil: [LAGEN=top:code;… [BASIS=]] [MODEL=<soil model>] [GROND=code:g=,gsat=,c=,phi=,cp=,cs=,cr=,rr=,ca=,cc=,e0=,cv=,pop=;…] [BRON=] [STRAAL=]; CIV_SOIL_UNITS (NEN 9997-1 table 2.b). \
      A calculation aid, not a stamped design.")
 }
 
-fn soil_args(args: &Args, radius: f64) -> Result<civiel::geotechnics::SoilArgs, String> {
-    use civiel::geotechnics::{model, soil, SoilArgs, SoilChoice};
-    let choice = match args.str("LAGEN") {
-        Some(l) => SoilChoice::Layers(model::parse_layers(l)?, args.f64("BASIS")?),
-        None => SoilChoice::Model(args.str("MODEL").map(str::to_string)),
-    };
-    Ok(SoilArgs {
-        choice,
-        overrides: soil::parse_overrides(args.str("GROND").unwrap_or(""))?,
-        kinds: civiel::ondergrond::kinds(args.str("BRON"))?,
-        radius: args.f64("STRAAL")?.unwrap_or(radius).clamp(1.0, 1000.0),
-        min_layer: args.f64("MINLAAG")?.unwrap_or(0.3).clamp(0.0, 5.0),
-    })
-}
-
 fn run_geotechnics(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<api::Reply>) -> Result<(), String> {
-    use civiel::geotechnics::{map, profile, section, settlement, stability};
+    use civiel::geotechnics::{map, profile, section, settlement};
     let base = civiel::settings();
-    let soil_keys = ["LAGEN", "BASIS", "MODEL", "GROND", "BRON", "STRAAL", "MINLAAG"];
+    let soil_keys = civiel::geotechnics::SOIL_KEYS;
     let own = |extra: &[&'static str]| -> Vec<&'static str> { soil_keys.iter().copied().chain(extra.iter().copied()).collect() };
     let at = place_arg(args)?;
     match verb {
@@ -420,7 +405,7 @@ fn run_geotechnics(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<a
             if line.is_none() && host.selection().len() != 1 {
                 return Err(tr("selecteer eerst één lijn of as, of geef LIJN=<handle>", "select one line or alignment first, or give LIJN=<handle>").into());
             }
-            let soil = soil_args(args, 50.0)?;
+            let soil = civiel::geotechnics::SoilArgs::of(args, 50.0)?;
             let req = profile::Request {
                 line,
                 kinds: soil.kinds.clone(),
@@ -434,61 +419,11 @@ fn run_geotechnics(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<a
             job(host, tr("Grondprofiel", "Soil profile"), id, move |p| profile::soil_profile(&o, req, p));
         }
         "CIV_SLOPE_STABILITY" => {
-            let o = args.apply(&base, &own(&["LIJN", "AS", "STATION", "FREATISCH", "BELASTING", "METHODE", "OPPERVLAK", "MINDIEPTE", "VERLENG", "NAAM", "PLAATS"]))?;
-            let place = match (args.handle("AS")?, args.station("STATION")?) {
-                (axis, Some(st)) => section::Place::Axis { axis, station: st, left: o.left, right: o.right },
-                (Some(_), None) => return Err(tr("AS= vraagt ook STATION=<m>", "AS= needs STATION=<m> too").into()),
-                (None, None) => {
-                    let line = args.handle("LIJN")?;
-                    if line.is_none() && host.selection().len() != 1 {
-                        return Err(tr("selecteer eerst één lijn dwars over het talud, of geef LIJN=<handle> of AS=<handle> STATION=<m>", "select one line across the slope first, or give LIJN=<handle> or AS=<handle> STATION=<m>").into());
-                    }
-                    section::Place::Line(line)
-                }
-            };
-            let phreatic = match args.str("FREATISCH") {
-                None => section::Phreatic::Auto,
-                Some(v) if v.contains(':') => section::Phreatic::Points(args.pairs("FREATISCH")?.unwrap_or_default()),
-                Some(_) => section::Phreatic::Level(args.f64("FREATISCH")?.unwrap_or(0.0)),
-            };
-            let load = match args.str("BELASTING") {
-                None => None,
-                Some(v) => {
-                    let p: Vec<f64> = v.split(':').map(|t| t.trim().replace(',', ".").parse::<f64>()).collect::<Result<_, _>>().map_err(|_| tr("BELASTING: kPa:van:tot, bijv. 13:2:6", "BELASTING: kPa:from:to, e.g. 13:2:6").to_string())?;
-                    if p.len() != 3 || p[0] < 0.0 {
-                        return Err(tr("BELASTING: kPa:van:tot, bijv. 13:2:6", "BELASTING: kPa:from:to, e.g. 13:2:6").into());
-                    }
-                    Some(stability::Load { q: p[0], from: p[1], to: p[2] })
-                }
-            };
-            let method = match args.str("METHODE") {
-                None => stability::Method::Bishop,
-                Some(m) => stability::Method::parse(m).ok_or(tr("METHODE: bishop of fellenius", "METHODE: bishop or fellenius"))?,
-            };
-            let surface = match args.str("OPPERVLAK").map(|s| s.to_ascii_uppercase()) {
-                None => section::Surface::Auto,
-                Some(s) if s == "AUTO" => section::Surface::Auto,
-                Some(s) if s == "B" || s == "BESTAAND" => section::Surface::Existing,
-                Some(s) if s == "N" || s == "ONTWERP" => section::Surface::Design,
-                Some(_) => return Err(tr("OPPERVLAK: AUTO, B (bestaand) of N (ontwerp)", "OPPERVLAK: AUTO, B (existing) or N (design)").into()),
-            };
-            let extend = match args.pairs("VERLENG")?.as_deref() {
-                None => [0.0; 2],
-                Some(&[(l, r)]) if [l, r].iter().all(|v| (0.0..=500.0).contains(v)) => [l, r],
-                _ => return Err(tr("VERLENG=links:rechts in meter (0 tot 500)", "VERLENG=left:right in metres (0 to 500)").into()),
-            };
-            let req = section::Request {
-                extend,
-                place,
-                phreatic,
-                load,
-                method,
-                surface,
-                soil: soil_args(args, 50.0)?,
-                min_depth: args.f64("MINDIEPTE")?.unwrap_or(0.5).clamp(0.05, 20.0),
-                at,
-                name: args.str("NAAM").map(str::to_string),
-            };
+            let (o, req) = section::Request::of(args, &base)?;
+            if req.place == section::Place::Line(None) && host.selection().len() != 1 {
+                return Err(tr("selecteer eerst één lijn dwars over het talud, of geef LIJN=<handle> of AS=<handle> STATION=<m>", "select one line across the slope first, or give LIJN=<handle> or AS=<handle> STATION=<m>").into());
+            }
+            let req = section::Request { at, ..req };
             job(host, tr("Taludstabiliteit", "Slope stability"), id, move |p| section::stability_command(&o, req, p));
         }
         "CIV_SETTLEMENT" => {
@@ -521,6 +456,8 @@ fn run_geotechnics(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<a
                 Some(p) if !p.is_empty() => Some(p[0]),
                 _ => None,
             };
+            let soil = civiel::geotechnics::SoilArgs::of(args, 50.0)?;
+            soil.only_known_units()?;
             let req = map::Request {
                 fill,
                 gamma: args.f64("GAMMA")?.unwrap_or(18.0).clamp(1.0, 30.0),
@@ -529,7 +466,7 @@ fn run_geotechnics(host: &mut dyn HostApi, verb: &str, args: &Args, id: Option<a
                 point,
                 method,
                 water,
-                soil: soil_args(args, 50.0)?,
+                soil,
                 margin: args.f64("MARGE")?.unwrap_or(5.0),
                 bands: o.bands,
             };
@@ -2043,6 +1980,7 @@ fn run(host: &mut dyn HostApi, cmd: &str, args: &Args, id: Option<api::Reply>) -
             };
             job(host, tr("Sonderingen 3D", "CPTs 3D"), id, move |p| civiel::ondergrond::columns(&o, &req, p));
         }
+        "CIV_SLOPE_STABILITY" if !scripted => civiel::geotechnics::window::open(host),
         "CIV_SOIL_PROFILE" | "CIV_SLOPE_STABILITY" | "CIV_SETTLEMENT" | "CIV_SOIL_UNITS" => run_geotechnics(host, verb, args, id)?,
         "CIV_IFC" => {
             opt(&["BESTAND", "PAD", "TEKST", "STELSEL"])?;

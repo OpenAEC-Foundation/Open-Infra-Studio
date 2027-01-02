@@ -1734,7 +1734,7 @@
        "type": "number"
       }
      },
-     "description": "Per unit code: g, gsat, c, phi, cp, cs, cppre, cspre, cr, rr, ca, cc+e0, cv (m²/s), pop (kPa)"
+     "description": "Per unit code, or per name of your own in layers: g, gsat, c, phi, cp, cs, cppre, cspre, cr, rr, ca, cc+e0, cv (m²/s), pop (kPa)"
     },
     "at": {
      "type": "array",
@@ -1824,6 +1824,10 @@
      "maxItems": 2,
      "description": "Metres to lengthen the section [at the start, at the end], 0 to 500 each"
     },
+    "estimated": {
+     "type": "string",
+     "description": "Names of layers whose values are estimates still to be checked, with ; between them; the drawn section marks them"
+    },
     "name": {
      "type": "string"
     },
@@ -1851,7 +1855,7 @@
       "minItems": 2,
       "maxItems": 2
      },
-     "description": "Horizontal layers [[top m NAP, unit code], …] from high to low (see civ_soil_units); empty = soil model or BRO"
+     "description": "Horizontal layers [[top m NAP, unit code], …] from high to low (see civ_soil_units; civ_slope_stability also takes a name of your own, with g, gsat, c and phi in overrides); empty = soil model or BRO"
     },
     "base": {
      "type": "number",
@@ -1869,7 +1873,7 @@
        "type": "number"
       }
      },
-     "description": "Per unit code: g, gsat, c, phi, cp, cs, cppre, cspre, cr, rr, ca, cc+e0, cv (m²/s), pop (kPa)"
+     "description": "Per unit code, or per name of your own in layers: g, gsat, c, phi, cp, cs, cppre, cspre, cr, rr, ca, cc+e0, cv (m²/s), pop (kPa)"
     },
     "source": {
      "type": "string",
@@ -1964,7 +1968,7 @@
       "minItems": 2,
       "maxItems": 2
      },
-     "description": "Horizontal layers [[top m NAP, unit code], …] from high to low (see civ_soil_units); empty = soil model or BRO"
+     "description": "Horizontal layers [[top m NAP, unit code], …] from high to low (see civ_soil_units; civ_slope_stability also takes a name of your own, with g, gsat, c and phi in overrides); empty = soil model or BRO"
     },
     "base": {
      "type": "number",
@@ -1982,7 +1986,7 @@
        "type": "number"
       }
      },
-     "description": "Per unit code: g, gsat, c, phi, cp, cs, cppre, cspre, cr, rr, ca, cc+e0, cv (m²/s), pop (kPa)"
+     "description": "Per unit code, or per name of your own in layers: g, gsat, c, phi, cp, cs, cppre, cspre, cr, rr, ca, cc+e0, cv (m²/s), pop (kPa)"
     },
     "source": {
      "type": "string",

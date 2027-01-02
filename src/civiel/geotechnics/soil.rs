@@ -117,7 +117,7 @@ fn cv_estimate(row: &Row) -> Option<f64> {
     })
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Params {
     pub gamma: f64,
     pub gamma_sat: f64,
@@ -135,7 +135,51 @@ pub struct Params {
     pub source: String,
 }
 
+const STRENGTH: [&str; 4] = ["g", "gsat", "c", "phi"];
+const ESTIMATE: &str = "estimate";
+
+impl Params {
+    pub fn strength(&self) -> [f64; 4] {
+        [self.gamma, self.gamma_sat, self.c, self.phi]
+    }
+
+    pub fn mark_estimated(&mut self) {
+        self.source = ESTIMATE.into();
+    }
+
+    pub fn assumed(&self) -> bool {
+        let given = self.source.rsplit_once(": ").map_or("", |(_, keys)| keys);
+        self.source == ESTIMATE || self.source.starts_with("NEN 9997-1") && !STRENGTH.iter().all(|k| given.split(", ").any(|g| g == *k))
+    }
+}
+
+pub fn name(code: &str) -> &str {
+    row(code).map_or(code, |r| r.label())
+}
+
+pub fn code(name: &str) -> String {
+    row(name).map_or_else(|| name.trim().to_string(), |r| r.code.to_string())
+}
+
+pub fn colours<'a>(codes: impl IntoIterator<Item = &'a String>) -> BTreeMap<&'a str, (u8, u8, u8)> {
+    let mut colours = BTreeMap::new();
+    for code in codes {
+        let place = colours.len();
+        colours.entry(code.as_str()).or_insert_with(|| colour(code, place));
+    }
+    colours
+}
+
+fn colour(code: &str, place: usize) -> (u8, u8, u8) {
+    const OWN: [(u8, u8, u8); 8] = [(186, 146, 92), (138, 108, 96), (214, 190, 122), (120, 134, 104), (168, 120, 120), (150, 158, 170), (196, 164, 140), (104, 96, 88)];
+    row(code).map_or(OWN[place % OWN.len()], Row::rgb)
+}
+
 impl Row {
+    pub fn is_called(&self, name: &str) -> bool {
+        [self.nl, self.en].contains(&name.trim())
+    }
+
     pub fn label(&self) -> &'static str {
         crate::lang::tr(self.nl, self.en)
     }
@@ -191,7 +235,7 @@ impl Row {
 
 pub fn row(code: &str) -> Option<&'static Row> {
     let norm = |s: &str| s.to_ascii_lowercase().replace(['-', ' ', ','], "_");
-    let c = norm(code);
+    let c = norm(code.trim());
     TABLE.iter().find(|r| r.code == c || r.code_en == c)
 }
 
@@ -199,7 +243,7 @@ pub fn parse_overrides(text: &str) -> Result<BTreeMap<String, Vec<(String, f64)>
     let mut out: BTreeMap<String, Vec<(String, f64)>> = BTreeMap::new();
     for part in text.split(';').map(str::trim).filter(|p| !p.is_empty()) {
         let (code, rest) = part.split_once(':').ok_or_else(|| format!("GROND: {} '{part}'", crate::lang::tr("verwacht code:sleutel=waarde, kreeg", "expected code:key=value, got")))?;
-        let r = row(code.trim()).ok_or_else(|| unknown_code(code))?;
+        let code = self::code(code);
         for kv in rest.split(',').map(str::trim).filter(|p| !p.is_empty()) {
             let (k, v) = kv.split_once('=').ok_or_else(|| format!("GROND: '{kv}'"))?;
             let k = k.trim().to_ascii_lowercase();
@@ -207,13 +251,36 @@ pub fn parse_overrides(text: &str) -> Result<BTreeMap<String, Vec<(String, f64)>
                 return Err(format!("GROND: {} {k} (g, gsat, c, phi, cp, cs, cppre, cspre, cr, rr, ca, cc, e0, cv, pop)", crate::lang::tr("onbekende sleutel", "unknown key")));
             }
             let v: f64 = v.trim().replace(',', ".").parse().map_err(|_| format!("GROND: {k}={v}"))?;
-            if !v.is_finite() || v < 0.0 || (v == 0.0 && !matches!(k.as_str(), "c" | "pop" | "cv" | "ca")) {
+            if !v.is_finite() || v < 0.0 || (v == 0.0 && !matches!(k.as_str(), "c" | "phi" | "pop" | "cv" | "ca")) {
                 return Err(format!("GROND: {k}={v} {}", crate::lang::tr("moet positief zijn", "must be positive")));
             }
-            out.entry(r.code.to_string()).or_default().push((k, v));
+            out.entry(code.clone()).or_default().push((k, v));
         }
     }
+    let incomplete = |code: &str, values: &[(String, f64)]| row(code).is_none() && !STRENGTH.iter().all(|k| values.iter().any(|(given, _)| given == k));
+    if let Some((code, _)) = out.iter().find(|(code, values)| incomplete(code, values)) {
+        return Err(format!("{}; {}", unknown_code(code), crate::lang::tr("een eigen grondsoort vraagt g, gsat, c en phi", "a unit of your own needs g, gsat, c and phi")));
+    }
     Ok(out)
+}
+
+pub fn impossible([gamma, gamma_sat, c, phi]: [f64; 4]) -> Option<&'static str> {
+    if gamma <= 0.0 || gamma_sat < gamma {
+        Some(crate::lang::tr("γ moet groter zijn dan 0 en γsat minstens γ", "γ must be above 0 and γsat at least γ"))
+    } else if c < 0.0 || !(0.0..90.0).contains(&phi) {
+        Some(crate::lang::tr("c' mag niet negatief zijn en φ' ligt tussen 0 en 90°", "c' cannot be negative and φ' lies between 0 and 90°"))
+    } else {
+        None
+    }
+}
+
+pub fn unfit_for_a_slip_circle(strength: [f64; 4]) -> Option<&'static str> {
+    let [_, _, c, phi] = strength;
+    impossible(strength).or_else(|| (c == 0.0 && phi == 0.0).then(no_strength))
+}
+
+fn no_strength() -> &'static str {
+    crate::lang::tr("c' en φ' zijn allebei 0, zo'n laag heeft geen sterkte; vul er minstens één in", "c' and φ' are both 0, such a layer has no strength; enter at least one of them")
 }
 
 pub fn unknown_code(code: &str) -> String {
@@ -221,9 +288,14 @@ pub fn unknown_code(code: &str) -> String {
 }
 
 pub fn params_with(code: &str, overrides: &BTreeMap<String, Vec<(String, f64)>>) -> Result<Params, String> {
-    let r = row(code).ok_or_else(|| unknown_code(code))?;
-    let mut p = r.params();
-    let Some(list) = overrides.get(r.code) else { return Ok(p) };
+    let known = row(code);
+    let mut p = match known {
+        Some(r) => r.params(),
+        None if overrides.contains_key(code) => Params::default(),
+        None => return Err(unknown_code(code)),
+    };
+    let code = known.map_or(code, |r| r.code);
+    let Some(list) = overrides.get(code) else { return Ok(p) };
     let (mut cc, mut e0) = (None, None);
     let mut keys = Vec::new();
     for (k, v) in list {
@@ -250,11 +322,15 @@ pub fn params_with(code: &str, overrides: &BTreeMap<String, Vec<(String, f64)>>)
     match (cc, e0) {
         (Some(cc), Some(e0)) => p.cr = cc / (1.0 + e0),
         (None, None) => {}
-        _ => return Err(format!("GROND {}: {}", r.code, crate::lang::tr("geef cc en e0 samen", "give cc and e0 together"))),
+        _ => return Err(format!("GROND {}: {}", code, crate::lang::tr("geef cc en e0 samen", "give cc and e0 together"))),
+    }
+    if let Some(why) = impossible(p.strength()) {
+        return Err(format!("GROND {code}: {why} (g={}, gsat={}, c={}, phi={})", p.gamma, p.gamma_sat, p.c, p.phi));
     }
     keys.sort();
     keys.dedup();
-    p.source = format!("NEN 9997-1 tabel 2.b; {}: {}", crate::lang::tr("eigen waarden", "own values"), keys.join(", "));
+    let origin = if known.is_some() { "NEN 9997-1 tabel 2.b; " } else { "" };
+    p.source = format!("{origin}{}: {}", crate::lang::tr("eigen waarden", "own values"), keys.join(", "));
     Ok(p)
 }
 
@@ -350,6 +426,12 @@ mod tests {
         assert!(p.source.contains("c, phi"));
         let k = params_with("klei_schoon_slap", &o).unwrap();
         assert!((k.cr - 0.2).abs() < 1e-12 && k.cv == Some(1e-8));
+        let spaced = parse_overrides("sand_clean_loose : phi = 20").unwrap();
+        assert_eq!(params_with(&code(" sand_clean_loose "), &spaced).unwrap().phi, 20.0);
+        assert!(params_with("klei_schoon_slap", &parse_overrides("klei_schoon_slap:phi=0,c=10").unwrap()).is_ok());
+        for wrong in ["g=19,gsat=17", "phi=90", "g=16"] {
+            assert!(params_with("klei_schoon_slap", &parse_overrides(&format!("klei_schoon_slap:{wrong}")).unwrap()).is_err(), "{wrong}");
+        }
         assert!(parse_overrides("veen_slap:x=1").is_err());
         assert!(parse_overrides("rots:c=1").is_err());
         assert!(params_with("klei_schoon_slap", &parse_overrides("klei_schoon_slap:cc=0.5").unwrap()).is_err());
