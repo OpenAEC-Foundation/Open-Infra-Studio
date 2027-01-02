@@ -16,7 +16,7 @@ fn draw_within_10_s(text: String) -> Option<usize> {
     std::thread::spawn(move || {
         let x = landxml::parse(&text).unwrap();
         let n = x.alignments.iter().map(|a| {
-            let al = Alignment { name: a.name.clone(), start: a.start, segs: a.segs.clone() };
+            let al = Alignment { name: a.name.clone(), start: a.start, segs: a.segs.clone(), equations: Default::default() };
             al.to_polyline_data(0.001).0.vertices.len()
         });
         let _ = send.send(n.sum());
@@ -54,7 +54,7 @@ fn an_s_curve_within_a_full_turn_still_draws() {
     let x = landxml::parse(&text).unwrap();
     assert!(x.alignments.len() == 1 && x.warnings.is_empty(), "{:?}", x.warnings);
     let a = &x.alignments[0];
-    let line = Alignment { name: a.name.clone(), start: a.start, segs: a.segs.clone() }.to_polyline_data(0.001).0;
+    let line = Alignment { name: a.name.clone(), start: a.start, segs: a.segs.clone(), equations: Default::default() }.to_polyline_data(0.001).0;
     assert!((2..1000).contains(&line.vertices.len()), "{} vertices", line.vertices.len());
     let end = line.vertices[line.vertices.len() - 1].location;
     assert!((end.x - 237.860415321541).abs() < 1e-3 && (end.y - 16.477943323296).abs() < 1e-3, "{} {}", end.x, end.y);

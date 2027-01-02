@@ -3,9 +3,10 @@ use std::collections::BTreeMap;
 use ocs_plugin_api::host::codec::{CadDocument, EntityType, Handle};
 
 use super::model::{self, Subsoil};
+use crate::civiel::stationing::{same_up_to, Typed};
 use super::stability::{self, Load, Method, SBand, Search, Section};
 use super::{band_boundaries, band_polygons, coloured, disclaimer, hatch, num, side_text, soil, tf, SoilArgs};
-use crate::civiel::as_profiel;
+use crate::civiel::as_profiel::{self, Alignment};
 use crate::civiel::terrein::Tin;
 use crate::civiel::{api, data_value, nice_step, record, rerun, Ctx, Maaiveld, Out};
 use crate::gis::crs::XY;
@@ -17,7 +18,7 @@ use crate::nlcs::Element;
 #[derive(Clone, Debug)]
 pub enum Place {
     Line(Option<Handle>),
-    Axis { axis: Option<Handle>, station: f64, left: f64, right: f64 },
+    Axis { axis: Option<Handle>, station: Typed, left: f64, right: f64 },
 }
 
 #[derive(Clone, Debug)]
@@ -49,11 +50,18 @@ pub struct Request {
 
 const STEP: f64 = 0.25;
 
+struct AtStation {
+    key: String,
+    typed: String,
+    down: bool,
+}
+
 struct Plan {
     points: Vec<(f64, XY)>,
     directions: XY,
     line: Handle,
     label: String,
+    station: Option<AtStation>,
 }
 
 impl Plan {
@@ -68,19 +76,22 @@ impl Plan {
                 let points = (0..=n).map(|i| (len / f * i as f64 / n as f64, al.at(len * i as f64 / n as f64).0)).collect();
                 let directions = [al.at(0.0).1, al.at(len).1];
                 let label = if al.name.is_empty() { tr("lijn", "line").into() } else { al.name };
-                Ok(Self { points, directions, line, label })
+                Ok(Self { points, directions, line, label, station: None })
             }
             Place::Axis { axis, station, left, right } => {
                 let (al, line, _) = as_profiel::axis(doc, *axis)?;
-                let s = ((station - al.start) * f).clamp(0.0, al.length());
+                let stations = al.stationing(f);
+                let along = stations.distance(*station)?;
+                let again = if stations.has_equations() { stations.typed(along) } else { station.number.to_string() };
+                let s = (along * f).clamp(0.0, al.length());
                 let (p, dir) = al.at(s);
                 let n = count(left + right);
                 let points = (0..=n).map(|i| {
                     let d = -left + (left + right) * i as f64 / n as f64;
                     (d, [p[0] + dir.sin() * d * f, p[1] - dir.cos() * d * f])
                 }).collect();
-                let label = format!("{} {}", if al.name.is_empty() { tr("as", "axis") } else { al.name.as_str() }, crate::civiel::station(*station));
-                Ok(Self { points, directions: [dir - std::f64::consts::FRAC_PI_2; 2], line, label })
+                let label = format!("{} {}", if al.name.is_empty() { tr("as", "axis") } else { al.name.as_str() }, stations.shown(along));
+                Ok(Self { points, directions: [dir - std::f64::consts::FRAC_PI_2; 2], line, label, station: Some(AtStation { key: if stations.has_equations() { key_by_place(along) } else { key_by_number(stations.raw(along)) }, typed: again, down: stations.counts_down(along) }) })
             }
         }
     }
@@ -101,6 +112,33 @@ impl Plan {
         points.extend_from_slice(&self.points);
         points.extend(self.beyond(1, right, f));
         points
+    }
+}
+
+fn key_by_place(along: f64) -> String {
+    format!("{along:.3} m")
+}
+
+fn key_by_number(raw: f64) -> String {
+    format!("{raw:.3}")
+}
+
+pub fn renumbered(axis: Handle, before: &Alignment, after: &Alignment, unit: f64) {
+    let (was, now) = (before.stationing(unit), after.stationing(unit));
+    if was.has_equations() == now.has_equations() {
+        return;
+    }
+    let on_this_axis = format!("{} ", rerun::key("stabiliteit", &api::handle_text(axis)));
+    for (run, _) in rerun::runs("stabiliteit") {
+        let Some((station, rest)) = run.strip_prefix(&on_this_axis).and_then(|rest| rest.split_once(' ')) else { continue };
+        let by_place = rest.strip_prefix("m ");
+        let Some(written) = station.parse::<f64>().ok().filter(|_| station.contains('.') && by_place.is_some() == was.has_equations()) else { continue };
+        let along = if was.has_equations() { written } else { written - was.raw(0.0) };
+        let key = if now.has_equations() { key_by_place(along) } else { key_by_number(now.raw(along)) };
+        let renamed = format!("{on_this_axis}{key} {}", by_place.unwrap_or(rest));
+        if along >= 0.0 && same_up_to(before, after, along * unit) && rerun::drawn(&renamed).is_empty() {
+            rerun::rename(&run, renamed);
+        }
     }
 }
 
@@ -181,9 +219,9 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
     let plan = &drawn.extended(req.extend, f);
     let (line, where_) = (drawn.line, &drawn.label);
     let handle = api::handle_text(line);
-    let (mut along, place) = match &req.place {
-        Place::Line(_) => (handle.clone(), format!("LIJN={handle}")),
-        Place::Axis { station, left, right, .. } => (format!("{handle} {station:.3} {left:.3} {right:.3}"), format!("AS={handle} STATION={station} LINKS={left} RECHTS={right}")),
+    let (mut along, place) = match (&req.place, &drawn.station) {
+        (Place::Axis { left, right, .. }, Some(AtStation { key, typed, .. })) => (format!("{handle} {key} {left:.3} {right:.3}"), format!("AS={handle} STATION={typed} LINKS={left} RECHTS={right}")),
+        _ => (handle.clone(), format!("LIJN={handle}")),
     };
     if req.extend != [0.0; 2] {
         along.push_str(&format!(" {:?}", req.extend));
@@ -414,6 +452,7 @@ pub fn stability_command(opt: &crate::civiel::CivielOptions, req: Request, progr
         let command = |shore, direction| format!("CIV_SLOPE_STABILITY {place} {options} FREATISCH={}", one_bank(&surface, &phreatic, shore, direction));
         let origin = match req.place {
             Place::Line(_) => tr("links is het begin van je lijn", "left is the start of your line"),
+            Place::Axis { .. } if drawn.station.as_ref().is_some_and(|at| at.down) => tr("kijk in de richting van aflopende kilometrering", "look in the direction of decreasing station"),
             Place::Axis { .. } => tr("kijk in de richting van oplopende kilometrering", "look in the direction of increasing station"),
         };
         warning = tf!(

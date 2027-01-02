@@ -10,6 +10,7 @@ pub enum Ty {
     Text,
     Datum,
     Num,
+    Station,
     Int,
     Bool,
     Point,
@@ -87,6 +88,7 @@ impl Ty {
         match self {
             Ty::Text | Ty::Datum => "text".into(),
             Ty::Num => "number".into(),
+            Ty::Station => "station (number, or text such as 140R2)".into(),
             Ty::Int => "integer".into(),
             Ty::Bool => "boolean".into(),
             Ty::Point => "point [x, y] or [x, y, z]".into(),
@@ -112,6 +114,7 @@ impl Ty {
         match self {
             Ty::Text | Ty::Datum | Ty::Path | Ty::Assembly => json!({"type": "string"}),
             Ty::Num => num,
+            Ty::Station => json!({"type": ["number", "string"]}),
             Ty::Int => json!({"type": "integer"}),
             Ty::Bool => json!({"type": "boolean"}),
             Ty::Point => pt,
@@ -132,7 +135,7 @@ impl Ty {
     pub fn example(&self) -> Value {
         match self {
             Ty::Text | Ty::Datum => json!("…"),
-            Ty::Num | Ty::Int => json!(0),
+            Ty::Num | Ty::Int | Ty::Station => json!(0),
             Ty::Bool => json!(true),
             Ty::Point => json!([155000, 463000]),
             Ty::Points | Ty::Coords => json!([[155000, 463000], [155100, 463050]]),
@@ -184,6 +187,10 @@ impl Ty {
                 one(name.trim().to_owned())
             }
             Ty::Num => one(num(v)?),
+            Ty::Station => one(match v {
+                Value::String(said) => crate::civiel::stationing::Typed::parse(said).map(|_| said.split_whitespace().collect())?,
+                _ => num(v)?,
+            }),
             Ty::Int => match v.as_i64() {
                 Some(i) => one(i.to_string()),
                 None => Err(format!("{v}: not a whole number")),
@@ -348,8 +355,8 @@ const CORRIDOR_ARGS: &[Arg] = &[
     AXIS,
     k("assembly", "SJABLOON", Ty::Choice(&["weg", "fietspad", "snelweg", "dijk"]), "Preset assembly; for any assembly (own JSON) use assembly_name"),
     k("assembly_name", "PROFIELTYPE", Ty::Assembly, "Any assembly by name (CIV_ASSEMBLIES lists them); without it a corridor that already lies there is drawn again with the arguments it had"),
-    k("from_station", "VAN", Ty::Num, "Start station (m), e.g. a junction's mouth"),
-    k("to_station", "TOT", Ty::Num, "End station (m)"),
+    k("from_station", "VAN", Ty::Station, "Start station (m), e.g. a junction's mouth; 140R2 where a station exists twice"),
+    k("to_station", "TOT", Ty::Station, "End station (m)"),
     k("targets", "DOELEN", Ty::Targets, "Named lines for width or level targets: name → handle"),
     k("level", "NIVEAU", Ty::Num, "A fixed level (m) instead of the design profile"),
     k("above_ground", "BOVEN", Ty::Num, "Height above the ground (m) instead of the design profile"),
@@ -372,7 +379,7 @@ const SOIL_PROFILE_ARGS: &[Arg] = &[LINE, SOIL_SOURCE, SOIL_RADIUS, k("max", "MA
 const SLOPE_STABILITY_ARGS: &[Arg] = &[
     LINE,
     AXIS,
-    k("station", "STATION", Ty::Num, "Station on the axis for a section square to it"),
+    k("station", "STATION", Ty::Station, "Station on the axis for a section square to it"),
     k("left", "LINKS", Ty::Num, "Section width left (m)"),
     k("right", "RECHTS", Ty::Num, "Section width right (m)"),
     k("phreatic", "FREATISCH", Ty::Num, "Phreatic level (m NAP); default the lowest ground of the section"),
@@ -712,7 +719,7 @@ pub static COMMANDS: &[Cmd] = &[
     Cmd { name: "CIV_POINTS_EXPORT", doc: "Export the drawing's points (or the selection) to a point file.", args: &[k("path", "PAD", Ty::Path, "Output file"), k("format", "FORMAAT", Ty::Choice(&["AUTO", "PNEZD", "PENZD", "NEZD", "ENZD"]), "File layout")] },
     Cmd {
         name: "CIV_LANDXML",
-        doc: "Import LandXML: points, surfaces (TIN) and alignments (lines, curves, spirals) with their design profile. Where existing ground overlaps, the one on top gives the height: by default a survey lies above a model and the later survey date (else the later import) on top. The result lists each overlap, which lies on top and how to change it. It also names what was not read (an alignment's station equations, circular and unsymmetrical vertical curves, a surface with a doubtful point) and voids that triangles still cover.",
+        doc: "Import LandXML: points, surfaces (TIN) and alignments (lines, curves, spirals) with their design profile. Where existing ground overlaps, the one on top gives the height: by default a survey lies above a model and the later survey date (else the later import) on top. The result lists each overlap, which lies on top and how to change it. It also names what was not read (station equations that do not fit the alignment, circular and unsymmetrical vertical curves, a surface with a doubtful point) and voids that triangles still cover.",
         args: &[req(w("path", Ty::Path, "LandXML file")), FILE_CRS, REPLACES, ABOVE, BELOW, k("design", "ONTWERP", Ty::Text, "Surfaces of the file (names, several with ;) to read as a design (status N)")],
     },
     Cmd { name: "CIV_LANDXML_EXPORT", doc: "Export LandXML 1.2: survey points, TINs (existing and design), alignments with ground and design profile, corridor feature lines.", args: &[EXPORT_FILE, or(k("all", "ALLES", Ty::Bool, "Everything (default); false: only the selected objects, and with nothing selected everything"), "ALLES=ja"), MOVED_INTO] },
