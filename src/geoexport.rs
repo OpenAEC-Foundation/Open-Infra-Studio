@@ -60,6 +60,7 @@ pub struct GeoFeature {
 #[derive(Clone, Debug, Default)]
 pub struct Options {
     pub selection: Option<HashSet<Handle>>,
+    pub left_out: HashSet<Handle>,
     pub layers: Option<String>,
     pub annotation: bool,
     pub round_trip: bool,
@@ -67,9 +68,13 @@ pub struct Options {
 }
 
 impl Options {
-    fn includes(&self, e: &EntityType) -> bool {
+    pub(crate) fn asks_for(&self, e: &EntityType) -> bool {
         let c = e.common();
         self.selection.as_ref().is_none_or(|s| s.contains(&c.handle)) && self.layers.as_ref().is_none_or(|q| c.layer.to_lowercase().contains(&q.to_lowercase()))
+    }
+
+    fn includes(&self, e: &EntityType) -> bool {
+        !self.left_out.contains(&e.common().handle) && self.asks_for(e)
     }
 }
 
@@ -738,6 +743,22 @@ pub fn features_reporting(doc: &CadDocument, site: &Site, unit_factor: f64, opt:
         Gathered::default()
     };
     Ok(Report { things: things.features, ..convert(doc, site, unit_factor, opt, true, &things.drawn) })
+}
+
+pub(crate) fn brought_into_the_project(doc: &CadDocument, site: &Site, unit_factor: f64, parts: Vec<(&str, HashSet<Handle>)>) -> Result<CadDocument, String> {
+    let mut doc = doc.clone();
+    for (crs, handles) in parts {
+        let own = Site { crs: crs.to_owned(), crs_proj4: String::new(), absolute: true, drawing_scale: None, ..site.clone() };
+        let opt = Options { selection: Some(handles), annotation: true, round_trip: true, ..Default::default() };
+        let features = convert(&doc, &own, unit_factor, &opt, true, &HashSet::new()).features;
+        let carried = geoimport::carried_over(features, &own, site, unit_factor.max(1e-9))?;
+        for (mut carried, handle) in carried.entities.into_iter().zip(carried.exported_from) {
+            let Some(drawn) = handle.and_then(|handle| doc.get_entity_mut(handle)) else { continue };
+            (carried.common_mut().handle, carried.common_mut().owner_handle) = (drawn.common().handle, drawn.common().owner_handle);
+            *drawn = carried;
+        }
+    }
+    Ok(doc)
 }
 
 fn on_the_map(site: &Site, p: P3, f: f64) -> P3 {

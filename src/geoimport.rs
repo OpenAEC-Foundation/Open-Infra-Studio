@@ -9,7 +9,7 @@ use ocs_plugin_api::host::codec::entities::{
     TextHorizontalAlignment, TextVerticalAlignment,
 };
 use ocs_plugin_api::host::codec::types::Transform;
-use ocs_plugin_api::host::codec::{Color, EntityType, LineWeight, Vector2, Vector3};
+use ocs_plugin_api::host::codec::{Color, EntityType, Handle, LineWeight, Vector2, Vector3};
 use serde_json::Value;
 
 use crate::geoexport::{self, GeoFeature, Geom, LayerStyle, Layers, LinetypeDef, P3};
@@ -606,9 +606,20 @@ fn geojson_geom(g: &Value, z: &Value, shift: &Shift) -> Result<Vec<Geom>, String
     })
 }
 
+pub(crate) fn carried_over(features: Vec<GeoFeature>, own: &Site, site: &Site, unit_factor: f64) -> Result<Rebuilt, String> {
+    let shift = Shift::new(&own.crs, &site.crs)?;
+    let mut x = Export { version: geoexport::FORMAT_VERSION, shape_crs: Some(own.crs.clone()), frame: Some(Frame { site: own.clone(), unit_factor }), ..Default::default() };
+    for feature in features {
+        x.features.push(GeoFeature { geom: shift.geom(feature.geom)?, props: feature.props });
+        restore_survey_height(x.features.last_mut().unwrap(), true);
+    }
+    entities(&x, site, unit_factor, "", 1.0, &mut |_| true)
+}
+
 #[derive(Debug, Default)]
 pub struct Rebuilt {
     pub entities: Vec<EntityType>,
+    pub exported_from: Vec<Option<Handle>>,
     pub without_block: usize,
     pub approximated: usize,
     pub circles_as_polylines: usize,
@@ -670,6 +681,7 @@ pub fn entities(x: &Export, site: &Site, unit_factor: f64, fallback_layer: &str,
                     _ => {}
                 }
                 out.entities.push(e);
+                out.exported_from.push(b.prop("cad_handle").and_then(|h| u64::from_str_radix(h, 16).ok()).map(Handle::from));
             }
             None => out.warnings.push(format!(
                 "{} {} ({}): {}",

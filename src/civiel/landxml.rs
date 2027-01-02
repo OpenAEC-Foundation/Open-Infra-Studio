@@ -267,6 +267,14 @@ pub(super) fn stands_in_the_project_system(part: &super::herkomst::Supplied, sit
             .is_some_and(|plane| crs::same_plane(&plane, &crs::without_height(&site.crs), locations()))
 }
 
+pub(super) fn plane_to_convert_from(part: &super::herkomst::Supplied, site: &Site) -> Option<String> {
+    let locations = || part.at.iter().copied();
+    let plane = (!local_name(&part.system)).then(|| plane_named(std::slice::from_ref(&part.system), 1.0, locations, site).ok().flatten()).flatten()?;
+    let unit = crs::plane_unit_in_metres(&plane);
+    let to_site = crs::Transformer::new(&plane, &site.crs).ok()?;
+    (crs::covers_metres(&plane, locations()) && locations().all(|p| to_site.apply(p.map(|v| v / unit)).is_ok())).then_some(plane)
+}
+
 fn carried(seg: &Seg, place: &dyn Fn(XY) -> Result<XY, String>) -> Result<Seg, String> {
     let (start, end) = (seg.at(0.0).0, seg.at(seg.length()).0);
     let anchor = match seg {
