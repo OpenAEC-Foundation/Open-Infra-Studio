@@ -1335,17 +1335,7 @@ pub fn draw_axis(ctx: &Ctx, al: &Alignment, axis: &LayerSpec, axis_t: &LayerSpec
     let tick = opt.tick.max(1.0) * f;
     let label_every = opt.label_every.max(opt.tick) * f;
     let stations = al.stationing(f);
-    let equation = stations.first_equation().map_or(f64::INFINITY, |s| s * f - 1e-6 * f);
-    let mut ticks: Vec<(f64, f64)> = Vec::new();
-    let mut s = 0.0;
-    while s <= len + 1e-9 && s < equation {
-        ticks.push((s, al.start + s / f));
-        s += tick;
-    }
-    if equation.is_finite() {
-        ticks.extend(stations.rounds(tick).into_iter().filter(|(s, _)| *s >= equation));
-    }
-    for (s, st) in ticks {
+    for (s, st) in stations.rounds(tick) {
         let (p, dir) = al.at(s);
         let n = normal(dir);
         let big = ((st * f / label_every).round() * label_every - st * f).abs() < 1e-6 * f.max(1.0);
@@ -2689,14 +2679,14 @@ fn as_supplied(e: &EntityType) -> bool {
     crate::object_data::value(e, AS_SUPPLIED).is_some_and(|print| print == design_print(crate::object_data::fields(e)))
 }
 
-fn long_section(e: &EntityType) -> Option<[f64; 4]> {
+pub(super) fn long_section(e: &EntityType) -> Option<[f64; 4]> {
     match e {
         EntityType::LwPolyline(l) if super::data_value(e, "lengteprofiel").is_some() => Some(bounds(l.vertices.iter().map(|v| [v.location.x, v.location.y]))),
         _ => None,
     }
 }
 
-fn lies_in(points: &[XY], [left, bottom, right, top]: [f64; 4]) -> bool {
+pub(super) fn lies_in(points: &[XY], [left, bottom, right, top]: [f64; 4]) -> bool {
     const EDGE: f64 = 1e-6;
     points.iter().all(|p| p[0] >= left - EDGE && p[0] <= right + EDGE && p[1] >= bottom - EDGE && p[1] <= top + EDGE)
 }
@@ -3108,7 +3098,7 @@ fn draw_design(ctx: &Ctx, doc: &CadDocument, (place, stations): (&Graph, &Statio
         }
         Ok(earlier)
     };
-    let replaced: Vec<Handle> = doc.model_space_entities().filter(|e| ours(e)).map(|e| e.common().handle).collect();
+    let replaced: Vec<(Handle, Option<Vec<Pvi>>)> = doc.model_space_entities().filter(|e| ours(e)).map(|e| (e.common().handle, design_of(e).ok())).collect();
     crate::bridge::with_import_undo("Ontwerpprofiel", || {
         let (handles, _, _) = super::rerun::replace("Ontwerpprofiel", Some(&run), earlier, || {
             let handles = out.write_handles(tr("Ontwerpprofiel", "Design profile"))?;

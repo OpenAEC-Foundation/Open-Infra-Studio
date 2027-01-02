@@ -610,6 +610,7 @@ fn grade(a: &Pvi, b: &Pvi) -> f64 {
     (b.z - a.z) / (b.s - a.s).max(1e-9)
 }
 
+#[derive(Clone)]
 struct ProfileMap {
     pvis: Vec<Pvi>,
     x_nul: f64,
@@ -620,11 +621,16 @@ struct ProfileMap {
     start: f64,
     stations: Stationing,
     shift: XY,
+    frame: Option<[f64; 4]>,
 }
 
 impl ProfileMap {
     fn to(&self, s: f64, z: f64) -> XY {
         [self.x_nul + s * self.f + self.shift[0], self.y_basis + (z - self.basis) * self.v * self.f + self.shift[1]]
+    }
+
+    fn from(&self, at: XY) -> (f64, f64) {
+        ((at[0] - self.shift[0] - self.x_nul) / self.f, self.basis + (at[1] - self.shift[1] - self.y_basis) / (self.v * self.f))
     }
 }
 
@@ -643,7 +649,7 @@ fn profile_map(doc: &CadDocument, design: &EntityType) -> Result<ProfileMap, Str
     let get = |k: &str| data_value(frame, k).and_then(|v| v.parse::<f64>().ok()).ok_or_else(|| crate::lang::tr_format!("het lengteprofiel mist '{k}'", "the long profile lacks '{k}'"));
     let (f, start) = (get("eenheid")?, get("beginstation")?);
     let stations = Stationing::of_section(doc, frame, f, start);
-    let mut map = ProfileMap { x_nul: get("x_nul")?, y_basis: get("y_basis")?, basis: get("basis")?, v: get("overhoging")?, f, start, stations, pvis, shift: [0.0, 0.0] };
+    let mut map = ProfileMap { x_nul: get("x_nul")?, y_basis: get("y_basis")?, basis: get("basis")?, v: get("overhoging")?, f, start, stations, pvis, shift: [0.0, 0.0], frame: super::as_profiel::long_section(frame) };
     if let EntityType::LwPolyline(l) = design {
         if let Some(first) = l.vertices.first() {
             let s0 = map.pvis[0].s;
@@ -752,6 +758,150 @@ fn entity_group(p: &Painter, doc: &CadDocument, kind: Kind, e: &EntityType) -> R
         Kind::Hoogtes | Kind::Afschot => Vec::new(),
     };
     Ok(Group { key: key(kind, &bron, ""), ents })
+}
+
+fn circle(e: &EntityType) -> Option<XY> {
+    match e {
+        EntityType::Circle(c) => Some([c.center.x, c.center.y]),
+        _ => None,
+    }
+}
+
+fn words(e: &EntityType) -> Option<(&str, XY)> {
+    match e {
+        EntityType::Text(t) => {
+            let at = crate::emit::text_anchor(t);
+            Some((t.value.as_str(), [at.x, at.y]))
+        }
+        _ => None,
+    }
+}
+
+fn distance(a: XY, b: XY) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+fn points_labelled(map: &ProfileMap, labels: &[EntityType]) -> Vec<Pvi> {
+    let mut points: Vec<Pvi> = Vec::new();
+    for label in labels {
+        if let Some(at) = circle(label) {
+            let (s, z) = map.from(at);
+            points.push(Pvi { s, z, l: 0.0 });
+        } else if let (Some(point), Some((text, _))) = (points.last_mut(), words(label)) {
+            let curve = text.contains(" R ").then(|| text.rsplit_once(" L ")).flatten();
+            point.l = curve.and_then(|(_, length)| length.replace(',', ".").parse().ok()).unwrap_or(point.l);
+        }
+    }
+    points.sort_by(|a, b| a.s.total_cmp(&b.s));
+    points.dedup_by(|a, b| (a.s - b.s).abs() < 1e-6);
+    points
+}
+
+fn points_before(map: &ProfileMap, replaced: Option<&[Pvi]>, labels_at_points: Option<&[EntityType]>, near: f64) -> Option<Vec<Pvi>> {
+    let circles: Vec<XY> = labels_at_points.unwrap_or_default().iter().filter_map(circle).collect();
+    let as_drawn = |points: &[Pvi]| circles.is_empty() || points.iter().any(|q| circles.iter().any(|at| distance(*at, map.to(q.s, q.z)) < near));
+    match replaced.filter(|points| as_drawn(points)) {
+        Some(points) => Some(points.to_vec()),
+        None => Some(points_labelled(map, labels_at_points?)).filter(|points| points.len() > 1),
+    }
+}
+
+fn same_points(old: &[Pvi], new: &[Pvi]) -> Vec<Option<usize>> {
+    type Fit = (usize, usize, f64);
+    let better = |a: Fit, b: Fit| a.partial_cmp(&b) == Some(std::cmp::Ordering::Greater);
+    let mut best: Vec<Vec<(Fit, bool)>> = vec![vec![((0, 0, 0.0), false); new.len() + 1]; old.len() + 1];
+    for (i, was) in old.iter().enumerate() {
+        for (j, is) in new.iter().enumerate() {
+            let apart = (was.s - is.s).abs();
+            let (at_its_place, paired, total) = best[i][j].0;
+            let together = (at_its_place + usize::from(apart < 0.005), paired + 1, total - apart);
+            let (without_old, without_new) = (best[i][j + 1].0, best[i + 1][j].0);
+            let alone = if better(without_old, without_new) { without_old } else { without_new };
+            best[i + 1][j + 1] = if better(alone, together) { (alone, false) } else { (together, true) };
+        }
+    }
+    let mut found = vec![None; new.len()];
+    let (mut i, mut j) = (old.len(), new.len());
+    while i > 0 && j > 0 {
+        if best[i][j].1 {
+            (i, j) = (i - 1, j - 1);
+            found[j] = Some(i);
+        } else if best[i - 1][j].0 == best[i][j].0 {
+            i -= 1;
+        } else {
+            j -= 1;
+        }
+    }
+    found
+}
+
+fn texts_by_place(ents: &[(LayerSpec, EntityType)]) -> Vec<((usize, usize), usize)> {
+    let (mut point, mut row) = (0, 0);
+    let mut found = Vec::new();
+    for (at, (_, e)) in ents.iter().enumerate() {
+        if circle(e).is_some() {
+            (point, row) = (point + 1, 0);
+        } else if words(e).is_some() {
+            found.push(((point, row), at));
+            row += 1;
+        }
+    }
+    found
+}
+
+fn keep_texts_moved_by_hand(p: &Painter, map: &ProfileMap, kind: Kind, before: Vec<Pvi>, labels: &[EntityType], group: &mut Group) -> Result<usize, String> {
+    let same = same_points(&before, &map.pvis);
+    let was = ProfileMap { pvis: before, ..map.clone() };
+    let painted = if kind == Kind::Pvi { p.pvis(&was, &record(&[]))? } else { p.grades(&was, &record(&[]))? };
+    let mut drawn: Vec<&EntityType> = labels.iter().filter(|e| words(e).is_some()).collect();
+    let mut stood: HashMap<(usize, usize), (XY, &EntityType)> = HashMap::new();
+    for by_text in [true, false] {
+        for (place, at) in texts_by_place(&painted) {
+            let Some((text, put)) = words(&painted[at].1).filter(|_| !stood.contains_key(&place)) else { continue };
+            let found = drawn.iter().enumerate().filter_map(|(i, e)| Some((i, words(e)?))).filter(|(_, (said, _))| !by_text || *said == text).min_by(|(_, (_, a)), (_, (_, b))| distance(*a, put).total_cmp(&distance(*b, put))).map(|(i, _)| i);
+            if let Some(i) = found {
+                stood.insert(place, (put, drawn.remove(i)));
+            }
+        }
+    }
+    let mut kept = 0;
+    for ((point, row), at) in texts_by_place(&group.ents) {
+        let earlier = if kind == Kind::Pvi {
+            same[point - 1].map(|old| (old + 1, row))
+        } else {
+            same[row].filter(|old| same[row + 1] == Some(old + 1)).map(|old| (0, old))
+        };
+        let Some((put, label)) = earlier.and_then(|place| stood.get(&place)) else { continue };
+        let moved = words(label).is_some_and(|(_, at)| distance(at, *put) > 0.1 * p.ctx.k);
+        if let (true, EntityType::Text(stands), EntityType::Text(text)) = (moved, label, &mut group.ents[at].1) {
+            (text.insertion_point, text.alignment_point, text.rotation) = (stands.insertion_point, stands.alignment_point, stands.rotation);
+            (text.horizontal_alignment, text.vertical_alignment) = (stands.horizontal_alignment, stands.vertical_alignment);
+            kept += 1;
+        }
+    }
+    Ok(kept)
+}
+
+fn design_under<'a>(doc: &'a CadDocument, labels: &[EntityType]) -> Option<&'a EntityType> {
+    let at: Vec<XY> = labels.iter().filter_map(|e| circle(e).or_else(|| words(e).map(|(_, at)| at))).collect();
+    let in_frame = |design: &&EntityType| profile_map(doc, design).ok().and_then(|map| map.frame).is_some_and(|frame| at.iter().any(|at| super::as_profiel::lies_in(&[*at], frame)));
+    let mut found = doc.model_space_entities().filter(|e| data_value(e, "ontwerpprofiel").is_some()).filter(in_frame);
+    found.next().filter(|_| found.next().is_none())
+}
+
+fn left_at_replaced_profiles(listed: &[(String, Vec<Handle>)]) -> Result<Vec<(String, Vec<Handle>)>, String> {
+    if !bridge::index_read().iter().any(|(kind, _, _)| kind == "ontwerpprofiel") {
+        return Ok(Vec::new());
+    }
+    let doc = bridge::snapshot()?;
+    let listed: HashSet<Handle> = listed.iter().flat_map(|(_, handles)| handles).copied().collect();
+    let mut left: std::collections::BTreeMap<String, Vec<EntityType>> = std::collections::BTreeMap::new();
+    for e in doc.model_space_entities().filter(|e| !listed.contains(&e.common().handle)) {
+        let Some(kind) = data_value(e, "label").and_then(|kind| Kind::parse(&kind)).filter(|kind| matches!(kind, Kind::Pvi | Kind::Hellingen)) else { continue };
+        let Some(source) = data_value(e, "bron").and_then(|source| api::parse_handle(&source).ok()).filter(|source| doc.get_entity(*source).is_none()) else { continue };
+        left.entry(key(kind, &hex(source), "")).or_default().push(e.clone());
+    }
+    Ok(left.into_iter().filter(|(_, labels)| design_under(&doc, labels).is_some()).map(|(key, labels)| (key, labels.iter().map(|e| e.common().handle).collect())).collect())
 }
 
 fn write(label: &str, groups: Vec<Group>) -> Result<Vec<(String, Vec<Handle>)>, String> {
@@ -878,13 +1028,19 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     }
     let wanted: HashSet<&str> = groups.iter().map(|g| g.key.as_str()).collect();
     let old: Vec<Handle> = bridge::index_read().into_iter().filter(|(k, key, _)| k == "labels" && wanted.contains(key.as_str())).flat_map(|(_, _, h)| h).collect();
-    if !old.is_empty() {
-        let _ = bridge::remove_entities(tr("Labels vervangen", "Replace labels"), &old);
+    let old = on_layers(&bridge::entities_together(&old)?.into_iter().flatten().collect::<Vec<_>>());
+    let locked = bridge::locked_by_hand(tr("Labels vervangen", "Replace labels"), &old.iter().map(|(_, layer)| layer.clone()).collect::<Vec<_>>())?;
+    if !locked.is_empty() {
+        return Err(bridge::unlock_and_repeat(&locked.join(", ")));
     }
     let n_groups = groups.len();
-    let written = write(tr("Labels", "Labels"), groups)?;
+    let written = bridge::with_import_undo(tr("Labels", "Labels"), || {
+        let written = write(tr("Labels", "Labels"), groups)?;
+        bridge::remove_drawn(tr("Labels vervangen", "Replace labels"), &old)?;
+        bridge::index_set_many("labels", &written);
+        Ok(written)
+    })?;
     let total: usize = written.iter().map(|(_, h)| h.len()).sum();
-    bridge::index_set_many("labels", &written);
     let mut per_kind: HashMap<&str, usize> = HashMap::new();
     for (key, hs) in &written {
         if let Some((kind, _, _)) = parse_key(key) {
@@ -901,62 +1057,97 @@ pub fn create(opt: &CivielOptions, req: Request, progress: &dyn Fn(String)) -> R
     Ok(crate::lang::tr_format!("Labels: {total} elementen ({list}), stijl {path}.{without_heights}", "Labels: {total} entities ({list}), style {path}.{without_heights}"))
 }
 
-pub(super) fn follow(opt: &CivielOptions, replaced: &[Handle], by: Handle) -> Result<usize, String> {
+fn on_layers(labels: &[EntityType]) -> Vec<(Handle, String)> {
+    labels.iter().map(|e| (e.common().handle, e.common().layer.clone())).collect()
+}
+
+pub(super) fn follow(opt: &CivielOptions, replaced: &[(Handle, Option<Vec<Pvi>>)], by: Handle) -> Result<(), String> {
     let moved: Vec<(String, String, Vec<Handle>)> = bridge::index_read()
         .into_iter()
         .filter(|(k, _, _)| k == "labels")
         .filter_map(|(_, old, handles)| {
             let (kind, source, variant) = parse_key(&old)?;
-            let follows = api::parse_handle(&source).is_ok_and(|source| replaced.contains(&source));
+            let follows = api::parse_handle(&source).is_ok_and(|source| replaced.iter().any(|(line, _)| *line == source));
             follows.then(|| (key(kind, &hex(by), &variant), old, handles))
         })
         .collect();
     if moved.is_empty() {
-        return Ok(0);
+        return Ok(());
     }
     let (new_keys, old_keys): (Vec<_>, Vec<_>) = moved.into_iter().map(|(new, old, handles)| ((new, handles), (old, Vec::new()))).unzip();
     bridge::index_set_many("labels", &old_keys.into_iter().chain(new_keys.iter().cloned()).collect::<Vec<_>>());
-    Ok(redraw_changed(opt, new_keys, &|_| {})?.updated)
+    let before = replaced.iter().find_map(|(_, points)| points.as_deref());
+    let Redrawn { locked, .. } = redraw_changed(opt, new_keys, before, &|_| {})?;
+    if !locked.is_empty() {
+        bridge::push_info(locked.trim());
+        api::note("labels_op_vergrendelde_laag", locked.trim());
+    }
+    Ok(())
 }
 
 pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, String> {
-    let groups: Vec<(String, Vec<Handle>)> = bridge::index_read().into_iter().filter(|(k, _, _)| k == "labels").map(|(_, key, h)| (key, h)).collect();
+    let mut groups: Vec<(String, Vec<Handle>)> = bridge::index_read().into_iter().filter(|(k, _, _)| k == "labels").map(|(_, key, h)| (key, h)).collect();
+    for (key, left) in left_at_replaced_profiles(&groups)? {
+        match groups.iter_mut().find(|(known, _)| *known == key) {
+            Some((_, handles)) => handles.extend(left),
+            None => groups.push((key, left)),
+        }
+    }
     if groups.is_empty() {
         api::note("bijgewerkt", 0);
         api::note("verwijderd", 0);
         api::note("ongewijzigd", 0);
         return Ok(tr("Geen labels om bij te werken (CIV_LABELS).", "No labels to update (CIV_LABELS).").into());
     }
-    let Redrawn { updated, gone, same, unusable } = redraw_changed(opt, groups, progress)?;
+    let Redrawn { updated, gone, same, kept, locked, unusable } = redraw_changed(opt, groups, None, progress)?;
     api::note("bijgewerkt", updated);
     api::note("verwijderd", gone);
     api::note("ongewijzigd", same);
-    Ok(crate::lang::tr_format!("Labels bijgewerkt: {updated} bron(nen) opnieuw gelabeld, {gone} verwijderd (bron weg), {same} ongewijzigd.{unusable}", "Labels updated: {updated} source(s) labelled again, {gone} removed (source gone), {same} unchanged.{unusable}"))
+    let kept = if kept == 0 { String::new() } else { crate::lang::tr_format!(" {kept} met de hand verplaatste tekst(en) bijgewerkt op hun plaats.", " {kept} text(s) moved by hand updated where they stand.") };
+    Ok(crate::lang::tr_format!("Labels bijgewerkt: {updated} bron(nen) opnieuw gelabeld, {gone} verwijderd (bron weg), {same} ongewijzigd.{kept}{locked}{unusable}", "Labels updated: {updated} source(s) labelled again, {gone} removed (source gone), {same} unchanged.{kept}{locked}{unusable}"))
 }
 
 struct Redrawn {
     updated: usize,
     gone: usize,
     same: usize,
+    kept: usize,
+    locked: String,
     unusable: String,
 }
 
-fn redraw_changed(opt: &CivielOptions, groups: Vec<(String, Vec<Handle>)>, progress: &dyn Fn(String)) -> Result<Redrawn, String> {
+struct Renewed {
+    key: String,
+    old: Vec<(Handle, String)>,
+    new: Option<Group>,
+    kept: usize,
+}
+
+impl Renewed {
+    fn layers(&self) -> impl Iterator<Item = &str> {
+        self.old.iter().map(|(_, layer)| layer.as_str()).chain(self.new.iter().flat_map(|group| group.ents.iter().map(|(layer, _)| layer.name.as_str())))
+    }
+}
+
+fn redraw_changed(opt: &CivielOptions, groups: Vec<(String, Vec<Handle>)>, replaced: Option<&[Pvi]>, progress: &dyn Fn(String)) -> Result<Redrawn, String> {
     let style = style()?;
     let ctx = Ctx::new(opt)?;
     let painter = Painter { ctx: &ctx, style: &style };
     let sources: Vec<Handle> = groups.iter().filter_map(|(k, _)| parse_key(k)).filter(|(_, b, _)| !b.starts_with("tin:")).filter_map(|(_, b, _)| api::parse_handle(&b).ok()).collect();
     let tins = groups.iter().any(|(k, _)| k.contains(" tin:"));
-    let needs: &[&str] = if tins { &["as", "lengteprofiel", "tin"] } else { &["as", "lengteprofiel"] };
+    let needs: &[&str] = if tins { &["as", "lengteprofiel", "ontwerpprofiel", "tin"] } else { &["as", "lengteprofiel", "ontwerpprofiel"] };
     progress(tr("Labels: bronnen lezen …", "Labels: reading the sources …").into());
     let doc = super::document(needs, &sources)?;
     let mut tin_cache = HashMap::new();
-    let (mut redraw, mut changes, mut gone, mut same, mut removed) = (Vec::new(), Vec::new(), 0usize, 0usize, Vec::new());
+    let (mut renewed, mut changes, mut same) = (Vec::new(), Vec::new(), 0usize);
     let groups: Vec<_> = groups.into_iter().filter_map(|(key, handles)| parse_key(&key).map(|parts| (key, parts, handles))).collect();
     let listed: Vec<Handle> = groups.iter().flat_map(|(_, _, handles)| handles).copied().collect();
     let mut drawn = bridge::entities_together(&listed)?.into_iter();
-    for (key, (kind, bron, variant), handles) in groups {
-        let labels: Vec<EntityType> = drawn.by_ref().take(handles.len()).flatten().collect();
+    let groups: Vec<_> = groups.into_iter().map(|(key, parts, handles)| (key, parts, drawn.by_ref().take(handles.len()).flatten().collect::<Vec<EntityType>>())).collect();
+    let standing: HashMap<&str, &[EntityType]> = groups.iter().filter(|(_, _, labels)| !labels.is_empty()).map(|(key, _, labels)| (key.as_str(), labels.as_slice())).collect();
+    let mut labelled: HashSet<String> = HashSet::new();
+    for (key, (kind, bron, variant), labels) in &groups {
+        let (key, kind) = (key.clone(), *kind);
         if labels.is_empty() {
             changes.push((key, Vec::new()));
             continue;
@@ -980,9 +1171,7 @@ fn redraw_changed(opt: &CivielOptions, groups: Vec<(String, Vec<Handle>)>, progr
             let tin = tin_cache.entry(cache_key).or_insert_with(|| surface_of(&doc, status, &scope));
             let tin = tin.as_ref().map_err(Clone::clone)?;
             let Some(tin) = tin.as_ref() else {
-                removed.extend(live);
-                changes.push((key, Vec::new()));
-                gone += 1;
+                renewed.push(Renewed { key, old: on_layers(labels), new: None, kept: 0 });
                 continue;
             };
             if tin_fingerprint(tin) == stored {
@@ -990,41 +1179,77 @@ fn redraw_changed(opt: &CivielOptions, groups: Vec<(String, Vec<Handle>)>, progr
                 changes.push((key, live));
                 continue;
             }
-            removed.extend(live);
-            redraw.push(tin_groups(&painter, kind, status, tin, &TinParams { spots, raster }, &variant)?);
+            let new = tin_groups(&painter, kind, status, tin, &TinParams { spots, raster }, variant)?;
+            renewed.push(Renewed { key, old: on_layers(labels), new: Some(new), kept: 0 });
             continue;
         }
-        let src = api::parse_handle(&bron).ok().and_then(|h| doc.get_entity(h));
-        let Some(src) = src else {
-            removed.extend(live);
-            changes.push((key, Vec::new()));
-            gone += 1;
+        let own = api::parse_handle(bron).ok().and_then(|h| doc.get_entity(h));
+        let of_a_profile = matches!(kind, Kind::Pvi | Kind::Hellingen);
+        let mut taken_over = || design_under(&doc, labels).filter(|design| {
+            let its_labels = self::key(kind, &hex(design.common().handle), "");
+            !standing.contains_key(its_labels.as_str()) && labelled.insert(its_labels)
+        });
+        let Some(src) = own.or_else(|| of_a_profile.then(&mut taken_over).flatten()) else {
+            renewed.push(Renewed { key, old: on_layers(labels), new: None, kept: 0 });
             continue;
         };
-        if source_fingerprint(&doc, kind, src) == stored {
+        if own.is_some() && source_fingerprint(&doc, kind, src) == stored {
             same += 1;
             changes.push((key, live));
             continue;
         }
-        removed.extend(live);
-        match entity_group(&painter, &doc, kind, src) {
-            Ok(g) => redraw.push(g),
-            Err(e) => {
-                bridge::info(&format!("Labels {key}: {e}"));
-                changes.push((key, Vec::new()));
+        let drawn_again = entity_group(&painter, &doc, kind, src).and_then(|mut group| {
+            let mut kept = 0;
+            if of_a_profile {
+                let map = profile_map(&doc, src)?;
+                let at_points = standing.get(self::key(Kind::Pvi, bron, "").as_str()).copied();
+                if let Some(before) = points_before(&map, replaced, at_points, 0.1 * ctx.k) {
+                    kept = keep_texts_moved_by_hand(&painter, &map, kind, before, labels, &mut group)?;
+                }
+            }
+            Ok((group, kept))
+        });
+        match drawn_again {
+            Ok((new, kept)) => renewed.push(Renewed { key, old: on_layers(labels), new: Some(new), kept }),
+            Err(why) => {
+                bridge::push_info(&format!("Labels {key}: {why}"));
+                renewed.push(Renewed { key, old: on_layers(labels), new: None, kept: 0 });
             }
         }
     }
-    let updated = redraw.len();
-    if !removed.is_empty() {
-        bridge::remove_entities(tr("Labels bijwerken", "Update labels"), &removed)?;
-    }
-    if !redraw.is_empty() {
-        changes.extend(write(tr("Labels bijwerken", "Update labels"), redraw)?);
-    }
-    bridge::index_set_many("labels", &changes);
+    let label = tr("Labels bijwerken", "Update labels");
+    let layers: Vec<String> = renewed.iter().flat_map(Renewed::layers).map(str::to_owned).collect();
+    let locked_layers = bridge::locked_by_hand(label, &layers)?;
+    let (waiting, renewed): (Vec<Renewed>, Vec<Renewed>) = renewed.into_iter().partition(|group| group.layers().any(|layer| locked_layers.iter().any(|locked| locked == layer)));
+    let locked = if waiting.is_empty() {
+        String::new()
+    } else {
+        crate::lang::tr_format!(
+            " Laag {} is vergrendeld: de labels van {} bron(nen) staan er nog zoals ze waren. Ontgrendel hem en geef CIV_LABELS_UPDATE.",
+            " Layer {} is locked: the labels of {} source(s) there still stand as they were. Unlock it and give CIV_LABELS_UPDATE.",
+            locked_layers.join(", "),
+            waiting.len()
+        )
+    };
+    changes.extend(waiting.into_iter().map(|group| (group.key, group.old.into_iter().map(|(h, _)| h).collect())));
+    let updated = renewed.iter().filter(|group| group.new.is_some()).count();
+    let (gone, kept) = (renewed.len() - updated, renewed.iter().map(|group| group.kept).sum());
+    bridge::with_import_undo(label, || {
+        let (mut old, mut new) = (Vec::new(), Vec::new());
+        for group in renewed {
+            changes.push((group.key, Vec::new()));
+            old.extend(group.old);
+            new.extend(group.new);
+        }
+        if !new.is_empty() {
+            changes.extend(write(label, new)?);
+        }
+        bridge::remove_drawn(label, &old)?;
+        bridge::index_set_many("labels", &changes);
+        Ok(())
+    })?;
     let unusable = super::as_profiel::unusable_designs(sources.iter().filter_map(|h| doc.get_entity(*h)));
-    Ok(Redrawn { updated, gone, same, unusable })
+    Ok(Redrawn { updated, gone, same, kept, locked, unusable })
 }
 
 #[cfg(test)]

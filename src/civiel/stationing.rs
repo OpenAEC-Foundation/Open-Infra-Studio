@@ -295,10 +295,6 @@ impl Stationing {
         regions[Self::region_of(&regions, s)].down
     }
 
-    pub fn first_equation(&self) -> Option<f64> {
-        self.equations.first().map(|equation| equation.s)
-    }
-
     pub fn rounds(&self, step: f64) -> Vec<(f64, f64)> {
         let (regions, unit) = (self.regions(), self.unit);
         let mut found = Vec::new();
