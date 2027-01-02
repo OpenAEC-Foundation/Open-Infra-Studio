@@ -1845,9 +1845,6 @@ impl Placement {
             if !self.0.warned_unshifted.swap(true, Ordering::Relaxed) {
                 crate::bridge::push_info(&warning.text);
             }
-            if !crate::bridge::scripted() {
-                return Position::default();
-            }
         }
         Position(Some(if from == to {
             told.filter(|told| told.worth_a_warning).map_or_else(|| crate::lang::tr_format!(
