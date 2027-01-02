@@ -42,15 +42,15 @@ VERSIONS = {
     "EPSG:6258": (0.1, ("EPSG:1407", "EPSG:1412")),
 }
 FORMER_DATUMS = {
-    "EPSG:6125": ("EPSG:6613", "Samboja, now an alias of Gunung Segara"),
-    "EPSG:6234": ("EPSG:6197", "Garoua, EPSG:4234 replaced by 4197"),
-    "EPSG:6235": ("EPSG:6623", "Guyane Francaise, now an alias of Centre Spatial Guyanais 1967"),
-    "EPSG:6291": ("EPSG:6618", "South American Datum 1969, EPSG:4291 replaced by 4618"),
-    "EPSG:6635": ("EPSG:6750", "ST87 Ouvea, EPSG:4635 replaced by 4750"),
-    "EPSG:6731": ("EPSG:6752", "Viti Levu 1916, now an alias of Viti Levu 1912"),
-    "EPSG:6819": ("EPSG:6307", "Nord Sahara 1959 after conversion from the Paris meridian"),
-    "ESRI:106228": ("EPSG:6752", "D_Viti_Levu_1916, the Esri alias of EPSG:6731"),
-    "ESRI:106256": ("EPSG:1111", "D_Nepal_Nagarkot, the Esri alias of Nepal 1981"),
+    "EPSG:6125": ("EPSG:6613", 0, "Samboja, now an alias of Gunung Segara"),
+    "EPSG:6234": ("EPSG:6197", 0, "Garoua, EPSG:4234 replaced by 4197"),
+    "EPSG:6235": ("EPSG:6623", 0, "Guyane Francaise, now an alias of Centre Spatial Guyanais 1967"),
+    "EPSG:6291": ("EPSG:6618", 0, "South American Datum 1969, EPSG:4291 replaced by 4618"),
+    "EPSG:6635": ("EPSG:6750", 30, "ST87 Ouvea, International 1924 to WGS 84, up to 30 m between 2983 and 3164"),
+    "EPSG:6731": ("EPSG:6752", 0, "Viti Levu 1916, now an alias of Viti Levu 1912"),
+    "EPSG:6819": ("EPSG:6307", 0, "Nord Sahara 1959 after conversion from the Paris meridian"),
+    "ESRI:106228": ("EPSG:6752", 0, "D_Viti_Levu_1916, the Esri alias of EPSG:6731"),
+    "ESRI:106256": ("EPSG:1111", 0, "D_Nepal_Nagarkot, the Esri alias of Nepal 1981"),
 }
 WITHOUT_SWISS_GRID = {"EPSG:1646", "EPSG:1766"}
 ENSEMBLES_WORTH_JOINING_METRES = 0.25
@@ -193,9 +193,9 @@ class Table:
 
     def former_datums(self):
         used = {datum for pair in self.ops.values() for datum in pair}
-        for former, (current, _) in FORMER_DATUMS.items():
+        for former, (current, metres, _) in FORMER_DATUMS.items():
             if former in self.datums and former not in used and current in used:
-                self.lines.append(["S", current, former, "0"])
+                self.lines.append(["S", current, former, number(metres)])
 
     def axes(self, auth, code):
         rows = self.db.execute(

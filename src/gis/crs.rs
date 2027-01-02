@@ -316,7 +316,9 @@ impl Table {
         if a == b {
             return Some(0.0);
         }
-        (self.system(a) == self.system(b)).then(|| self.versions.get(a).map_or(0.0, |(_, metres)| *metres))
+        (self.system(a) == self.system(b)).then(|| {
+            [a, b].iter().filter_map(|d| self.versions.get(d).map(|&(_, metres)| metres)).fold(0.0, f64::max)
+        })
     }
 
     fn ops_around(&self, datum: &'static str) -> &[usize] {
@@ -1688,6 +1690,7 @@ struct Decisions {
     waits: bool,
     grids: Arc<Mutex<HashMap<&'static str, Arc<Answer>>>>,
     unreachable: Arc<AtomicBool>,
+    warned_unshifted: Arc<AtomicBool>,
     tallies: Mutex<Vec<Arc<Tally>>>,
     in_objects: AtomicBool,
 }
@@ -1708,6 +1711,7 @@ impl Placement {
                 waits: command.waits,
                 grids: command.grids.clone(),
                 unreachable: command.unreachable.clone(),
+                warned_unshifted: command.warned_unshifted.clone(),
                 ..Decisions::default()
             }), publishing),
             None => Self::waiting(),
@@ -1838,7 +1842,12 @@ impl Placement {
         let (from, to) = [from, site_crs].map(|code| normalize(&without_height(code))).into();
         let told = self.told(&from, site_crs);
         if let Some(warning) = told.as_ref().filter(|t| t.before_drawing) {
-            crate::bridge::push_info(&warning.text);
+            if !self.0.warned_unshifted.swap(true, Ordering::Relaxed) {
+                crate::bridge::push_info(&warning.text);
+            }
+            if !crate::bridge::scripted() {
+                return Position::default();
+            }
         }
         Position(Some(if from == to {
             told.filter(|told| told.worth_a_warning).map_or_else(|| crate::lang::tr_format!(
@@ -2010,7 +2019,8 @@ impl Position {
 
     pub fn after(from: Option<&str>, to: &str, conversions: &[&Transformer]) -> Self {
         let tallies = Mutex::new(conversions.iter().map(|conversion| conversion.tally.clone()).collect());
-        Placement(Arc::new(Decisions { tallies, ..Decisions::default() }), None).position_of_a_file(from.is_some(), from.unwrap_or(to), to)
+        let warned_unshifted = Placement::current().0.warned_unshifted.clone();
+        Placement(Arc::new(Decisions { tallies, warned_unshifted, ..Decisions::default() }), None).position_of_a_file(from.is_some(), from.unwrap_or(to), to)
     }
 
     pub fn of_objects(self, count: usize) -> Self {
@@ -2086,7 +2096,7 @@ impl Tally {
                     .find(|op| op.has_a_successor && matches!(op.method, Method::Helmert { .. })).map(|op| op.code),
             })
             .collect();
-        let unshifted = !custom && t.paths.iter().all(|p| !p.grids.is_empty());
+        let unshifted = !custom && t.paths.iter().all(|p| !p.grids.is_empty()) && !(earth_centred(&t.from) && earth_centred(&t.to));
         routes.push(Route { accuracy: Accuracy::Unknown, grids: vec![], unshifted, fallback: None });
         let counters = || routes.iter().map(|_| AtomicUsize::new(0)).collect::<Vec<_>>();
         Tally {
