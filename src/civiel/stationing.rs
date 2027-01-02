@@ -313,13 +313,19 @@ impl Stationing {
             let steps = number / step;
             let whole = Some(steps.round()).filter(|whole| (steps - whole).abs() < 1e-6);
             let first = whole.unwrap_or(if region.down { steps.floor() } else { steps.ceil() }) * step;
-            let mut along = (first - number).abs();
+            let mut along = if region.down { number - first } else { first - number };
             while along <= end {
-                found.push((from + along, if region.down { number - along } else { number + along } / unit));
+                found.push((from + along.max(0.0), if region.down { number - along } else { number + along } / unit));
                 along += step;
             }
         }
         found
+    }
+
+    pub fn steps_from_the_start(&self, step: f64) -> Vec<(f64, f64)> {
+        let equation = self.equations.first().map_or(f64::INFINITY, |equation| (equation.s - 1e-6) * self.unit);
+        let before = (0..).map(|i| f64::from(i) * step).take_while(|s| *s <= self.drawn_length + 1e-9 && *s < equation).map(|s| (s, self.start + s / self.unit));
+        before.chain(self.rounds(step).into_iter().filter(|(s, _)| *s >= equation)).collect()
     }
 
     pub fn listed(&self) -> Vec<Value> {

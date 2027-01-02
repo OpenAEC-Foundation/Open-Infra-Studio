@@ -1021,11 +1021,11 @@ fn lie_near(map: &ProfileMap, design: &EntityType, labels: &[&EntityType]) -> bo
     at.into_iter().any(|at| super::as_profiel::lies_in(&[at], [left, bottom - beyond, right, top + beyond]))
 }
 
-fn marks_left_at_replaced_profiles(listed: &[(String, Vec<Handle>)]) -> Result<Vec<(String, Vec<Handle>)>, String> {
+fn marks_left_at_replaced_profiles(listed: &[(String, Vec<Handle>)]) -> Vec<(String, Vec<Handle>)> {
     if !bridge::index_read().iter().any(|(kind, _, _)| kind == "ontwerpprofiel") {
-        return Ok(Vec::new());
+        return Vec::new();
     }
-    let doc = bridge::snapshot()?;
+    let Some(doc) = bridge::view() else { return Vec::new() };
     let listed: HashSet<Handle> = listed.iter().flat_map(|(_, handles)| handles).copied().collect();
     let mut left: std::collections::BTreeMap<String, Vec<&EntityType>> = std::collections::BTreeMap::new();
     for e in doc.model_space_entities().filter(|e| !listed.contains(&e.common().handle)) {
@@ -1034,7 +1034,7 @@ fn marks_left_at_replaced_profiles(listed: &[(String, Vec<Handle>)]) -> Result<V
         left.entry(key(kind, &hex(source), "")).or_default().push(e);
     }
     let only_marks = |labels: &[&EntityType]| labels.iter().all(|e| words(e).is_none() && value(e, PART).is_none());
-    Ok(left.into_iter().filter(|(_, labels)| only_marks(labels)).map(|(key, labels)| (key, labels.iter().map(|e| e.common().handle).collect())).collect())
+    left.into_iter().filter(|(_, labels)| only_marks(labels)).map(|(key, labels)| (key, labels.iter().map(|e| e.common().handle).collect())).collect()
 }
 
 fn write(label: &str, groups: Vec<Group>) -> Result<Vec<(String, Vec<Handle>)>, String> {
@@ -1219,7 +1219,7 @@ pub(super) fn follow(opt: &CivielOptions, replaced: &[Handle], by: Handle) -> Re
 
 pub fn update(opt: &CivielOptions, progress: &dyn Fn(String)) -> Result<String, String> {
     let mut groups: Vec<(String, Vec<Handle>)> = bridge::index_read().into_iter().filter(|(k, _, _)| k == "labels").map(|(_, key, h)| (key, h)).collect();
-    for (key, left) in marks_left_at_replaced_profiles(&groups)? {
+    for (key, left) in marks_left_at_replaced_profiles(&groups) {
         match groups.iter_mut().find(|(known, _)| *known == key) {
             Some((_, handles)) => handles.extend(left),
             None => groups.push((key, left)),
