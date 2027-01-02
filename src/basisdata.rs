@@ -291,7 +291,7 @@ fn ensure_text_style(name: &str, height: f64) -> Result<(), String> {
     }
 }
 
-const POINT_WITHOUT_SYMBOL: &str = "OI_SYMBOOL_KRUIS";
+pub(crate) const POINT_WITHOUT_SYMBOL: &str = "OI_SYMBOOL_KRUIS";
 
 pub(crate) fn bgt_symbol(id: Option<u32>, opt: &NlcsOptions, f: f64) -> (&'static str, f64) {
     placed_symbol(id.and_then(nlcs::bgt_block), opt, f)
@@ -309,6 +309,10 @@ fn paper_symbol(name: &str) -> bool {
 
 pub(crate) fn active_bgt(e: &EntityType) -> bool {
     crate::object_data::value(e, "bron") == Some(BGT_GROUP) && !crate::bijwerken::is_retired(e)
+}
+
+pub(crate) fn is_bgt_cross(e: &EntityType) -> bool {
+    matches!(e, EntityType::Insert(i) if i.block_name == POINT_WITHOUT_SYMBOL) && active_bgt(e)
 }
 
 fn is_sewer_symbol(e: &EntityType) -> bool {

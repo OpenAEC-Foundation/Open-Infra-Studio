@@ -254,6 +254,11 @@ impl Pictures {
         self.names.iter().find(|(name, _)| name.eq_ignore_ascii_case(layer)).map(|(_, name)| name.as_str())
     }
 
+    pub(super) fn typed_name(&self, layer: &Layer) -> Option<&String> {
+        let on_the_layer_itself = || self.typed.get(super::drawn_on(&layer.name)).filter(|_| super::symbol_in(&layer.name) == Some(crate::basisdata::POINT_WITHOUT_SYMBOL));
+        self.typed.get(&layer.name).or_else(on_the_layer_itself)
+    }
+
     pub(super) fn typed_heading(&self, group: &str) -> Option<&String> {
         self.typed.get(&format!("{HEADING}{group}"))
     }

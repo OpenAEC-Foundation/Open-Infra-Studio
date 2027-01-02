@@ -710,7 +710,7 @@ fn legend_layers_of(e: &EntityType, windows: &[Window], blocks: Option<&Blocks>)
         return layers;
     }
     match e {
-        EntityType::Insert(symbol) if nlcs::is_official_symbol(&symbol.block_name) => {
+        EntityType::Insert(symbol) if nlcs::is_official_symbol(&symbol.block_name) || crate::basisdata::is_bgt_cross(e) => {
             shown_layers(e, windows, None, 0, &mut layers);
             layers.into_iter().map(|layer| format!("{layer}/{}", symbol.block_name)).collect()
         }
@@ -1961,7 +1961,7 @@ fn without_the_same_beginning<'a>(one: &str, other: &'a str) -> &'a str {
 }
 
 fn says_what_looks_alike<'a>(rows: Vec<Row<'a>>, names: Vec<String>, pictures: &Pictures) -> (Vec<Row<'a>>, Vec<String>) {
-    let is_typed = |row: &Row| row.layers.iter().any(|layer| pictures.typed.contains_key(&layer.name));
+    let is_typed = |row: &Row| row.layers.iter().any(|layer| pictures.typed_name(layer).is_some());
     let mut told: Vec<(Row, String)> = Vec::new();
     for (row, name) in rows.into_iter().zip(names) {
         let like = told.iter_mut().find(|(other, _)| other.key.0 == row.key.0 && !is_typed(other) && !is_typed(&row) && are_alike(other, &row, pictures));
@@ -1997,7 +1997,7 @@ fn legend(s: &mut Sheet, drawn: &[Layer], pictures: &Pictures, x0: f64, x1: f64,
     let rows = rows_as_drawn(drawn, pictures);
     let names = legend_names(&rows, pictures);
     let (rows, names) = says_what_looks_alike(rows, names, pictures);
-    let typed: Vec<Option<&String>> = rows.iter().map(|row| row.layers.iter().find_map(|layer| pictures.typed.get(&layer.name))).collect();
+    let typed: Vec<Option<&String>> = rows.iter().map(|row| row.layers.iter().find_map(|layer| pictures.typed_name(layer))).collect();
     let names: Vec<String> = names.into_iter().zip(&typed).map(|(name, typed)| typed.map_or(name, |typed| (*typed).clone())).collect();
     let total = rows.len();
     let laid_out = |wide: f64, row: f64, columns: usize, y0: f64| {
