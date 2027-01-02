@@ -855,10 +855,13 @@ fn keep_texts_moved_by_hand(p: &Painter, map: &ProfileMap, kind: Kind, before: V
     let painted = if kind == Kind::Pvi { p.pvis(&was, &record(&[]))? } else { p.grades(&was, &record(&[]))? };
     let mut drawn: Vec<&EntityType> = labels.iter().filter(|e| words(e).is_some()).collect();
     let mut stood: HashMap<(usize, usize), (XY, &EntityType)> = HashMap::new();
-    for by_text in [true, false] {
+    let same_text = |a: &str, b: &str| a == b;
+    let same_station = |a: &str, b: &str| a.rsplit_once(' ').zip(b.rsplit_once(' ')).is_some_and(|((a, _), (b, _))| a == b);
+    let same_kind = |a: &str, b: &str| a.split(' ').count() == b.split(' ').count();
+    for alike in [&same_text as &dyn Fn(&str, &str) -> bool, &same_station, &same_kind] {
         for (place, at) in texts_by_place(&painted) {
             let Some((text, put)) = words(&painted[at].1).filter(|_| !stood.contains_key(&place)) else { continue };
-            let found = drawn.iter().enumerate().filter_map(|(i, e)| Some((i, words(e)?))).filter(|(_, (said, _))| !by_text || *said == text).min_by(|(_, (_, a)), (_, (_, b))| distance(*a, put).total_cmp(&distance(*b, put))).map(|(i, _)| i);
+            let found = drawn.iter().enumerate().filter_map(|(i, e)| Some((i, words(e)?))).filter(|(_, (said, _))| alike(said, text)).min_by(|(_, (_, a)), (_, (_, b))| distance(*a, put).total_cmp(&distance(*b, put))).map(|(i, _)| i);
             if let Some(i) = found {
                 stood.insert(place, (put, drawn.remove(i)));
             }
@@ -884,9 +887,24 @@ fn keep_texts_moved_by_hand(p: &Painter, map: &ProfileMap, kind: Kind, before: V
 
 fn design_under<'a>(doc: &'a CadDocument, labels: &[EntityType]) -> Option<&'a EntityType> {
     let at: Vec<XY> = labels.iter().filter_map(|e| circle(e).or_else(|| words(e).map(|(_, at)| at))).collect();
-    let in_frame = |design: &&EntityType| profile_map(doc, design).ok().and_then(|map| map.frame).is_some_and(|frame| at.iter().any(|at| super::as_profiel::lies_in(&[*at], frame)));
-    let mut found = doc.model_space_entities().filter(|e| data_value(e, "ontwerpprofiel").is_some()).filter(in_frame);
-    found.next().filter(|_| found.next().is_none())
+    let around = |design: &EntityType| -> Option<[f64; 4]> {
+        let [left, bottom, right, top] = profile_map(doc, design).ok()?.frame?;
+        let line = design.as_entity().bounding_box();
+        let (bottom, top) = (bottom.min(line.min.y), top.max(line.max.y));
+        let beyond = (top - bottom) / 2.0;
+        Some([left, bottom - beyond, right, top + beyond])
+    };
+    let mut found: Vec<(usize, &EntityType)> = doc
+        .model_space_entities()
+        .filter(|e| data_value(e, "ontwerpprofiel").is_some())
+        .filter_map(|design| around(design).map(|area| (at.iter().filter(|at| super::as_profiel::lies_in(&[**at], area)).count(), design)))
+        .filter(|(labels, _)| *labels > 0)
+        .collect();
+    found.sort_by_key(|(labels, _)| std::cmp::Reverse(*labels));
+    match found.as_slice() {
+        [(most, _), (next, _), ..] if most == next => None,
+        found => found.first().map(|(_, design)| *design),
+    }
 }
 
 fn left_at_replaced_profiles(listed: &[(String, Vec<Handle>)]) -> Result<Vec<(String, Vec<Handle>)>, String> {
