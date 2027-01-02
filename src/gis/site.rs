@@ -176,6 +176,11 @@ impl Site {
             return conversions.shortfall(&self.crs);
         };
         let reason = match left_out {
+            crs::ShiftLeftOut::SavedWithoutShift => return Some(crate::lang::tr_format!(
+                "De projectlocatie is opgeslagen zonder de verschuiving tussen WGS 84 en {}. Het opgeslagen basispunt is behouden. Nieuwe gegevens kunnen daardoor naast eerdere imports liggen.",
+                "The project location was saved without the shift between WGS 84 and {}. The saved origin was kept. New data may therefore be offset from earlier imports.",
+                self.crs
+            )),
             crs::ShiftLeftOut::NoConversionKnown => tr("er is geen omzetting bekend", "no conversion is known"),
             crs::ShiftLeftOut::GridMissing => tr("het correctiegrid ontbrak. Maak verbinding met internet en kies het stelsel opnieuw", "the correction grid was missing. Connect to the internet and choose the CRS again"),
         };

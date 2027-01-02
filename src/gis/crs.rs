@@ -100,6 +100,12 @@ struct Op {
     has_a_successor: bool,
 }
 
+impl Op {
+    fn contains(&self, t: &Table, lon: f64, lat: f64) -> bool {
+        self.areas.is_empty() || self.areas.iter().any(|&a| t.areas.get(a as usize).is_some_and(|a| a.contains(lon, lat)))
+    }
+}
+
 struct Area {
     w: f64,
     s: f64,
@@ -1224,10 +1230,7 @@ struct Path {
 
 impl Path {
     fn contains(&self, t: &Table, lon: f64, lat: f64) -> bool {
-        self.named.iter().all(|&op| {
-            let areas = &t.ops[op].areas;
-            areas.is_empty() || areas.iter().any(|&a| t.areas.get(a as usize).is_some_and(|a| a.contains(lon, lat)))
-        })
+        self.named.iter().all(|&op| t.ops[op].contains(t, lon, lat))
     }
 
     fn official_in(&self, t: &Table, territory: &str) -> bool {
@@ -2414,8 +2417,11 @@ impl Transformer {
             }
             Some(hit) => hit,
             None => match self.paths.iter().find(|path| path.grids.is_empty()) {
-                Some(path) => (path.run(t, ll)?, self.paths.len()),
-                None => (ll, self.paths.len()),
+                Some(path) if path.legs.iter().all(|leg| {
+                    let op = &t.ops[leg.op];
+                    !matches!(op.method, Method::Offsets { lat: 0.0, .. }) || op.contains(t, ll[0], ll[1])
+                }) => (path.run(t, ll)?, self.paths.len()),
+                _ => (ll, self.paths.len()),
             },
         };
         Ok((self.dst.forward(self.shifts[1].map_or(out, |s| s.apply(out, false)))?, route))
@@ -2580,21 +2586,28 @@ pub fn transform(from: &str, to: &str, p: XY) -> Result<XY, String> {
 pub enum ShiftLeftOut {
     NoConversionKnown,
     GridMissing,
+    SavedWithoutShift,
 }
 
 pub fn datum_shift_left_out(lon_lat: XY, code: &str, placed: XY) -> Option<ShiftLeftOut> {
     const STORED_ROUNDING: f64 = 0.0006;
     const SAME_PLACE_IN_METRES: f64 = 0.01;
-    let t = Transformer::build("EPSG:4326", code).ok()?;
-    if t.custom() || earth_centred(&t.to) || t.paths.iter().any(|p| p.grids.is_empty()) {
+    let mut t = Transformer::build("EPSG:4326", code).ok()?;
+    if t.custom() || earth_centred(&t.to) {
         return None;
     }
     let unshifted = t.dst.forward(lon_lat).ok()?;
     let tolerance = STORED_ROUNDING.max(SAME_PLACE_IN_METRES / metres_per_unit(&t.to)?);
-    if (0..2).any(|axis| (unshifted[axis] - placed[axis]).abs() > tolerance) {
+    let matches_origin = |xy: XY| (0..2).all(|axis| (xy[axis] - placed[axis]).abs() <= tolerance);
+    if !matches_origin(unshifted) {
         return None;
     }
-    let covered = t.paths.iter().any(|p| p.contains(table(), lon_lat[0], lon_lat[1]));
+    let covers = |p: &Path| p.contains(table(), lon_lat[0], lon_lat[1]);
+    let covered = t.paths.iter().any(covers);
+    t.paths.retain(|p| p.grids.is_empty() || covers(p) && p.grids.iter().all(|file| grid_available(file)));
+    if !t.paths.is_empty() {
+        return (!matches_origin(t.probe(lon_lat).ok()?)).then_some(ShiftLeftOut::SavedWithoutShift);
+    }
     Some(if covered { ShiftLeftOut::GridMissing } else { ShiftLeftOut::NoConversionKnown })
 }
 
