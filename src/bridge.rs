@@ -1019,17 +1019,36 @@ fn placed_objects() -> Result<usize, String> {
     Ok(reader.payload().map_or(0, |p| p.entities.iter().filter(|e| imported.contains(&e.handle) || ours(e.data.as_slice())).count()))
 }
 
-fn objects_in_project_coordinates(site: &Site) -> Result<u64, String> {
+fn objects_in_project_coordinates(site: &Site) -> Result<usize, String> {
     let unit = target().map_or(1.0, |t| t.unit_factor);
     let [x, y] = Site { absolute: true, ..site.clone() }.to_drawing([site.origin_e, site.origin_n], unit);
     let halfway_to_zero = x.abs().max(y.abs()) / 2.0;
     let around = [x - halfway_to_zero, y - halfway_to_zero, x + halfway_to_zero, y + halfway_to_zero];
-    Ok(query_page(&serde_json::json!({"bounds": around, "limit": 1}))?.count)
+    let touching = |area: [f64; 4]| -> Result<HashSet<Handle>, String> {
+        let mut found = HashSet::new();
+        visit_query(serde_json::json!({"bounds": area}), |e| {
+            found.insert(e.common().handle);
+            Ok(())
+        })?;
+        Ok(found)
+    };
+    let mut found = touching(around)?;
+    if !found.is_empty() {
+        let also_around_zero = touching([-halfway_to_zero, -halfway_to_zero, halfway_to_zero, halfway_to_zero])?;
+        found.retain(|handle| !also_around_zero.contains(handle));
+    }
+    Ok(found.len())
 }
 
 fn keep_placed_objects_in_place(next: &Site) -> Result<Site, String> {
-    let Some(now) = site() else {
-        return match if next.absolute { 0 } else { objects_in_project_coordinates(next)? } {
+    let now = site();
+    if now.as_ref().is_some_and(|now| now.places_like(next)) {
+        return Ok(next.clone());
+    }
+    let becomes_relative = !next.absolute && now.as_ref().is_none_or(|now| now.absolute);
+    let placed = if now.is_some() { placed_objects()? } else { 0 };
+    let Some(now) = now.filter(|_| placed > 0) else {
+        return match if becomes_relative { objects_in_project_coordinates(next)? } else { 0 } {
             0 => Ok(next.clone()),
             drawn => Err(crate::lang::tr_format!(
                 "De tekening houdt {drawn} objecten op projectcoördinaten. Met RELATIEF zouden ze op een verkeerde plek liggen. Laat RELATIEF weg, of gebruik een nieuwe tekening.",
@@ -1037,13 +1056,6 @@ fn keep_placed_objects_in_place(next: &Site) -> Result<Site, String> {
             )),
         };
     };
-    if now.places_like(next) {
-        return Ok(next.clone());
-    }
-    let placed = placed_objects()?;
-    if placed == 0 {
-        return Ok(next.clone());
-    }
     if now.names_same_place(next) {
         return Ok(Site { origin_e: now.origin_e, origin_n: now.origin_n, ..next.clone() });
     }
