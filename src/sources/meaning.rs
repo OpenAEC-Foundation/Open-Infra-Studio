@@ -462,11 +462,13 @@ pub(crate) fn same_or_both_empty(marker: &Json, raw: &Json) -> bool {
 struct Reader<'a> {
     props: &'a Map<String, Json>,
     absent: &'a mut BTreeSet<String>,
+    personal: bool,
 }
 
 impl Reader<'_> {
     fn get(&mut self, field: &str) -> &Json {
         match self.props.get(field) {
+            Some(value) if self.personal && columns::contains_address(value) => &Json::Null,
             Some(value) => value,
             None => {
                 self.absent.insert(field.to_owned());
@@ -657,7 +659,7 @@ fn convert(source: &PropertySource, kind: &Kind, name: &str, reader: &mut Reader
 
 pub(crate) fn reaches_the_drawing(source: &PropertySource, kind: &Kind, name: &str, raw: &Json) -> bool {
     let props: Map<String, Json> = source.from.iter().map(|field| (field.clone(), raw.clone())).collect();
-    let mut reader = Reader { props: &props, absent: &mut BTreeSet::new() };
+    let mut reader = Reader { props: &props, absent: &mut BTreeSet::new(), personal: false };
     !matches!(convert(source, kind, name, &mut reader, Ok(None)), Value::Unknown(_))
 }
 
@@ -954,7 +956,7 @@ pub fn identifier_from(parts: &[Json]) -> Option<String> {
 fn thing(meaning: &Meaning, personal: bool, unproven: &BTreeSet<String>, kinds: &Kinds, row: usize, feature: &Json, outcome: &mut Outcome, on_layer: impl FnOnce() -> bool) -> Result<Thing, Refusal> {
     let Outcome { absent_fields: absent, unmapped, unreadable, no_start, without_area, .. } = outcome;
     let props = feature["properties"].as_object().ok_or_else(|| tr("object zonder eigenschappen", "object without properties").to_owned())?;
-    let mut reader = Reader { props, absent };
+    let mut reader = Reader { props, absent, personal };
     let reference = match (&meaning.kind, &meaning.kind_from) {
         (Some(kind), _) => kind.clone(),
         (None, Some(from)) => {
