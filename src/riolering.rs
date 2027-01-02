@@ -186,6 +186,21 @@ fn off(p: XY, a: XY, b: XY) -> f64 {
     (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy)
 }
 
+fn straight(line: &[XY], tol: f64) -> bool {
+    line.first().zip(line.last()).is_none_or(|(a, b)| line.iter().all(|p| off(*p, *a, *b) <= tol))
+}
+
+fn taken_over_straight(drawn: &[&EntityType], tol: f64) -> bool {
+    drawn.iter().any(|e| match e {
+        EntityType::LwPolyline(p) => {
+            crate::object_data::value(e, "rol").as_deref() == Some("leiding")
+                && p.vertices.iter().all(|v| v.bulge == 0.0)
+                && straight(&p.vertices.iter().map(|v| [v.location.x, v.location.y]).collect::<Vec<_>>(), tol)
+        }
+        _ => false,
+    })
+}
+
 fn reaches_further(drawn: &[&EntityType], now: &vector::Drawn, tol: f64) -> bool {
     let Some(before) = polylines_of(drawn) else { return false };
     let on_now = |p: &XY| now.iter().any(|(l, _)| l.windows(2).any(|w| off(*p, w[0], w[1]) <= tol));
@@ -219,10 +234,10 @@ pub(crate) fn place(site: &Site, data: &[(String, Vec<Feature>)], options: impl 
         None => options(&bridge::own_elements()?.iter().collect::<Vec<_>>()),
     };
     let k = opt.scale / 1000.0 * f;
-    let held: HashMap<uuid::Uuid, Vec<&EntityType>> = doc
-        .as_ref()
-        .map(|doc| Identities::read(doc, uuid::Uuid::nil()).holders().into_iter().map(|(id, hs)| (id, hs.into_iter().filter_map(|h| doc.get_entity(h)).collect())).collect())
-        .unwrap_or_default();
+    let known = doc.as_ref().map(|doc| (doc, Identities::read(doc, uuid::Uuid::nil())));
+    let held: HashMap<uuid::Uuid, Vec<&EntityType>> =
+        known.as_ref().map(|(doc, ids)| ids.holders().into_iter().map(|(id, hs)| (id, hs.into_iter().filter_map(|h| doc.get_entity(h)).collect())).collect()).unwrap_or_default();
+    let next_part = |there: &[&EntityType]| known.as_ref().and_then(|(_, ids)| there.iter().map(|e| ids.get(e.common().handle).part).max()).map_or(0, |last| last + 1);
     let mut seen: HashSet<uuid::Uuid> = HashSet::new();
     let mut times = HashMap::new();
     let mut redrawn: Vec<(Redrawn, Vec<(Handle, String)>, std::ops::Range<usize>)> = Vec::new();
@@ -254,7 +269,7 @@ pub(crate) fn place(site: &Site, data: &[(String, Vec<Feature>)], options: impl 
     let mut doubles: Vec<Vec<(Handle, String)>> = Vec::new();
     let mut yours = 0;
     let mut standing: Vec<Handle> = Vec::new();
-    let (mut skipped, mut called_combined, mut without_status, mut kept_as_drawn) = (0usize, 0usize, 0usize, 0usize);
+    let (mut skipped, mut called_combined, mut without_status, mut kept_as_drawn, mut straightened) = (0usize, 0usize, 0usize, 0usize, 0usize);
     let ensure = |s: &LayerSpec, layers: &mut Vec<LayerSpec>| {
         if !layers.iter().any(|layer| layer.name == s.name) {
             layers.push(s.clone());
@@ -304,17 +319,20 @@ pub(crate) fn place(site: &Site, data: &[(String, Vec<Feature>)], options: impl 
             let old_circle = !points.is_empty() && !drawn.is_empty() && drawn.iter().all(|e| matches!(e, EntityType::Circle(_)));
             let becomes_symbol = old_circle && untouched;
             yours += usize::from(old_circle && !untouched && !double && drawn.iter().all(|e| crate::object_data::value(e, "riool").is_none()));
-            if !drawn.is_empty() && !outgrows && !becomes_symbol {
+            let total = |ls: &vector::Drawn| ls.iter().map(|(l, _)| length(l)).sum::<f64>();
+            let cut = opt.clip && !lines.is_empty() && total(&vector::feature_to_drawing(site, feat, &*to_site, f, false).0) > total(&lines) + 1e-3 * f;
+            let lost_its_bends = !cut && !double && lines.len() == 1 && !straight(&lines[0].0, 1e-3 * f) && taken_over_straight(&drawn, 1e-3 * f);
+            straightened += usize::from(lost_its_bends);
+            let line_again = lost_its_bends && !drawn.iter().any(|e| crate::object_data::value(e, "riool").is_none());
+            if !drawn.is_empty() && !outgrows && !becomes_symbol && !line_again {
                 skipped += 1;
                 standing.extend(there.iter().map(|e| e.common().handle));
                 called_combined += usize::from(!now.name.contains("-RI-GWA") && drawn.iter().any(|e| e.common().layer.contains("-RI-GWA")));
                 continue;
             }
-            if stated.is_none() && !outgrows && !becomes_symbol {
+            if stated.is_none() && !outgrows && !becomes_symbol && !line_again {
                 without_status += 1;
             }
-            let total = |ls: &vector::Drawn| ls.iter().map(|(l, _)| length(l)).sum::<f64>();
-            let cut = opt.clip && !lines.is_empty() && total(&vector::feature_to_drawing(site, feat, &*to_site, f, false).0) > total(&lines) + 1e-3 * f;
             let mut d = opt.object_data.then(|| record(&now.name, feat));
             if let Some(d) = d.as_mut().filter(|_| cut) {
                 let stored = d.values.iter().filter_map(|v| match v {
@@ -356,8 +374,9 @@ pub(crate) fn place(site: &Site, data: &[(String, Vec<Feature>)], options: impl 
                     }
                 }
             }
+            let first_part = if line_again { next_part(there) } else { 0 };
             for (part, e) in entities[first..].iter_mut().enumerate() {
-                e.common_mut().extended_data.add_record(identity::imported(id, part as u32, source.as_deref()));
+                e.common_mut().extended_data.add_record(identity::imported(id, first_part + part as u32, source.as_deref()));
             }
             if outgrows {
                 redrawn.push((Redrawn::LongerPipe, drawn.iter().map(|e| (e.common().handle, e.common().layer.clone())).collect(), first..entities.len()));
@@ -381,6 +400,16 @@ pub(crate) fn place(site: &Site, data: &[(String, Vec<Feature>)], options: impl 
         String::new()
     };
     crate::civiel::api::note("niet_aangevuld", kept_as_drawn);
+    let straight_note = if straightened > 0 {
+        t!(
+            " {} leidingen van uw riool lopen recht, terwijl de bron er bochten in tekent: hun lijn uit de bron staat erbij. Voer CIV_SEWER_GWSW uit om de bochten over te nemen.",
+            " {} pipes of your sewer run straight, while the source draws bends in them: their line from the source is beside them. Run CIV_SEWER_GWSW to take the bends over.",
+            straightened
+        )
+    } else {
+        String::new()
+    };
+    crate::civiel::api::note("zonder_hun_bochten", straightened);
     let combined_note = if called_combined > 0 {
         t!(
             " {} daarvan liggen op een laag voor gemengd riool, terwijl de bron ze niet gemengd noemt; ze zijn niet verplaatst. Verwijder ze en lees opnieuw in om ze op de juiste laag te krijgen.",
@@ -398,12 +427,13 @@ pub(crate) fn place(site: &Site, data: &[(String, Vec<Feature>)], options: impl 
     };
     if entities.is_empty() && doubles.is_empty() && skipped > 0 {
         return Err(t!(
-            "alle {} GWSW-objecten staan al in de tekening (dezelfde identiteit): niets toegevoegd. Verwijder ze eerst of maak het eerdere inlezen ongedaan om ze opnieuw in te lezen.{}{}{}",
-            "all {} GWSW objects are in the drawing already (the same identity): nothing added. Erase them first or undo the earlier import to read them again.{}{}{}",
+            "alle {} GWSW-objecten staan al in de tekening (dezelfde identiteit): niets toegevoegd. Verwijder ze eerst of maak het eerdere inlezen ongedaan om ze opnieuw in te lezen.{}{}{}{}",
+            "all {} GWSW objects are in the drawing already (the same identity): nothing added. Erase them first or undo the earlier import to read them again.{}{}{}{}",
             skipped,
             yours_note,
             combined_note,
-            kept_note
+            kept_note,
+            straight_note
         ));
     }
     if entities.is_empty() && doubles.is_empty() {
@@ -495,6 +525,7 @@ pub(crate) fn place(site: &Site, data: &[(String, Vec<Feature>)], options: impl 
         ));
     }
     msg.push_str(&kept_note);
+    msg.push_str(&straight_note);
     if skipped > 0 {
         msg.push_str(&t!(" {} objecten stonden al in de tekening en zijn overgeslagen.", " {} objects were in the drawing already and were skipped.", skipped));
         msg.push_str(&combined_note);
