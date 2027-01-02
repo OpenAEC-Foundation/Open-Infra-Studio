@@ -953,7 +953,7 @@ fn keep_texts_moved_by_hand(p: &Painter, map: &ProfileMap, earlier: &Earlier, gr
         let its_point = earlier.points.iter().find(|point| placed.stations.contains(&point.stations[0])).and_then(Placed::away);
         let told = its_point.or_else(|| moved_with_the_section(earlier, map, redrawn_elsewhere, k));
         let along = told.unwrap_or(redrawn_elsewhere);
-        if same_place(away, along, k) {
+        if same_place(away, along, k) || same_place(away, [0.0, 0.0], k) {
             continue;
         }
         let by = Vector3::new(redrawn_elsewhere[0] - along[0], redrawn_elsewhere[1] - along[1], 0.0);
@@ -971,7 +971,7 @@ fn moved_with_the_section(earlier: &Earlier, map: &ProfileMap, section: XY, k: f
     const NOT: XY = [0.0, 0.0];
     let others_moved = |by: XY| earlier.placed.iter().filter_map(Placed::away).any(|other| same_place(other, by, k));
     let design_moved_since_it_was_drawn = !same_place(map.shift, NOT, k);
-    if same_place(section, NOT, k) || others_moved(section) || design_moved_since_it_was_drawn {
+    if same_place(section, NOT, k) || others_moved(section) || design_moved_since_it_was_drawn && !others_moved(NOT) {
         Some(section)
     } else {
         others_moved(NOT).then_some(NOT)
