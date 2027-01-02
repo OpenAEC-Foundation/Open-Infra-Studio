@@ -6011,7 +6011,7 @@ pub(super) fn gwsw_entity(e: &EntityType) -> bool {
     data_value(e, "riool").is_none() && data_value(e, "naam").is_some() && e.common().layer.contains("-RI-")
 }
 
-fn is_manhole(e: &EntityType) -> bool {
+pub(super) fn is_manhole(e: &EntityType) -> bool {
     let kind = data_value(e, "type").unwrap_or_default().to_ascii_lowercase();
     ["RIOOLPUT", "DRAINAGE_PUT"].iter().any(|object| e.common().layer.contains(object)) || kind.contains("put") && !kind.contains("aansluit")
 }

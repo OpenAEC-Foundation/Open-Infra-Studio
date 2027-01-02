@@ -69,6 +69,10 @@ impl Line3 {
     }
 }
 
+pub(super) fn arc_step(radius: f64, tolerance: f64) -> f64 {
+    4.0 * (tolerance / (2.0 * radius)).sqrt().min(1.0).asin()
+}
+
 fn chords(v: &[(XY, f64, f64)], closed: bool, tolerance: Option<f64>) -> Vec<P3> {
     let n = v.len();
     let segs = if closed { n } else { n.saturating_sub(1) };
@@ -80,7 +84,7 @@ fn chords(v: &[(XY, f64, f64)], closed: bool, tolerance: Option<f64>) -> Vec<P3>
             let (q, _, z2) = v[(i + 1) % n];
             let seg = Seg::from_bulge(p, q, bulge);
             let step = match (&seg, tolerance) {
-                (Seg::Arc { r, .. }, Some(tol)) => 4.0 * (tol / (2.0 * r)).sqrt().min(1.0).asin(),
+                (Seg::Arc { r, .. }, Some(tol)) => arc_step(*r, tol),
                 _ => 5f64.to_radians(),
             };
             let k = ((4.0 * bulge.atan()).abs() / step).ceil().max(1.0) as usize;
@@ -100,26 +104,15 @@ fn drawn_vertices<T>(vertices: &[T], flags: impl Fn(&T) -> u8) -> impl Iterator<
     vertices.iter().filter(move |v| !fitted || flags(v) & VertexFlags::SPLINE_CONTROL.bits() == 0)
 }
 
-pub(super) enum PolylineUse {
-    Terrain(f64),
-    Grading,
-}
-
-pub(super) fn polyline(e: &EntityType, usage: PolylineUse) -> Option<(Vec<P3>, bool)> {
+pub(super) fn polyline(e: &EntityType, tolerance: Option<f64>) -> Option<(Vec<P3>, bool)> {
     let (normal, pts, closed) = match e {
         EntityType::Polyline3D(p) => {
             let pts = drawn_vertices(&p.vertices, |v| v.flags as u8).map(|v| [v.position.x, v.position.y, v.position.z]).collect();
             return Some((pts, p.flags.closed));
         }
         EntityType::LwPolyline(l) => {
-            let pts = match usage {
-                PolylineUse::Terrain(_) => l.vertices.iter().map(|v| [v.location.x, v.location.y, l.elevation]).collect(),
-                PolylineUse::Grading => {
-                    let vertices: Vec<_> = l.vertices.iter().map(|v| ([v.location.x, v.location.y], v.bulge, l.elevation)).collect();
-                    chords(&vertices, l.is_closed, None)
-                }
-            };
-            (l.normal, pts, l.is_closed)
+            let vertices: Vec<_> = l.vertices.iter().map(|v| ([v.location.x, v.location.y], v.bulge, l.elevation)).collect();
+            (l.normal, chords(&vertices, l.is_closed, tolerance), l.is_closed)
         }
         EntityType::Polyline2D(p) => {
             let closed = p.flags.is_closed();
@@ -127,27 +120,27 @@ pub(super) fn polyline(e: &EntityType, usage: PolylineUse) -> Option<(Vec<P3>, b
                 let z = if p.elevation != 0.0 { p.elevation } else { v.location.z };
                 ([v.location.x, v.location.y], v.bulge, z)
             }).collect();
-            let tolerance = match usage {
-                PolylineUse::Terrain(tol) => Some(tol),
-                PolylineUse::Grading => None,
-            };
             (p.normal, chords(&vertices, closed, tolerance), closed)
         }
         _ => return None,
     };
+    Some((world_vertices(normal, pts), closed))
+}
+
+pub(super) fn world_vertices(normal: ocs_plugin_api::host::codec::Vector3, pts: Vec<P3>) -> Vec<P3> {
     let mut pts = crate::geoexport::to_world(normal, pts);
     for p in &mut pts {
         if p[2].abs() < 1e-6 {
             p[2] = 0.0;
         }
     }
-    Some((pts, closed))
+    pts
 }
 
 pub fn line_of(e: &EntityType) -> Option<Line3> {
     let (mut pts, mut closed) = match e {
         EntityType::Line(l) => (vec![[l.start.x, l.start.y, l.start.z], [l.end.x, l.end.y, l.end.z]], false),
-        _ => polyline(e, PolylineUse::Grading)?,
+        _ => polyline(e, None)?,
     };
     let has_z = pts.iter().any(|p| p[2] != 0.0);
     pts.dedup_by(|a, b| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-9);

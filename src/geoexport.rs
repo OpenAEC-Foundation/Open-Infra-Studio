@@ -429,7 +429,7 @@ pub(crate) fn arc_points(c: P3, r: f64, start: f64, end: f64) -> Vec<P3> {
     arc_points_in_steps(c, r, start, end, ARC_STEP)
 }
 
-fn arc_points_in_steps(c: P3, r: f64, start: f64, end: f64, step: f64) -> Vec<P3> {
+pub(crate) fn arc_points_in_steps(c: P3, r: f64, start: f64, end: f64, step: f64) -> Vec<P3> {
     let mut sweep = end - start;
     if sweep <= 0.0 {
         sweep += 2.0 * PI;
