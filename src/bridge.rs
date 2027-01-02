@@ -1019,8 +1019,27 @@ fn placed_objects() -> Result<usize, String> {
     Ok(reader.payload().map_or(0, |p| p.entities.iter().filter(|e| imported.contains(&e.handle) || ours(e.data.as_slice())).count()))
 }
 
+fn objects_in_project_coordinates(site: &Site) -> Result<u64, String> {
+    let unit = target().map_or(1.0, |t| t.unit_factor);
+    let [x, y] = Site { absolute: true, ..site.clone() }.to_drawing([site.origin_e, site.origin_n], unit);
+    let halfway_to_zero = x.abs().max(y.abs()) / 2.0;
+    let around = [x - halfway_to_zero, y - halfway_to_zero, x + halfway_to_zero, y + halfway_to_zero];
+    Ok(query_page(&serde_json::json!({"bounds": around, "limit": 1}))?.count)
+}
+
 fn keep_placed_objects_in_place(next: &Site) -> Result<Site, String> {
-    let Some(now) = site().filter(|now| !now.places_like(next)) else { return Ok(next.clone()) };
+    let Some(now) = site() else {
+        return match if next.absolute { 0 } else { objects_in_project_coordinates(next)? } {
+            0 => Ok(next.clone()),
+            drawn => Err(crate::lang::tr_format!(
+                "De tekening houdt {drawn} objecten op projectcoördinaten. Met RELATIEF zouden ze op een verkeerde plek liggen. Laat RELATIEF weg, of gebruik een nieuwe tekening.",
+                "The drawing holds {drawn} objects at project coordinates. With RELATIEF they would lie in the wrong place. Leave RELATIEF out, or use a new drawing."
+            )),
+        };
+    };
+    if now.places_like(next) {
+        return Ok(next.clone());
+    }
     let placed = placed_objects()?;
     if placed == 0 {
         return Ok(next.clone());
@@ -6930,6 +6949,7 @@ mod command_worker_tests {
                     PluginResponse::SystemVariable(Some(ocs_plugin_api::host::HostSettingValue::Number(insunits)))
                 }
                 PluginRequest::ReadXRecords { reads } => PluginResponse::ReadXRecordsResult(Ok(reads.iter().map(|_| Err("absent".into())).collect())),
+                PluginRequest::QueryEntities { .. } => PluginResponse::EntityPage(Ok(ocs_plugin_api::host::EntityPage { entities: Vec::new(), count: 0, next_offset: None })),
                 PluginRequest::BeginUndoGroup { .. } | PluginRequest::EndUndoGroup | PluginRequest::PushError(_) => PluginResponse::Ok,
                 other => panic!("onverwacht verzoek: {other:?}"),
             };
@@ -6964,7 +6984,7 @@ mod command_worker_tests {
         for (tab_id, absolute, unit_factor) in [(120020, true, 1000.0), (120021, false, 1.0)] {
             let drawing = Arc::new(Mutex::new(Drawing { unit_scale: 1.0 / unit_factor, geodata: None, site: None }));
             let seen = save_in(&drawing, tab_id, unit_factor, &rd_site(absolute));
-            let kinds: Vec<String> = seen.iter().map(kind).collect();
+            let kinds: Vec<String> = seen.iter().map(kind).filter(|kind| kind != "QueryEntities").collect();
             assert_eq!(kinds, ["BeginUndoGroup", "ReadXRecords", "UpdateXRecord", "GetSystemVariable", "RemoveGeoLocation", "SetGeoLocation", "EndUndoGroup"], "één ongedaanmaakstap voor record en GEODATA");
             let design = if absolute { [104885.0 * unit_factor, 425330.0 * unit_factor, 0.0] } else { [0.0; 3] };
             let expected = ocs_plugin_api::host::GeoLocation { coordinate_system: "EPSG:28992".into(), design_point: design, reference_point: [104885.0, 425330.0, 0.0], north_direction: [0.0, 1.0] };
