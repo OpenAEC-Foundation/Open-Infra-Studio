@@ -69,7 +69,7 @@ impl Line3 {
     }
 }
 
-pub(super) fn chords(v: &[(XY, f64, f64)], closed: bool) -> Vec<P3> {
+pub(super) fn chords(v: &[(XY, f64, f64)], closed: bool, tolerance: Option<f64>) -> Vec<P3> {
     let n = v.len();
     let segs = if closed { n } else { n.saturating_sub(1) };
     let mut out = Vec::new();
@@ -79,7 +79,11 @@ pub(super) fn chords(v: &[(XY, f64, f64)], closed: bool) -> Vec<P3> {
         if i < segs && bulge.abs() > 1e-9 {
             let (q, _, z2) = v[(i + 1) % n];
             let seg = Seg::from_bulge(p, q, bulge);
-            let k = ((4.0 * bulge.atan()).abs() / 5f64.to_radians()).ceil().max(1.0) as usize;
+            let step = match (&seg, tolerance) {
+                (Seg::Arc { r, .. }, Some(tol)) => 4.0 * (tol / (2.0 * r)).sqrt().min(1.0).asin(),
+                _ => 5f64.to_radians(),
+            };
+            let k = ((4.0 * bulge.atan()).abs() / step).ceil().max(1.0) as usize;
             for j in 1..k {
                 let t = j as f64 / k as f64;
                 let (c, _) = seg.at(seg.length() * t);
@@ -99,12 +103,12 @@ pub fn line_of(e: &EntityType) -> Option<Line3> {
         }
         EntityType::LwPolyline(l) => {
             let v: Vec<(XY, f64, f64)> = l.vertices.iter().map(|v| ([v.location.x, v.location.y], v.bulge, l.elevation)).collect();
-            (chords(&v, l.is_closed), l.is_closed, l.elevation != 0.0)
+            (chords(&v, l.is_closed, None), l.is_closed, l.elevation != 0.0)
         }
         EntityType::Polyline2D(p) => {
             let v: Vec<(XY, f64, f64)> = p.vertices.iter().map(|v| ([v.location.x, v.location.y], v.bulge, v.location.z)).collect();
             let z = v.iter().any(|p| p.2 != 0.0);
-            (chords(&v, p.flags.is_closed()), p.flags.is_closed(), z)
+            (chords(&v, p.flags.is_closed(), None), p.flags.is_closed(), z)
         }
         EntityType::Line(l) => (vec![[l.start.x, l.start.y, l.start.z], [l.end.x, l.end.y, l.end.z]], false, l.start.z != 0.0 || l.end.z != 0.0),
         _ => return None,

@@ -472,6 +472,12 @@ impl Selected<'_> {
     }
 }
 
+fn drawn_vertices<T>(vertices: &[T], flags: impl Fn(&T) -> u8) -> impl Iterator<Item = &T> {
+    use ocs_plugin_api::host::codec::entities::VertexFlags;
+    let fitted = vertices.iter().any(|v| flags(v) & (VertexFlags::SPLINE_VERTEX.bits() | VertexFlags::EXTRA_VERTEX.bits()) != 0);
+    vertices.iter().filter(move |v| !fitted || flags(v) & VertexFlags::SPLINE_CONTROL.bits() == 0)
+}
+
 fn selected_heights<'a>(doc: &'a CadDocument, selection: &HashSet<Handle>, f: f64, zero: bool, references: &mut HeightReferences) -> Selected<'a> {
     let mut out = Selected::default();
     for e in doc.model_space_entities().filter(|e| selection.contains(&e.common().handle)) {
@@ -484,11 +490,11 @@ fn selected_heights<'a>(doc: &'a CadDocument, selection: &HashSet<Handle>, f: f6
                 }
                 vec![[p.xy[0], p.xy[1], z]]
             }
-            EntityType::Polyline3D(p) => p.vertices.iter().map(|v| [v.position.x, v.position.y, v.position.z]).collect(),
+            EntityType::Polyline3D(p) => drawn_vertices(&p.vertices, |v| v.flags as u8).map(|v| [v.position.x, v.position.y, v.position.z]).collect(),
             EntityType::LwPolyline(l) => l.vertices.iter().map(|v| [v.location.x, v.location.y, l.elevation]).collect(),
             EntityType::Polyline2D(p) => {
-                let vertices: Vec<_> = p.vertices.iter().map(|v| ([v.location.x, v.location.y], v.bulge, if p.elevation != 0.0 { p.elevation } else { v.location.z })).collect();
-                super::grading::chords(&vertices, p.flags.is_closed())
+                let vertices: Vec<_> = drawn_vertices(&p.vertices, |v| v.flags.bits()).map(|v| ([v.location.x, v.location.y], v.bulge, if p.elevation != 0.0 { p.elevation } else { v.location.z })).collect();
+                super::grading::chords(&vertices, p.flags.is_closed(), Some(0.01 * f))
             }
             EntityType::Spline(s) => match spline::samples(s, f) {
                 Some(points) => points,
@@ -519,9 +525,10 @@ fn selected_heights<'a>(doc: &'a CadDocument, selection: &HashSet<Handle>, f: f6
     out
 }
 
-fn selection_source(selection: &HashSet<Handle>, counted: Counts, all_survey: bool) -> String {
+fn selection_source(selection: &HashSet<Handle>, counted: Counts, all_survey: bool, options: &HeightOptions) -> String {
     let label = if all_survey { tr("meetpunten in de tekening", "survey points in drawing") } else { tr("geselecteerde elementen", "selected objects") };
-    let source = format!("{} {}", selection.len(), label);
+    let mut source = format!("{} {}", selection.len(), label);
+    options.label(&mut source);
     let Some(claim) = [GroundClaim::MoreThanGround, GroundClaim::Unstated].into_iter().find(|c| counted.contains_key(&Some(*c))) else { return source };
     let kinds = [Some(GroundClaim::MoreThanGround), Some(GroundClaim::Unstated), Some(GroundClaim::Ground), None];
     let counts: Vec<String> = kinds.iter().filter_map(|kind| Some(format!("{} {}", counted.get(kind)?.len(), kind.map_or(tr("andere", "others"), GroundClaim::heights)))).collect();
@@ -701,11 +708,11 @@ pub fn create_with_heights(opt: &super::CivielOptions, source: TinSource, large:
         source
     };
     if let TinSource::Puntenwolk(v) = &source {
-        return super::puntenwolk::create_tin(opt, v, choice, progress);
+        return super::puntenwolk::create_tin(opt, v, choice, progress).map(|reply| reply + options.external_note());
     }
     let ctx = Ctx::new(opt)?;
     if let Some((site, wish)) = to_fetch(&ctx, opt, &source, large)? {
-        return crate::sources::heights::lay_with(opt, &site, wish, choice, progress);
+        return crate::sources::heights::lay_with(opt, &site, wish, choice, progress).map(|reply| reply + options.external_note());
     }
     let made = made(&ctx, opt, source, None, options, progress)?.ok_or_else(nothing_inside)?;
     let detail = made.detail;
@@ -877,6 +884,7 @@ fn made(ctx: &Ctx, opt: &super::CivielOptions, source: TinSource, counted_from: 
         if crate::settings::things() {
             claims = bron.source().claims_said();
         }
+        gaps.push_str(options.external_note());
         site_edge = crate::settings::things().then(|| bron.drawing_rect_of(area));
         let every = if detail.is_some() { crate::sources::detail::size(spacing) } else { format!("{spacing} m") };
         (pts, bron.source().claim().after(format!("{} {} {every}", bron.label(), crate::lang::tr("om de", "every"))), Some((bron.source().short().to_owned(), bron.attribution().to_owned(), bron.position())), bron.reference())
@@ -898,8 +906,7 @@ fn made(ctx: &Ctx, opt: &super::CivielOptions, source: TinSource, counted_from: 
         let reference = references.for_calculation().map_err(|why| format!("{why}. {}{gaps}", crate::lang::tr(
             "Selecteer punten met dezelfde hoogtereferentie.", "Select points with a common height reference.",
         )))?;
-        let mut label = selection_source(&sel, counted, matches!(source, TinSource::Coded { selected: false, .. }));
-        options.label(&mut label);
+        let label = selection_source(&sel, counted, matches!(source, TinSource::Coded { selected: false, .. }), options);
         (points, label, None, reference)
     };
     progress(tr_format!("Driehoeken maken van {} punten…", "Making triangles from {} points…", points.len()));

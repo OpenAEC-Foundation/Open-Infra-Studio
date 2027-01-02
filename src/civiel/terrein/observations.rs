@@ -67,6 +67,16 @@ impl HeightOptions {
         })
     }
 
+    pub(super) fn external_note(&self) -> &'static str {
+        if self.rule.is_none() {
+            return "";
+        }
+        tr(
+            " DUBBEL is niet toegepast. Deze keuze geldt alleen voor meetpunten uit de tekening.",
+            " DUPLICATES was not applied. This choice only applies to survey points in the drawing.",
+        )
+    }
+
     pub(super) fn label(&self, source: &mut String) {
         if let Some(rule) = self.rule {
             source.push_str(", ");
